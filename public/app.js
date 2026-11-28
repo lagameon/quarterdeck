@@ -675,7 +675,7 @@ function openChat(opt = {}) {
     if (d.t === "menu") { ctx.menuPushed = true; if (!$("#chat").hidden) renderPrompt(d.menu); return; } // menus come with the stream — no polling
     if (d.t === "live") { renderLive(d); return; }
     if (d.t !== "events") return;
-    const chat = $("#chat"); const stick = !d.initial && chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120;
+    const chat = $("#chat"); const stick = !d.initial && following();
     if (d.initial) {
       ev.innerHTML = !d.truncated ? "" : ctx.tailLimit >= 6000 ? `<div class="empty">${t("(older messages omitted)")}</div>` : `<div class="earlier"><button id="earlierBtn">${t("Load earlier messages")}</button></div>`;
       if ($("#earlierBtn")) $("#earlierBtn").onclick = loadEarlier;
@@ -690,6 +690,7 @@ function openChat(opt = {}) {
       if (anchor) to(anchor);
       else if (ctx.newDiv?.nextElementSibling) { to(ctx.newDiv); $("#jump").hidden = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60; }
       else { chat.scrollTop = chat.scrollHeight; markSeen(); }
+      follow.on = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60; follow.top = chat.scrollTop;
     } else if (stick) { chat.scrollTop = chat.scrollHeight; markSeen(); }
     else if (d.evs.length) $("#jump").hidden = false;
     if (!d.initial && d.evs.some((e) => e.k === "tool" && /Edit|Write/.test(e.name)) && cur.tab === "changes") loadChanges();
@@ -728,7 +729,7 @@ function liveFrame() {
   if (left > 0) live.shown += Math.max(1, Math.ceil(left / 14));           // catches up quickly when far behind, eases out at the end
   const now = performance.now();
   if (left <= 0 || now - live.drawn > 45) {                                  // re-render at most ~20×/s
-    const chat = $("#chat"); const stick = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 160;
+    const chat = $("#chat"); const stick = following();
     el.innerHTML = md(liveCut(live.target, live.shown)); live.drawn = now;
     if (stick) chat.scrollTop = chat.scrollHeight;
   }
@@ -755,8 +756,22 @@ function loadEarlier() {
   openChat({ anchor: first?.dataset.id, keep: true });
 }
 function markSeen() { if (cur?.sessionId && cur.lastTs) store.set(`seen:${cur.sessionId}`, String(cur.lastTs)); }
-$("#chat").addEventListener("scroll", () => { const c = $("#chat"); if (c.scrollHeight - c.scrollTop - c.clientHeight < 60) { $("#jump").hidden = true; markSeen(); } });
-$("#jump").onclick = () => { const c = $("#chat"); c.scrollTop = c.scrollHeight; $("#jump").hidden = true; markSeen(); };
+// Following the bottom is a state, not a distance check. New text used to pull the view down whenever it was within
+// ~150 px of the end — and while a reply is written that happens twenty times a second, so a finger could never get
+// away from the bottom: on a phone the conversation could not be scrolled during a reply. Now: scrolling up (or just
+// holding a finger on the conversation) stops the following; coming back to the bottom starts it again.
+const follow = { on: true, top: 0, touch: false };
+const following = () => follow.on && !follow.touch;
+$("#chat").addEventListener("scroll", () => {
+  const c = $("#chat"); const dist = c.scrollHeight - c.scrollTop - c.clientHeight;
+  if (c.scrollTop < follow.top - 1 && dist > 8) follow.on = false;          // moved towards older messages
+  else if (dist < 40) follow.on = true;                                     // back at the end
+  follow.top = c.scrollTop;
+  if (dist < 60) { $("#jump").hidden = true; markSeen(); }
+});
+$("#chat").addEventListener("touchstart", () => { follow.touch = true; }, { passive: true });
+for (const ev of ["touchend", "touchcancel"]) $("#chat").addEventListener(ev, (e) => { if (!e.touches.length) follow.touch = false; }, { passive: true });
+$("#jump").onclick = () => { const c = $("#chat"); c.scrollTop = c.scrollHeight; follow.on = true; $("#jump").hidden = true; markSeen(); };
 
 // ───────────── activity indicator (Chat view) ─────────────
 // Shows that a message went out and the session is alive: an optimistic "sending" bubble, then a
@@ -765,7 +780,7 @@ function addPending(text) {
   const ev = $("#events"); const d = document.createElement("div");
   d.className = "ev user pending"; d.dataset.text = text.replace(/\s+/g, " ").trim(); d.dataset.at = String(Date.now());
   d.innerHTML = `<span class="ptext"></span><span class="pstate">${t("sending…")}</span>`; d.querySelector(".ptext").textContent = text;
-  ev.appendChild(d); const c = $("#chat"); c.scrollTop = c.scrollHeight;
+  ev.appendChild(d); const c = $("#chat"); c.scrollTop = c.scrollHeight; follow.on = true;
 }
 const fmtSecs = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`);
 function renderActivity() {
@@ -795,7 +810,7 @@ function renderActivity() {
   if (!el) { el = document.createElement("div"); el.id = "activity"; el.innerHTML = `<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="atext" role="status"></span>`; }
   el.className = `ev activity ${cls}`; el.querySelector(".atext").textContent = text;
   if (ev.lastElementChild !== el) {
-    const c = $("#chat"); const stick = c.scrollHeight - c.scrollTop - c.clientHeight < 120;
+    const c = $("#chat"); const stick = following();
     ev.appendChild(el); if (stick) c.scrollTop = c.scrollHeight;
   }
 }
