@@ -987,6 +987,37 @@ function openTerm() {
   setTimeout(() => fitTerm(true), 50);
   if (wide() && cur.tab === "term") term.focus();
 }
+// Finger scrolling in the terminal. A full-screen program such as Claude Code scrolls its own view and expects mouse
+// wheel events; the terminal turns a real wheel into those, but a finger drag produced nothing — on a phone the
+// terminal could not be scrolled at all. A vertical drag is sent as wheel steps (one per ~22 px), with a short glide
+// after the finger lifts. Programs that do not ask for the mouse (a plain shell) keep the terminal's own scrollback.
+{
+  const el = $("#xterm"); let ty = 0, tx = 0, acc = 0, moved = false, vel = 0, lastT = 0, glide = 0;
+  const STEP = 22;
+  const mouseMode = () => { const m = cur?.term?.modes?.mouseTrackingMode; return !!m && m !== "none"; };
+  const wheel = (steps) => {                                   // steps > 0 = towards older content
+    const t = cur?.term; if (!t || !steps) return;
+    const r = el.getBoundingClientRect();
+    const col = Math.max(1, Math.min(t.cols, Math.floor(((tx - r.left) / r.width) * t.cols) + 1));
+    const row = Math.max(1, Math.min(t.rows, Math.floor(((ty - r.top) / r.height) * t.rows) + 1));
+    sendPty({ t: "in", d: `\x1b[<${steps > 0 ? 64 : 65};${col};${row}M`.repeat(Math.min(12, Math.abs(steps))) });
+  };
+  el.addEventListener("touchstart", (e) => { cancelAnimationFrame(glide); if (e.touches.length !== 1) return; ty = e.touches[0].clientY; tx = e.touches[0].clientX; acc = 0; moved = false; vel = 0; lastT = e.timeStamp; }, { passive: true });
+  el.addEventListener("touchmove", (e) => {
+    if (e.touches.length !== 1 || !mouseMode()) return;
+    const y = e.touches[0].clientY, dy = y - ty; const dt = Math.max(1, e.timeStamp - lastT);
+    if (!moved && Math.abs(dy) < 8) return;                    // a tap (focus, keyboard) stays a tap
+    moved = true; e.preventDefault();                           // ours now: no page bounce underneath
+    acc += dy; vel = 0.7 * vel + 0.3 * (dy / dt); ty = y; lastT = e.timeStamp;
+    const steps = Math.trunc(acc / STEP); if (steps) { acc -= steps * STEP; wheel(steps); }
+  }, { passive: false });
+  el.addEventListener("touchend", () => {
+    if (!moved || Math.abs(vel) < 0.5) return;                  // px/ms: a flick keeps going for a moment
+    let v = vel * 16, carry = 0;
+    const f = () => { carry += v; v *= 0.93; const steps = Math.trunc(carry / STEP); if (steps) { carry -= steps * STEP; wheel(steps); } if (Math.abs(v) > 1.5) glide = requestAnimationFrame(f); };
+    glide = requestAnimationFrame(f);
+  }, { passive: true });
+}
 function connectPty(ctx) {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${nb(ctx.node)}/ws/pty?target=${encodeURIComponent(ctx.target)}`);
   ws.binaryType = "arraybuffer"; ctx.ptyWs = ws;
