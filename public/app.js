@@ -711,6 +711,17 @@ function liveEl(create) {
 }
 function liveStop() { cancelAnimationFrame(live.raf); clearTimeout(live.endTimer); live.raf = 0; live.endTimer = 0; live.target = ""; live.shown = 0; live.drawn = 0; }
 function liveDrop() { liveStop(); $("#liveText")?.remove(); }
+// The typewriter reveals character by character, but half a table row is not a table: Markdown would show it as
+// "| Name | Wh" and then jump. Inside a table the reveal goes row by row, and a header comes with its rule.
+function liveCut(text, n) {
+  if (n >= text.length) return text;
+  const ls = text.lastIndexOf("\n", n - 1) + 1;
+  if (text[ls] !== "|") return text.slice(0, n);
+  let le = text.indexOf("\n", n); if (le < 0) le = text.length;
+  const prev = text.lastIndexOf("\n", ls - 2) + 1;
+  if (ls === 0 || text[prev] !== "|") { const next = text.indexOf("\n", le + 1); if (text[le + 1] === "|") le = next < 0 ? text.length : next; }  // header + its rule
+  return text.slice(0, le);
+}
 function liveFrame() {
   live.raf = 0; const el = liveEl(false); if (!el) return liveStop();
   const left = live.target.length - live.shown;
@@ -718,7 +729,7 @@ function liveFrame() {
   const now = performance.now();
   if (left <= 0 || now - live.drawn > 45) {                                  // re-render at most ~20×/s
     const chat = $("#chat"); const stick = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 160;
-    el.innerHTML = md(live.target.slice(0, live.shown)); live.drawn = now;
+    el.innerHTML = md(liveCut(live.target, live.shown)); live.drawn = now;
     if (stick) chat.scrollTop = chat.scrollHeight;
   }
   if (live.shown < live.target.length) live.raf = requestAnimationFrame(liveFrame);

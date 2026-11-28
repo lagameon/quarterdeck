@@ -10,6 +10,29 @@ const RIGHT_NOTE = /^\s{30,}\S/;            // right-aligned status such as "◐
 const wide = (ch: string) => /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/.test(ch);
 const width = (s: string) => [...s].reduce((n, c) => n + (wide(c) ? 2 : 1), 0);
 
+// The TUI draws a Markdown table as a box (┌─┬─┐ │ a │ b │ ├─┼─┤ … └─┴─┘), with long cells wrapped over several
+// "│" lines between two rules. Turn that back into a Markdown table, so the preview shows a table like the finished
+// message does — instead of box characters glued into one paragraph by the un-wrapping below.
+const TABLE_LINE = /^\s*[┌├└│]/;
+function boxTable(run: string[]): string[] {
+  const rows: string[][] = []; let cur: string[] | null = null;
+  for (const raw of run) {
+    const line = raw.trim();
+    if (!line.startsWith("│")) { if (cur) rows.push(cur); cur = null; continue; }     // a rule: the row above is complete
+    const cells = line.split("│").slice(1); if (line.endsWith("│")) cells.pop();
+    if (!cur) { cur = cells.map((c) => c.trim()); continue; }
+    cells.forEach((c, i) => {                                                         // a wrapped cell continues
+      const add = c.trim(); if (!add) return; const had = cur![i] || "";
+      cur![i] = !had ? add : had + (wide(had.slice(-1)) || wide(add[0]) ? "" : " ") + add;
+    });
+  }
+  if (cur) rows.push(cur);
+  if (!rows.length) return [];
+  const n = Math.max(...rows.map((r) => r.length));
+  const row = (r: string[]) => "| " + Array.from({ length: n }, (_, i) => (r[i] || "").replace(/\|/g, "\\|")).join(" | ") + " |";
+  return ["", row(rows[0]), "|" + " --- |".repeat(n), ...rows.slice(1).map(row), ""];
+}
+
 export function liveText(lines: string[], cols: number): { text: string; partial: boolean } | null {
   const L = lines.map((l) => l.replace(/\s+$/, ""));
   if (!L.slice(-4).some((l) => l.includes("esc to interrupt"))) return null;   // no turn in progress
@@ -32,7 +55,13 @@ export function liveText(lines: string[], cols: number): { text: string; partial
   } else if (block.some((l) => /^\s+⎿/.test(l))) return null;
   // Undo the terminal's wrapping: a line that fills the width continues on the next one.
   const out: string[] = []; let cur = "", prevFull = false;
-  for (const raw of block) {
+  for (let bi = 0; bi < block.length; bi++) {
+    const raw = block[bi];
+    if (TABLE_LINE.test(raw)) {                                                // a drawn table: rebuild it, never re-join it
+      let bj = bi; while (bj + 1 < block.length && TABLE_LINE.test(block[bj + 1])) bj++;
+      if (cur) out.push(cur); cur = ""; prevFull = false;
+      out.push(...boxTable(block.slice(bi, bj + 1))); bi = bj; continue;
+    }
     const line = raw.startsWith("  ") ? raw.slice(2) : raw;
     if (!line.trim()) { if (cur) out.push(cur); out.push(""); cur = ""; prevFull = false; continue; }
     if (cur && prevFull) {
