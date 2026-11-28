@@ -158,7 +158,17 @@ let prevJobState = null;
 const showAll = { done: false, tr: false };
 // The last listing is kept on this device, so opening the page shows it at once (marked "updating…") while the
 // fresh one is on its way. Only the lists are kept — never terminal or chat content.
-function saveSnapshot(loc, fl) { try { localStorage.setItem("snap", JSON.stringify({ at: Date.now(), loc, fl })); } catch {} }
+// The snapshot only serves the next cold start, so it does not need to be fresh to the second: writing ~80 kB to
+// localStorage is synchronous, and doing it on every poll was a regular hitch on tablets.
+let snapLatest = null, snapAt = 0;
+function saveSnapshot(loc, fl, now) {
+  if (loc) snapLatest = { loc, fl };
+  if (!snapLatest || (!now && Date.now() - snapAt < 60_000)) return;
+  try { localStorage.setItem("snap", JSON.stringify({ at: Date.now(), ...snapLatest })); } catch {}
+  snapAt = Date.now(); snapLatest = null;
+}
+addEventListener("pagehide", () => saveSnapshot(null, null, true));
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && saveSnapshot(null, null, true));
 function loadSnapshot() {
   try {
     const s = JSON.parse(store.get("snap") || "null"); if (!s?.loc || Date.now() - s.at > 7 * 86400_000) return false;
@@ -172,14 +182,29 @@ async function poll() {
     data = mergeFleet(loc, fl);
     saveSnapshot(loc, fl); document.body.classList.remove("stale");
     notifyTransitions();
+    if (typingNow()) { pollPaintDue = true; return; }   // the lists can wait a second; a hitch while typing cannot
+    pollPaint();
+  } catch (e) { console.warn(e); }
+}
+// Typing (any text field, including an input method's candidate window) holds back the list refresh: rebuilding the
+// side list and the header in the middle of a keystroke made typing stutter every few seconds on a tablet.
+let typedAt = 0, composing = false, pollPaintDue = false;
+const typingNow = () => composing || Date.now() - typedAt < 1200;
+for (const ev of ["keydown", "input", "compositionupdate"]) document.addEventListener(ev, (e) => { if (e.target?.matches?.("textarea, input")) typedAt = Date.now(); }, true);
+document.addEventListener("compositionstart", () => { composing = true; }, true);
+document.addEventListener("compositionend", () => { composing = false; typedAt = Date.now(); }, true);
+setInterval(() => { if (pollPaintDue && !typingNow()) pollPaint(); }, 400);
+async function pollPaint() {
+  pollPaintDue = false;
+  try {
     const v = route().view;
     if (v === "list") { renderDash(); Promise.all([refreshPlugins(), loadStats()]).then(() => route().view === "list" && renderDash()); }
     else if (plug.pages[v]) { await refreshPlugins(); renderPage(v); } else refreshMeta();
     renderSide();
     const blocked = data.jobs.filter(isBlocked).length + data.tmux.filter(tmuxNeeds).length;
-    document.title = blocked ? `(${blocked}) Quarterdeck` : "Quarterdeck";
+    const title = blocked ? `(${blocked}) Quarterdeck` : "Quarterdeck"; if (document.title !== title) document.title = title;
     const off = (fleet.nodes || []).filter((n) => !n.online).length; $("#home").title = off ? `${off} machine(s) offline` : "";
-    const sw = $("#swBtn"); sw.textContent = blocked ? `⚑ ${blocked}` : "☰"; sw.classList.toggle("warn", !!blocked);
+    const sw = $("#swBtn"); const swText = blocked ? `⚑ ${blocked}` : "☰"; if (sw.textContent !== swText) sw.textContent = swText; sw.classList.toggle("warn", !!blocked);
   } catch (e) { console.warn(e); }
 }
 function notifyTransitions() {
@@ -309,7 +334,8 @@ function renderSide() {
     if (it.group !== group) { group = it.group; html += `<div class="sg">${esc(t(group))}</div>`; }
     html += itemHtml(it, it.href === here ? "on" : "");
   }
-  const el = $("#sideList"); const y = el.scrollTop; el.innerHTML = html; el.scrollTop = y;
+  const el = $("#sideList"); if (el._html === html) return; el._html = html;   // unchanged → keep the DOM (no layout, no lost taps)
+  const y = el.scrollTop; el.innerHTML = html; el.scrollTop = y;
   rememberGroups(el, "details.sgrp", () => !$("#sideFilter").value.trim()); // a filter opens everything; don't remember that
 }
 $("#sideFilter").addEventListener("input", renderSide);
