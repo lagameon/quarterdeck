@@ -5,7 +5,7 @@ import webpush from "web-push";
 import { Terminal as HeadlessTerm } from "@xterm/headless";
 import { parseMenu } from "./menu";
 import { startWatchdog } from "./lib/watchdog";
-import { liveText } from "./lib/livetext";
+import { liveMerge, liveText } from "./lib/livetext";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
@@ -1351,12 +1351,7 @@ const websocket = {
         const live = menu ? null : liveText(p.lines(), p.cols);
         let acc = "";
         if (live) {
-          const prev = d.liveAcc || "";
-          if (!live.partial || !prev) acc = live.text;
-          else {
-            const head = live.text.slice(0, 48); const at = head.length >= 12 ? prev.lastIndexOf(head) : -1;
-            acc = at >= 0 ? prev.slice(0, at) + live.text : prev.endsWith(live.text) ? prev : live.text; // no overlap found → start over from the tail
-          }
+          acc = liveMerge(d.liveAcc || "", live);
           if (acc.length > 60_000) acc = acc.slice(-60_000);
         }
         d.liveAcc = acc;

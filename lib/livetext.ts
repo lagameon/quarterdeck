@@ -6,7 +6,12 @@
 // screen (the tail of a long reply), re-joined from the terminal's line wrapping.
 const RULE = /^[─━]{20,}/;
 const SPINNER = /^\S\s+\S+…/;              // "✻ Sautéing… (12s · ↓ 1.2k tokens)"
-const RIGHT_NOTE = /^\s{30,}\S/;            // right-aligned status such as "◐ medium · /effort"
+const RIGHT_NOTE = /^\s{30,}\S|^\s{12,}\S.* · /;   // right-aligned status such as "◐ medium · /effort", or a centred hint "… · …"
+// A collapsed tool call: "⏺ Running 1 shell command…", "  Ran 2 shell commands", "⏺ Reading 3 files… (ctrl+o to expand)".
+// Its bullet BLINKS while the tool runs, so the same line is seen with "⏺ " and with two spaces. Read naively, that
+// made the preview flip between "a new reply that says Running 1 shell command…" and "the previous reply plus that
+// line" twice a second, and the page re-typed the whole previous reply on every flip.
+const TOOL_LINE = /^(?:⏺ |  )[A-Z][a-z]+(?:ing|ed|an|ead|ote|ound|ent|ew|un)\b[^\u3000-\uffff]{0,90}?\b\d+\s+[a-z]/;
 const wide = (ch: string) => /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/.test(ch);
 const width = (s: string) => [...s].reduce((n, c) => n + (wide(c) ? 2 : 1), 0);
 
@@ -45,6 +50,9 @@ export function liveText(lines: string[], cols: number): { text: string; partial
   // Start of the last block: a line beginning at column 0 ("⏺ reply", "⏺ Tool(…)", "❯ prompt", banner …).
   let start = -1;
   for (let i = end - 1; i >= 0; i--) if (L[i] && !L[i].startsWith(" ")) { start = i; break; }
+  // A tool line under the text (after a blank line, or as a block of its own): the text above is a finished message —
+  // the transcript has it — and what runs now is a tool. Nothing to preview.
+  if (TOOL_LINE.test(L[end - 1] || "") && (end < 2 || !L[end - 2] || L[end - 1].startsWith("⏺ "))) return null;
   const partial = start < 0;                                                   // its first line has scrolled off the top
   const block = L.slice(partial ? 0 : start, end);
   if (!block.length) return null;
@@ -73,4 +81,36 @@ export function liveText(lines: string[], cols: number): { text: string; partial
   if (cur) out.push(cur);
   const text = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return text ? { text: text.slice(-8000), partial } : null;
+}
+
+// A long reply scrolls: the screen then holds only its tail (`partial`). The tail overlaps what was seen before, so the
+// text is kept from its beginning and only the new part is added. The first visible line may be cut in the middle of
+// a wrapped paragraph and re-joined differently than before, so the overlap is searched from the start of each of the
+// first few lines, not only from the very first character. When no overlap is found the earlier text is kept as it is
+// (the next screen usually fits again) — unless the screen shows something unrelated, which is a new reply.
+export function liveMerge(prev: string, live: { text: string; partial: boolean }): string {
+  if (!live.partial || !prev) return live.text;
+  let t = live.text; let pos = 0;
+  // The screen starts inside a table: its first visible row was made the header (a rule follows it). In the text seen
+  // so far that row is an ordinary row — drop the made-up rule; a row cut in half by the top edge is dropped too.
+  if (t.startsWith("|")) {
+    const ls = t.split("\n");
+    if (ls.length > 1 && /^\|(?: --- \|)+$/.test(ls[1])) {
+      const at = prev.lastIndexOf(ls[0]);
+      if (at < 0) t = ls.slice(2).join("\n");
+      else if (!prev.startsWith("\n| ---", at + ls[0].length)) { ls.splice(1, 1); t = ls.join("\n"); }
+    }
+    if (!t) return prev;
+  }
+  for (let k = 0; k < 6 && pos < t.length; k++) {
+    const head = t.slice(pos, pos + 40);
+    if (head.trim().length >= 12 && !head.startsWith("| ---")) {
+      const at = prev.lastIndexOf(head);
+      if (at >= 0) return prev.slice(0, at) + t.slice(pos);
+    }
+    const nl = t.indexOf("\n", pos); if (nl < 0) break; pos = nl + 1;
+  }
+  if (prev.endsWith(t)) return prev;
+  const mid = t.slice(Math.floor(t.length / 2), Math.floor(t.length / 2) + 24);
+  return mid.trim().length >= 12 && prev.includes(mid) ? prev : t;
 }

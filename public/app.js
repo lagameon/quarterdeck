@@ -743,7 +743,11 @@ function renderLive(d) {
   }
   clearTimeout(live.endTimer); live.endTimer = 0;
   liveEl(true);
-  if (!text.startsWith(live.target.slice(0, live.shown))) { let i = 0; const n = Math.min(live.shown, text.length); while (i < n && text[i] === live.target[i]) i++; live.shown = i; } // the screen re-flowed
+  // The text is read off a terminal screen, and the terminal keeps re-flowing what it already printed (a wrapped line
+  // joins differently, a word gets its formatting). Re-typing from the first difference made the whole reply run
+  // again and again. What is already on the page is corrected in place; only text that is really new is typed.
+  if (text.length < live.shown) live.shown = text.length;
+  if (text.slice(0, live.shown) !== live.target.slice(0, live.shown)) live.drawn = 0;   // draw the correction on the next frame
   live.target = text;
   if (!live.raf) live.raf = requestAnimationFrame(liveFrame);
 }
