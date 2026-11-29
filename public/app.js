@@ -1014,39 +1014,30 @@ function openTerm() {
   const el = $("#xterm"); let ty = 0, tx = 0, acc = 0, moved = false, vel = 0, lastT = 0, glide = 0;
   const STEP = 22;
   const mouseMode = () => { const m = cur?.term?.modes?.mouseTrackingMode; return !!m && m !== "none"; };
-  const dbg = { n: 0, starts: 0, moves: 0, cancelable: 0, steps: 0, maxDy: 0, y0: 0 };   // numbers only, for the hub log
   const wheel = (steps) => {                                   // steps > 0 = towards older content
     const t = cur?.term; if (!t || !steps) return;
     const r = el.getBoundingClientRect();
     const col = Math.max(1, Math.min(t.cols, Math.floor(((tx - r.left) / r.width) * t.cols) + 1));
     const row = Math.max(1, Math.min(t.rows, Math.floor(((ty - r.top) / r.height) * t.rows) + 1));
-    dbg.steps += Math.abs(steps);
     sendPty({ t: "in", d: `\x1b[<${steps > 0 ? 64 : 65};${col};${row}M`.repeat(Math.min(12, Math.abs(steps))) });
   };
   // Capture phase: the terminal library has its own touch handling further down; ours must see the drag first.
   el.addEventListener("touchstart", (e) => {
     cancelAnimationFrame(glide); if (e.touches.length !== 1) return;
-    ty = dbg.y0 = e.touches[0].clientY; tx = e.touches[0].clientX; acc = 0; moved = false; vel = 0; lastT = e.timeStamp;
-    dbg.starts++; dbg.moves = dbg.cancelable = dbg.steps = dbg.maxDy = 0;
+    ty = e.touches[0].clientY; tx = e.touches[0].clientX; acc = 0; moved = false; vel = 0; lastT = e.timeStamp;
   }, { passive: true, capture: true });
   el.addEventListener("touchmove", (e) => {
     if (e.touches.length !== 1 || !mouseMode()) return;
-    // From the very first move: on iOS a drag that is not claimed at once becomes a page pan and cannot be claimed later.
-    dbg.moves++; if (e.cancelable) { dbg.cancelable++; e.preventDefault(); }
+    // From the very first move: on iOS a drag that is not claimed at once becomes a page pan and cannot be claimed later
+    // (checked on a real iPhone; Chrome's phone emulation does not show this).
+    if (e.cancelable) e.preventDefault();
     const y = e.touches[0].clientY, dy = y - ty; const dt = Math.max(1, e.timeStamp - lastT);
-    dbg.maxDy = Math.max(dbg.maxDy, Math.abs(y - dbg.y0));
     if (!moved && Math.abs(dy) < 8) return;                    // a tap (focus, keyboard) stays a tap
     moved = true; e.stopPropagation();                          // the library must not also act on it
     acc += dy; vel = 0.7 * vel + 0.3 * (dy / dt); ty = y; lastT = e.timeStamp;
     const steps = Math.trunc(acc / STEP); if (steps) { acc -= steps * STEP; wheel(steps); }
   }, { passive: false, capture: true });
   const end = (e) => {
-    if (dbg.n < 4 && (dbg.moves || moved)) {                    // the first few drags of a page load are reported (counts only)
-      dbg.n++;
-      const m = cur?.term?.modes?.mouseTrackingMode || "?";
-      fetch("/api/clientlog", { method: "POST", headers: { "content-type": "application/json" }, keepalive: true, body: JSON.stringify({ tag: "term-touch",
-        data: { ev: e.type, mode: m, moves: dbg.moves, cancelable: dbg.cancelable, maxDy: Math.round(dbg.maxDy), steps: dbg.steps, ws: cur?.ptyWs?.readyState ?? -1, standalone: !!navigator.standalone, w: innerWidth } }) }).catch(() => {});
-    }
     if (e.type !== "touchend" || !moved || Math.abs(vel) < 0.5) return;   // px/ms: a flick keeps going for a moment
     let v = vel * 16, carry = 0;
     const f = () => { carry += v; v *= 0.93; const steps = Math.trunc(carry / STEP); if (steps) { carry -= steps * STEP; wheel(steps); } if (Math.abs(v) > 1.5) glide = requestAnimationFrame(f); };

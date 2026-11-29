@@ -1262,6 +1262,8 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
     if (req.method === "POST" && path === "/api/clientlog") {
       // A page reports a few numbers about itself (how a gesture went on that device) so a problem that only shows on
       // a phone can be read in the log. Short tag, flat object of numbers / booleans / short words; rate-limited.
+      // Nothing in the page uses it all the time; it is here for the next device-only problem:
+      //   fetch("/api/clientlog", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tag, data }) })
       const b: any = await req.json().catch(() => ({}));
       const now = Date.now(); clientLogAt = clientLogAt.filter((t) => now - t < 60_000);
       if (clientLogAt.length < 30 && b && typeof b.tag === "string" && b.data && typeof b.data === "object") {
