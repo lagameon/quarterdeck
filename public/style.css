@@ -429,3 +429,7 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 .ov-m b { color: var(--text); font-weight: 600; }
 .ov-m .warn { color: var(--warn); }
 .top-s a .hostchip { font-style: normal; font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+
+/* terminal: a finger drag is ours (sent to the program as wheel steps, or scrolled by the terminal itself) — the
+   browser must not turn it into a page pan, which on iOS swallows the gesture */
+#xterm, #xterm .xterm, #xterm .xterm-viewport, #xterm .xterm-screen { touch-action: none; }

@@ -1017,6 +1017,7 @@ setInterval(healthAlerts, 5 * 60_000); setTimeout(healthAlerts, 60_000); // afte
 // and a state on the tmux session. Local callers only; nothing is executed, the text is only shown.
 type AgentEvent = { id: string; at: number; agent: string; event: "needs" | "done" | "info"; message: string; tmux: string; cwd: string; cleared?: boolean };
 const agentEvents: AgentEvent[] = [];
+let clientLogAt: number[] = [];
 function agentNotify(f: Record<string, unknown>): AgentEvent | null {
   let raw: any = {}; try { raw = typeof f.raw === "string" && f.raw.trim().startsWith("{") ? JSON.parse(f.raw) : {}; } catch {}
   const str = (v: unknown, n: number) => String(v ?? "").replace(/[\x00-\x08\x0b-\x1f]/g, " ").trim().slice(0, n);
@@ -1257,6 +1258,18 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       try { f = ct.includes("json") ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)); } catch {}
       const e = agentNotify(f);
       return json({ ok: !!e, id: e?.id });
+    }
+    if (req.method === "POST" && path === "/api/clientlog") {
+      // A page reports a few numbers about itself (how a gesture went on that device) so a problem that only shows on
+      // a phone can be read in the log. Short tag, flat object of numbers / booleans / short words; rate-limited.
+      const b: any = await req.json().catch(() => ({}));
+      const now = Date.now(); clientLogAt = clientLogAt.filter((t) => now - t < 60_000);
+      if (clientLogAt.length < 30 && b && typeof b.tag === "string" && b.data && typeof b.data === "object") {
+        clientLogAt.push(now);
+        const data = Object.entries(b.data).slice(0, 14).filter(([k, v]) => /^\w{1,16}$/.test(k) && (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && /^[\w.?-]{0,16}$/.test(v))));
+        console.log(`[client] ${String(b.tag).replace(/[^\w-]/g, "").slice(0, 24)} ${JSON.stringify(Object.fromEntries(data))} (${auth.who})`);
+      }
+      return json({ ok: true });
     }
     if (req.method === "POST") {
       body = await req.json().catch(() => ({}));
