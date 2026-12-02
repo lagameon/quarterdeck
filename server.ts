@@ -947,7 +947,11 @@ const FLEET = (() => {
   }
   return { self, nodes };
 })();
-type NodeState = { online: boolean; at: number; lastOk: number; error: string; data: any };
+type NodeState = { online: boolean; at: number; lastOk: number; error: string; data: any; fails?: number };
+// A node is called offline after this many failed checks in a row (about 15–25 s), not after one: a laptop on Wi-Fi
+// or just waking up misses single checks all the time, and every miss used to flip it to "offline" and back
+// (seen: 76 flips in one hour).
+const NODE_FAILS_FOR_OFFLINE = 3;
 const nodeState = new Map<string, NodeState>(); const nodeBusy = new Set<string>();
 async function pollNode(n: NodeConf) {
   if (nodeBusy.has(n.id)) return; nodeBusy.add(n.id);
@@ -955,11 +959,15 @@ async function pollNode(n: NodeConf) {
   try {
     const r = await fetch(`${n.url}/api/sessions`, { signal: AbortSignal.timeout(6000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}${r.status === 403 ? " (the node does not accept this machine: check its owner / Tailscale login)" : ""}`);
-    nodeState.set(n.id, { online: true, at: Date.now(), lastOk: Date.now(), error: "", data: await r.json() });
-    if (!prev?.online) console.log(`[fleet] ${n.label} online`);
+    nodeState.set(n.id, { online: true, at: Date.now(), lastOk: Date.now(), error: "", data: await r.json(), fails: 0 });
+    if (!prev?.online) console.log(`[fleet] ${n.label} online${prev ? ` (was unreachable for ${Math.round((Date.now() - (prev.lastOk || prev.at)) / 1000)} s)` : ""}`);
   } catch (e: any) {
-    if (prev?.online !== false) console.warn(`[fleet] ${n.label} offline: ${e?.message || e}`);
-    nodeState.set(n.id, { online: false, at: Date.now(), lastOk: prev?.lastOk || 0, error: String(e?.message || e).slice(0, 200), data: prev?.data || null });
+    const fails = (prev?.fails || 0) + 1; const error = String(e?.message || e).slice(0, 200);
+    // Never reached since start → offline at once (nothing to keep showing). Otherwise it stays "online" with its last
+    // known sessions until the failures add up.
+    const online = !!prev?.online && fails < NODE_FAILS_FOR_OFFLINE;
+    if (prev?.online !== false && !online) console.warn(`[fleet] ${n.label} offline: ${error}`);
+    nodeState.set(n.id, { online, at: Date.now(), lastOk: prev?.lastOk || 0, error, data: prev?.data || null, fails });
   } finally { nodeBusy.delete(n.id); }
 }
 if (FLEET.nodes.length) {
