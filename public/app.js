@@ -341,6 +341,9 @@ function renderSide() {
 $("#sideFilter").addEventListener("input", renderSide);
 
 // ───────────── dashboard ─────────────
+// Per-session notification setting (kept by the server that sends the pushes): "all" | "needs" | "mute".
+const notifyMode = (j) => data.notifyPrefs?.sessions?.[`${j.node || ""}:${j.id}`] || "all";
+const notifyChip = (j) => { const m = notifyMode(j); return m === "all" ? "" : `<span class="chip quiet" title="${m === "mute" ? t("notifications off for this session") : t("notifies only when it needs you")}">${m === "mute" ? "🔕" : "🔕 ✓"}</span>`; };
 function jobCard(j, opt = {}) {
   const st = jobState(j);
   const nt = isBlocked(j) ? needsText(j.needs) : "";
@@ -353,7 +356,7 @@ function jobCard(j, opt = {}) {
   const chip = opt.stateChip && st !== "done" ? `<span class="chip ${st}">${esc(stLabel(st))}</span>` : "";
   return `<a class="card ${st}" href="${hrefOf("job", j.id, j.node)}">
     <div class="l1"><span class="name">${esc(j.name)}</span><span class="age">${ago(j.updatedAt)}</span><button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
-    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${acctBadge(j.profile, j.node)}${chip}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
+    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${acctBadge(j.profile, j.node)}${chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
 }
 const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}"><div class="l1"><span class="name">${esc(t.title)}</span><span class="age">${ago(t.mtime)}</span></div><div class="l2">${esc(t.lastPrompt)}</div><div class="l2 lm">${hostChip(t.node)}${esc(short(t.cwd))}</div></a>`;
 // A tmux session whose agent reported through its hook (scripts/qd-notify): "needs you" / "finished".
@@ -535,6 +538,7 @@ function renderDash() {
     section(t("Interactive sessions (resume)"), data.transcripts, trCard, { limit: 8, key: "tr" }) +
     section("tmux", data.tmux, tmuxCard, { empty: t("no tmux sessions") }) +
     `<p><button id="shellBtn">${t("Open shell (tmux “quarterdeck”)")}</button></p>` +
+    `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
     `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")}</p>`;
   const off = (fleet.nodes || []).filter((n) => !n.online).map((n) => `<div class="hint warn">⚠ ${t("{m} is offline", { m: `<b>${esc(n.label)}</b>` })}${n.lastOk ? t(" (last seen {t} ago)", { t: ago(n.lastOk) }) : ""}${t(": its sessions are shown as they were, and actions on them wait until it is back.")}${n.error ? `<br><small>${esc(n.error)}</small>` : ""}</div>`).join("") + machinesBlock();
   const dt = $("#dashTop"); dt.hidden = wide(); dt.innerHTML = wide() ? "" : off + top;
@@ -543,6 +547,7 @@ function renderDash() {
   el.querySelectorAll("[data-more]").forEach((b) => (b.onclick = () => { showAll[b.dataset.more] = true; renderDash(); }));
   $("#shellBtn").onclick = () => (location.hash = "#/shell");
   $("#dash").querySelectorAll("[data-cu]").forEach((b) => (b.onclick = () => updateClaude(b.dataset.cu, b.dataset.label, b)));
+  el.querySelectorAll("[data-quiet]").forEach((a) => (a.onclick = async (e) => { e.preventDefault(); try { data.notifyPrefs = await api("/api/notify-prefs", { quiet: a.dataset.quiet }); renderDash(); } catch (err) { toast(err.message); } }));
   el.querySelectorAll("[data-lang]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); store.set("lang", a.dataset.lang); location.reload(); }));
   $("#dash").querySelectorAll("#dashTop [data-rm], #dashBody [data-rm]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removeJob(b.dataset.rm, b.dataset.node || ""); }));
   rememberGroups($("#dash"), "details.grp");
@@ -619,14 +624,17 @@ function refreshMeta() {
     // One row: name · state · detail · Stop (only while it is doing something) · ⋯ (full detail, folder, id, Close).
     const canStop = st === "working" || st === "blocked";
     const extra = plug.jobButtons.flatMap((f) => { try { return f(j) || []; } catch { return []; } }); // plug-in buttons: [{ label, title?, onClick }]
-    const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b><span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}${acctBadge(j.profile, j.node)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span>
+    const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b><span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}${acctBadge(j.profile, j.node)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span>
       ${extra.map((b, i) => `<button data-pb="${i}" title="${esc(b.title || "")}">${esc(b.label)}</button>`).join("")}${canStop ? `<button id="stopBtn" class="danger">${t("Stop")}</button>` : ""}<button id="moreBtn" class="icon" title="${t("Details and actions")}" aria-expanded="${!!cur.metaOpen}">⋯</button></div>
       ${nt && nt !== j.detail ? `<div class="needs">⚑ ${esc(nt)}</div>` : ""}
-      <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span><button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
+      <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span><button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
     if (m._sig === html) return; m._sig = html; m.innerHTML = html; // unchanged → keep the DOM (no flicker, no lost taps)
     const toggle = () => { cur.metaOpen = !cur.metaOpen; m._sig = ""; refreshMeta(); };
     $("#moreBtn").onclick = toggle; m.querySelector(".meta-detail").onclick = toggle;
     $("#rmBtn").onclick = () => removeJob(j.id, j.node);
+    m.querySelectorAll("[data-nm]").forEach((b) => (b.onclick = async () => {
+      try { const p = await api("/api/notify-prefs", { key: `${j.node || ""}:${j.id}`, mode: b.dataset.nm }); data.notifyPrefs = p; m._sig = ""; refreshMeta(); } catch (e) { toast(e.message); }
+    }));
     m.querySelectorAll("[data-pb]").forEach((b) => (b.onclick = () => extra[+b.dataset.pb].onClick(j)));
     if ($("#stopBtn")) $("#stopBtn").onclick = async () => { if (!confirm(t('Stop session "{name}"? (The conversation is kept.)', { name: j.name }))) return; try { await api(nb(j.node) + "/api/stop", { id: j.id }); toast(t("stopped")); poll(); } catch (e) { toast(e.message); } };
   } else if (cur.kind === "transcript") {

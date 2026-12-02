@@ -433,3 +433,10 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 /* terminal: a finger drag is ours (sent to the program as wheel steps, or scrolled by the terminal itself) — the
    browser must not turn it into a page pan, which on iOS swallows the gesture */
 #xterm, #xterm .xterm, #xterm .xterm-viewport, #xterm .xterm-screen { touch-action: none; }
+
+/* per-session notification setting */
+.mm-notify { gap: 6px; align-items: center; flex-wrap: wrap; }
+.mm-notify span { color: var(--dim); font-size: 12px; }
+.mm-notify button { font-size: 12px; padding: 3px 10px; border-radius: 999px; }
+.mm-notify button.on { background: var(--accent2); border-color: var(--accent2); color: #0b0d11; font-weight: 600; }
+.chip.quiet { background: transparent; border: 1px solid var(--line); color: var(--dim); }

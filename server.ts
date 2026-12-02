@@ -1065,6 +1065,35 @@ function beingWatched(j: Job, node: NodeConf | null): boolean {
 }
 let lastStates: Map<string, string> | null = null;
 const seenNodes = new Set<string>(); // a node's first answer is a baseline, not a burst of notifications
+// Notification preferences (kept by the machine that sends the pushes — the hub, for every machine):
+//   sessions  "<node>:<job id>" → "needs" (only when it needs you) | "mute"; absent = everything
+//   quiet     "22-7": no "finished" pushes between those hours (local time); "needs you" still comes through
+// Plus a limit nobody has to set: one "finished" push per session per `doneGapMinutes` (config, default 15, 0 = off) —
+// a session that works by itself for hours ends a turn every few minutes and used to buzz the phone each time.
+type NotifyPrefs = { sessions: Record<string, "needs" | "mute">; quiet: string };
+const notifyPrefs: NotifyPrefs = { sessions: {}, quiet: "", ...(confRead("notify_prefs.json", {}) || {}) };
+const quietNow = () => {
+  const m = /^(\d{1,2})-(\d{1,2})$/.exec(notifyPrefs.quiet || ""); if (!m) return false;
+  const h = new Date().getHours(), a = +m[1], b = +m[2];
+  return a <= b ? h >= a && h < b : h >= a || h < b;
+};
+const DONE_GAP_MS = Math.max(0, Number((notifyConf() as any).doneGapMinutes ?? 15)) * 60_000;
+const lastDonePush = new Map<string, number>();
+function heldDone(key: string): string {                       // "" = send it
+  if (notifyPrefs.sessions[key]) return "session setting";
+  if (quietNow()) return "quiet hours";
+  if (DONE_GAP_MS && Date.now() - (lastDonePush.get(key) || 0) < DONE_GAP_MS) return "too soon after the last one";
+  return "";
+}
+function setNotifyPrefs(b: any) {
+  if (typeof b?.key === "string" && /^[\w-]{0,24}:[0-9a-f]{6,12}$/.test(b.key) && ["all", "needs", "mute"].includes(b.mode)) {
+    if (b.mode === "all") delete notifyPrefs.sessions[b.key]; else notifyPrefs.sessions[b.key] = b.mode;
+  }
+  if (typeof b?.quiet === "string" && /^(\d{1,2}-\d{1,2})?$/.test(b.quiet)) notifyPrefs.quiet = b.quiet;
+  confWrite("notify_prefs.json", notifyPrefs);
+  return json(notifyPrefs);
+}
+let prefsPrunedAt = Date.now();
 function watchJobs() {
   let local: Job[]; try { local = listJobs(); } catch { return; }
   // Every machine's sessions, keyed "<node>:<id>" (this machine = ""). An offline node keeps its last states,
@@ -1081,12 +1110,20 @@ function watchJobs() {
     // A plug-in may take over the notification for its own sessions (e.g. a private Q&A answer: no text on the lock screen).
     if (!node && plugins.some((pl) => { try { return pl.onSessionChange?.(j, st, prev, { url, key }) === true; } catch (e: any) { console.warn(`[plugin] ${pl.name}: ${e?.message || e}`); return false; } })) continue;
     const hide = !!notifyConf().hideBody; // optional lock-screen privacy for all sessions
-    if (st === "blocked") sendAll({ title: hide ? tr("⚑ A session needs you") : `⚑ ${at}${j.name}`, body: hide ? tr("needs your reply") : (textOf(j.needs) || j.detail || tr("needs your input")).slice(0, 300), url, tag: key });
+    if (st === "blocked" && notifyPrefs.sessions[key] === "mute") console.log(`[notify] held (session setting) ⚑ ${at}${j.name}`);
+    else if (st === "blocked") sendAll({ title: hide ? tr("⚑ A session needs you") : `⚑ ${at}${j.name}`, body: hide ? tr("needs your reply") : (textOf(j.needs) || j.detail || tr("needs your input")).slice(0, 300), url, tag: key });
     // "prev === undefined" normally means "was already there when this server started": no announcement. But a session
     // created after the start whose first turn ended between two checks is first seen as done — that one is news.
-    else if (st === "done" && (prev !== undefined || Date.parse(j.createdAt) > STARTED_AT) && notifyConf().notifyDone !== false && !beingWatched(j, node)) sendAll({ title: hide ? tr("✓ A session finished") : `✓ ${at}${j.name}`, body: hide ? tr("finished") : (textOf(j.output) || j.detail || tr("finished")).slice(0, 300), url, tag: key });
+    else if (st === "done" && (prev !== undefined || Date.parse(j.createdAt) > STARTED_AT) && notifyConf().notifyDone !== false && !beingWatched(j, node) && heldDone(key)) console.log(`[notify] held (${heldDone(key)}) ✓ ${at}${j.name}`);
+    else if (st === "done" && (prev !== undefined || Date.parse(j.createdAt) > STARTED_AT) && notifyConf().notifyDone !== false && !beingWatched(j, node) && (lastDonePush.set(key, Date.now()), true)) sendAll({ title: hide ? tr("✓ A session finished") : `✓ ${at}${j.name}`, body: hide ? tr("finished") : (textOf(j.output) || j.detail || tr("finished")).slice(0, 300), url, tag: key });
   }
   lastStates = now;
+  if (Date.now() - prefsPrunedAt > 3600_000) {                 // settings of sessions that no longer exist
+    prefsPrunedAt = Date.now(); let cut = false;
+    for (const k of Object.keys(notifyPrefs.sessions)) if (!now.has(k)) { delete notifyPrefs.sessions[k]; cut = true; }
+    if (cut) confWrite("notify_prefs.json", notifyPrefs);
+    for (const k of lastDonePush.keys()) if (!now.has(k)) lastDonePush.delete(k);
+  }
   for (const n of FLEET.nodes) if (nodeState.get(n.id)?.online) seenNodes.add(n.id);
 }
 setInterval(watchJobs, 2000); watchJobs(); // 2 s: short "active" phases of quick follow-up replies must not slip between checks
@@ -1207,7 +1244,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const transcripts = listTranscripts(Number(url.searchParams.get("limit") || 40), jobSids);
       const tmux = (await listTmux()).map((x) => ({ ...x, agent: agentOf(x.name) }));
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
-      return json({ jobs, transcripts, tmux, cwds, ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), who: auth.who, now: Date.now() });
+      return json({ jobs, transcripts, tmux, cwds, ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }
     if (path === "/api/job") {
       const id = url.searchParams.get("id") || "";
@@ -1301,6 +1338,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/new") return actNew(body);
       if (path === "/api/resume") return actResume(body);
       if (path === "/api/send") return actSend(body);
+      if (path === "/api/notify-prefs") return setNotifyPrefs(body);
       if (path === "/api/keys") return actKeys(body);
       if (path === "/api/stop") return actStop(body);
       if (path === "/api/claude-update") return actClaudeUpdate();
