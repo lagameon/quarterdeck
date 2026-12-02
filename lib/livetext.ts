@@ -11,7 +11,9 @@ const RIGHT_NOTE = /^\s{30,}\S|^\s{12,}\S.* · /;   // right-aligned status such
 // Its bullet BLINKS while the tool runs, so the same line is seen with "⏺ " and with two spaces. Read naively, that
 // made the preview flip between "a new reply that says Running 1 shell command…" and "the previous reply plus that
 // line" twice a second, and the page re-typed the whole previous reply on every flip.
-const TOOL_LINE = /^(?:⏺ |  )[A-Z][a-z]+(?:ing|ed|an|ead|ote|ound|ent|ew|un)\b[^\u3000-\uffff]{0,90}?\b\d+\s+[a-z]/;
+// The shape is "<Verb> [for] <count> <noun>": the count comes right after the verb, which a sentence such as
+// "Running the migration took 3 minutes" does not have.
+const TOOL_LINE = /^(?:⏺ |  )[A-Z][a-z]*(?:ing|ed|an|ead|ote|ound|ent|ew|un)\s+(?:for\s+)?\d+\s+[a-z]/;
 const wide = (ch: string) => /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/.test(ch);
 const width = (s: string) => [...s].reduce((n, c) => n + (wide(c) ? 2 : 1), 0);
 
@@ -103,12 +105,13 @@ export function liveMerge(prev: string, live: { text: string; partial: boolean }
     if (!t) return prev;
   }
   for (let k = 0; k < 6 && pos < t.length; k++) {
-    const head = t.slice(pos, pos + 40);
+    const nl = t.indexOf("\n", pos);
+    const head = (nl < 0 ? t.slice(pos) : t.slice(pos, nl)).slice(0, 40);      // within one line: a line break may sit elsewhere in `prev`
     if (head.trim().length >= 12 && !head.startsWith("| ---")) {
       const at = prev.lastIndexOf(head);
       if (at >= 0) return prev.slice(0, at) + t.slice(pos);
     }
-    const nl = t.indexOf("\n", pos); if (nl < 0) break; pos = nl + 1;
+    if (nl < 0) break; pos = nl + 1;
   }
   if (prev.endsWith(t)) return prev;
   const mid = t.slice(Math.floor(t.length / 2), Math.floor(t.length / 2) + 24);

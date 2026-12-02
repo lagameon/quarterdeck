@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/project
+
+
+❯ Reply with: one sentence, then a markdown table with 3 columns (Name, What it does in one long
+  sentence of about 25 words, 状态) and 3 rows using some Chinese text in the last column, then one
+  closing sentence. No tools.
+
+⏺ 本会话中三个常用工具的简要说明如下。
+
+  ┌──────┬──────────────────────────────────────────────────────────────┬────────────────────────┐
+  │ Name │     What it does in one long sentence of about 25 words      │          状态          │
+  ├──────┼──────────────────────────────────────────────────────────────┼────────────────────────┤
+  │      │ Executes shell commands in the working directory, letting    │                        │
+  │ Bash │ you run builds, tests, scripts, and git operations, with the │ 可用，需按权限模式确认 │
+  │      │  output returned for inspection and follow-up actions.       │                        │
+  ├──────┼──────────────────────────────────────────────────────────────┼────────────────────────┤
+  │      │ Reads files from the local filesystem by absolute path,      │                        │
+  │ Read │ supporting text, images, PDFs, and notebooks, with optional  │ 可用，无需额外授权     │
+  │      │ line ranges for large files to keep context small.           │                        │
+  ├──────┼──────────────────────────────────────────────────────────────┼────────────────────────┤
+  │      │ Performs exact string replacement inside a file that has     │                        │
+  │ Edit │ already been read in this conversation, failing safely if    │ 可用，需先读取文件     │
+  │      │ the target text is missing or appears more than once.        │                        │
+  └──────┴──────────────────────────────────────────────────────────────┴────────────────────────┘
+
+  以上是当前会话中最常用的三个工具概览。
+
+✻ Churned for 3s · done 5:18 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────── quarterdeck ─
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 2 agents

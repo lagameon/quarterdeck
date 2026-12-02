@@ -14,6 +14,7 @@ echo "## $ver"; echo; echo "${notes:-(no changes)}"
 [ "${1:-}" = "--publish" ] || { echo; echo "(dry run — add --publish to tag and release)"; exit 0; }
 [ "$(git branch --show-current)" = "main" ] || { echo "not on main" >&2; exit 1; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "working tree not clean" >&2; exit 1; }
+bun test || { echo "tests failed — not releasing" >&2; exit 1; }
 git rev-parse "$ver" >/dev/null 2>&1 && { echo "tag $ver already exists — bump the version in package.json" >&2; exit 1; }
 git tag -a "$ver" -m "$ver"; git push origin "$ver"
 gh release create "$ver" --title "$ver" --notes "$notes"

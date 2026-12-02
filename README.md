@@ -243,6 +243,8 @@ If you run a collector that exposes JSON like below, set `quotaUrl` and the over
 
 `server.ts` (API, auth, transcript parser, PTY hub, push, stats endpoint) · `menu.ts` (menu parser) · `lib/stats.ts` (incremental usage stats) · `public/` (the page; plain ES modules, no build step).
 
+**Tests.** `bun test` — recorded Claude Code screens and transcript lines replayed against the parsing code (see `test/README.md`); it also runs on every push and before a release.
+
 **Screenshots and releases.** `python3 scripts/demo/shots.py` regenerates `docs/img/` (it starts a throw-away server and answers every request from fictional data in `scripts/demo/fixtures.py`, so no real session can end up in a picture). `scripts/release.sh` prints the notes for the next release from the commit subjects; `--publish` tags it and creates the GitHub release. The project page in `docs/` is plain HTML served by GitHub Pages.
 
 ## License

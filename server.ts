@@ -6,6 +6,7 @@ import { Terminal as HeadlessTerm } from "@xterm/headless";
 import { parseMenu } from "./menu";
 import { startWatchdog } from "./lib/watchdog";
 import { liveMerge, liveText } from "./lib/livetext";
+import { taskNotification } from "./lib/tasknote";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
@@ -435,17 +436,14 @@ function parseLine(line: string, allowSidechain = false): Ev[] {
   const evs: Ev[] = [];
   // A task notification that arrives while the session is busy is not written as a user message but as a
   // queued command (an attachment line). Without this, a background shell that ended mid-turn stayed "running".
-  if (d.type === "attachment" && d.attachment?.type === "queued_command" && typeof d.attachment.prompt === "string" && d.attachment.prompt.startsWith("<task-notification>")) {
-    const tn = d.attachment.prompt.match(/<task-id>([^<]+)<\/task-id>[\s\S]*?<status>([^<]+)<\/status>/);
-    return tn ? [{ k: "bgdone", id: `${uuid}:bg`, ts, taskId: tn[1].trim(), status: tn[2].trim() }] : [];
-  }
+  if (d.type === "attachment") { const tn = taskNotification(d); return tn ? [{ k: "bgdone", id: `${uuid}:bg`, ts, ...tn }] : []; }
   if (d.type === "user") {
     const c = d.message?.content;
     if (typeof c === "string") {
       if (d.isMeta) return [];
       // A background shell / async sub-agent finished: tell the page which one, so it can stop polling it.
-      const tn = c.startsWith("<task-notification>") ? c.match(/<task-id>([^<]+)<\/task-id>[\s\S]*?<status>([^<]+)<\/status>/) : null;
-      if (tn) evs.push({ k: "bgdone", id: `${uuid}:bg`, ts, taskId: tn[1].trim(), status: tn[2].trim() });
+      const tn = taskNotification(d);
+      if (tn) evs.push({ k: "bgdone", id: `${uuid}:bg`, ts, ...tn });
       if (c.startsWith("<task-notification>") || c.startsWith("<system-reminder>")) evs.push({ k: "system", id: uuid, ts, text: clip(c.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), 400) });
       else if (c.startsWith("<command-name>") || c.startsWith("<local-command")) evs.push({ k: "system", id: uuid, ts, text: clip(c.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), 300) });
       else evs.push({ k: "user", id: uuid, ts, text: c });
