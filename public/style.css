@@ -440,3 +440,13 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 .mm-notify button { font-size: 12px; padding: 3px 10px; border-radius: 999px; }
 .mm-notify button.on { background: var(--accent2); border-color: var(--accent2); color: #0b0d11; font-weight: 600; }
 .chip.quiet { background: transparent; border: 1px solid var(--line); color: var(--dim); }
+
+/* attachments */
+#attach { flex: none; align-self: flex-end; height: 40px; width: 40px; padding: 0; font-size: 18px; }
+#send { flex: none; white-space: nowrap; }
+#attachRow { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 0; background: var(--panel); }
+#attachRow[hidden] { display: none; }
+.achip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel2); font-size: 12px; }
+.achip .an { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46vw; }
+.achip .as { color: var(--dim); flex: none; }
+.achip button { flex: none; border: none; background: transparent; color: var(--dim); font-size: 16px; line-height: 1; padding: 2px 6px; }

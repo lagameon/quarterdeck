@@ -51,6 +51,7 @@ What it is not: the full experience (chat view, buttons, status) is for Claude C
 - **Languages** — English and Chinese (`lang` in the config; each device can switch for itself). Translations are one file, `public/i18n.js`.
 - **Plug-ins** — private features (your own routes, a dashboard block, pages, session buttons) live outside the repo and load from the config, so you never need a fork. See [Plug-ins](#plug-ins).
 - **Stays up** — every `claude` / `git` / `tailscale` call runs without blocking and with a timeout; if the server's main thread is ever stuck for 45 s it exits and the service manager starts a fresh one.
+- **Pictures and files** — attach a screenshot, a photo or a file to a message (📎, paste, or drop). It is uploaded to the session's machine, into `<project>/.quarterdeck/uploads/` (a folder that ignores itself for git), and Claude Code reads it from there without a permission question; a picture goes to the model as an image. Large photos are made smaller first, HEIC becomes JPEG. Up to 8 files of 25 MB (`uploadMaxMB`) per message; uploads older than 30 days are removed.
 - **Other agents** — Codex, OpenCode, Antigravity CLI or anything else running in a tmux session: watch and drive it in the Terminal view, and get a push when it finishes or needs you, reported by the agent's own hook. See [Other agents](#other-agents).
 - **Keyboard** — ⌘K session switcher, Alt+1–4 Chat / Terminal / Split / Changes, Alt+N new session, `/` focus the composer.
 

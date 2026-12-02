@@ -1,12 +1,13 @@
 // quarterdeck — remote control for Claude Code over Tailscale.
 // One Bun process: HTTP API + static UI + WebSocket PTY hub + transcript tail.
-import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync } from "node:fs";
+import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync, unlinkSync } from "node:fs";
 import webpush from "web-push";
 import { Terminal as HeadlessTerm } from "@xterm/headless";
 import { parseMenu } from "./menu";
 import { startWatchdog } from "./lib/watchdog";
 import { liveMerge, liveText } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
+import { userText } from "./lib/usertext";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
@@ -446,7 +447,7 @@ function parseLine(line: string, allowSidechain = false): Ev[] {
       if (tn) evs.push({ k: "bgdone", id: `${uuid}:bg`, ts, ...tn });
       if (c.startsWith("<task-notification>") || c.startsWith("<system-reminder>")) evs.push({ k: "system", id: uuid, ts, text: clip(c.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), 400) });
       else if (c.startsWith("<command-name>") || c.startsWith("<local-command")) evs.push({ k: "system", id: uuid, ts, text: clip(c.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), 300) });
-      else evs.push({ k: "user", id: uuid, ts, text: c });
+      else { const text = userText(c); if (text) evs.push({ k: "user", id: uuid, ts, text }); }
     } else if (Array.isArray(c)) {
       c.forEach((b: any, i: number) => {
         if (b?.type === "tool_result") {
@@ -454,7 +455,8 @@ function parseLine(line: string, allowSidechain = false): Ev[] {
           evs.push({ k: "result", id: `${uuid}:${i}`, ts, toolId: b.tool_use_id, text: clip(resultText(b.content), 4000), isError: !!b.is_error,
             ...(typeof tur.backgroundTaskId === "string" ? { bg: tur.backgroundTaskId } : {}), ...(typeof tur.agentId === "string" ? { agentId: tur.agentId } : {}) });
         }
-        else if (b?.type === "text" && !d.isMeta && !String(b.text).startsWith("<")) evs.push({ k: "user", id: `${uuid}:${i}`, ts, text: b.text });
+        // (the note that names a picture's file is a "meta" line; it is the only meta text that is shown)
+        else if (b?.type === "text" && (!d.isMeta || /^\[Image: source: /.test(String(b.text))) && !String(b.text).startsWith("<")) { const text = userText(b.text); if (text) evs.push({ k: "user", id: `${uuid}:${i}`, ts, text }); }
       });
     }
   } else if (d.type === "assistant") {
@@ -689,6 +691,43 @@ async function actResume(body: any) {
   const r = await run(cmd, { cwd, timeoutMs: 60000, env: profileEnv(prof) });
   agentsCache.invalidate(); jobsSnap.at = 0;
   return json({ ok: r.code === 0, id: parseBgId(r.code, r.out + r.err, prof), out: (r.out + r.err).trim().slice(0, 2000) }, r.code === 0 ? 200 : 500);
+}
+// ───────────────────────────── attachments (a picture or file sent from the page) ─────────────────────────────
+// Saved INSIDE the session's project folder (<project>/.quarterdeck/uploads/): Claude Code reads files of its own
+// project without asking, and asks for permission for anything outside — tested. The folder ignores itself for git
+// (a .gitignore with "*"), so nothing ends up in a commit. Without a usable project folder (a plain shell, the home
+// folder) the file goes to Quarterdeck's own data folder and Claude will ask before reading it.
+// The message then simply names the path; nothing is executed or opened here. Files older than 30 days are removed.
+const UPLOAD_MAX = Math.max(1, Number(CONFIG.uploadMaxMB ?? 25)) * 1024 * 1024;
+async function uploadDirFor(url: URL): Promise<{ dir: string; inProject: boolean } | null> {
+  const key = normKey(url.searchParams.get("target") || ""); const sid = url.searchParams.get("session") || "";
+  let cwd = "";
+  if (key) {
+    const tc = targetCommand(key); if (!tc) return null;
+    if (key.startsWith("tmux:")) { const r = await run(["tmux", "display-message", "-p", "-t", key.slice(5), "#{pane_current_path}"], { timeoutMs: 3000 }); cwd = r.code === 0 ? r.out.trim() : ""; }
+    else if (!key.startsWith("shell:")) cwd = tc.cwd;
+  } else if (sid) {
+    const f = findSessionFile(sid); if (!f) return null;
+    try { cwd = transcriptInfo(f, basename(join(f, "..")))?.cwd || ""; } catch {}
+  } else return null;
+  if (cwd && cwd !== HOME && projectDirOk(cwd)) return { dir: join(cwd, ".quarterdeck", "uploads"), inProject: true };
+  return { dir: join(DATA_DIR, "uploads"), inProject: false };
+}
+async function actUpload(req: Request, url: URL) {
+  if (Number(req.headers.get("content-length") || 0) > UPLOAD_MAX) return json({ error: `larger than ${UPLOAD_MAX >> 20} MB` }, 413);
+  const where = await uploadDirFor(url); if (!where) return json({ error: "bad target" }, 400);
+  const buf = new Uint8Array(await req.arrayBuffer());
+  if (!buf.length) return json({ error: "empty file" }, 400);
+  if (buf.length > UPLOAD_MAX) return json({ error: `larger than ${UPLOAD_MAX >> 20} MB` }, 413);
+  const safe = basename(String(url.searchParams.get("name") || "file")).normalize("NFC").replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^\.+/, "").slice(-80) || "file";
+  mkdirSync(where.dir, { recursive: true, mode: 0o700 });
+  if (where.inProject) { const gi = join(where.dir, "..", ".gitignore"); if (!existsSync(gi)) writeFileSync(gi, "*\n"); }
+  try { for (const n of readdirSync(where.dir)) { const p = join(where.dir, n); if (Date.now() - statSync(p).mtimeMs > 30 * 86400_000) unlinkSync(p); } } catch {}
+  const stamp = new Date().toLocaleString("sv").replace(/[-: ]/g, "").slice(4, 14);          // MMDDhhmmss
+  const file = join(where.dir, `${stamp}${Math.random().toString(36).slice(2, 4)}-${safe}`);
+  writeFileSync(file, buf, { mode: 0o600 });
+  console.log(`[upload] ${buf.length} bytes → ${where.inProject ? "project folder" : "data folder"}`);
+  return json({ path: file, size: buf.length, inProject: where.inProject });
 }
 async function actSend(body: any) {
   const key = normKey(String(body.target || "")); const text = String(body.text ?? "");
@@ -1302,6 +1341,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const e = agentNotify(f);
       return json({ ok: !!e, id: e?.id });
     }
+    if (req.method === "POST" && path === "/api/upload") return actUpload(req, url);
     if (req.method === "POST" && path === "/api/clientlog") {
       // A page reports a few numbers about itself (how a gesture went on that device) so a problem that only shows on
       // a phone can be read in the log. Short tag, flat object of numbers / booleans / short words; rate-limited.

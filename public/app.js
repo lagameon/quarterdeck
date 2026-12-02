@@ -936,7 +936,13 @@ function addEvent(e) {
   }
   if (e.k === "user") { // the transcript confirmed it → drop the matching optimistic bubble
     const norm = (x) => String(x || "").replace(/\s+/g, " ").trim();
-    for (const p of ev.querySelectorAll(".ev.user.pending")) if (p.dataset.text === norm(e.text)) { p.remove(); break; }
+    // With an attachment the transcript's text is not what was sent (the path line becomes an image), so the bubble
+    // is matched on the words before "Attached file", or — a picture alone — on being the oldest attachment bubble.
+    const core = (x) => norm(x).replace(/\[Image #\d+\]/g, "").split(/ ?Attached files?:/)[0].trim();
+    for (const p of ev.querySelectorAll(".ev.user.pending")) {
+      const sent = p.dataset.text;
+      if (sent === norm(e.text) || (/Attached files?:/.test(sent) && (core(sent) ? core(sent) === core(e.text) : e.text.codePointAt(0) === 0x1F5BC))) { p.remove(); break; }
+    }
   }
   if (cur.initialLoad && !cur.newDiv && cur.seenAt && ts > cur.seenAt && ev.querySelector(".ev")) {
     const at = new Date(cur.seenAt), today = at.toDateString() === new Date().toDateString();
@@ -1101,8 +1107,57 @@ function renderKeys() {
 
 // ───────────── composer ─────────────
 const input = $("#input");
-const syncSend = () => { $("#send").disabled = !input.value.trim(); };
+const syncSend = () => { $("#send").disabled = !input.value.trim() && !attach.files.length; };
+
+// ───────────── attachments: pictures and files sent with a message ─────────────
+// The file is uploaded to the session's machine (into its project folder, see the server) and the message names the
+// path — Claude Code reads it from there. Photos are made smaller first: a 12-megapixel picture is slow to send over
+// a phone connection and costs tokens for nothing; HEIC (iPhone) becomes JPEG, which Claude Code can read.
+const attach = { files: [] };
+const ATTACH_MAX = 25 * 1024 * 1024, ATTACH_COUNT = 8;
+const fmtSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} kB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+async function shrinkImage(f) {
+  const heic = /image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name);
+  if (!heic && !(f.type.startsWith("image/") && !/gif|svg/.test(f.type) && f.size > 3_000_000)) return f;
+  const bmp = await createImageBitmap(f); const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.88));
+  return blob && (heic || blob.size < f.size) ? new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" }) : f;
+}
+async function addFiles(list) {
+  for (const f0 of list) {
+    if (attach.files.length >= ATTACH_COUNT) { toast(t("At most {n} files per message", { n: ATTACH_COUNT })); break; }
+    let f = f0; try { f = await shrinkImage(f0); } catch {}
+    if (f.size > ATTACH_MAX) { toast(t("{name} is larger than 25 MB", { name: f.name })); continue; }
+    attach.files.push(f);
+  }
+  renderAttach();
+}
+function renderAttach() {
+  const el = $("#attachRow"); el.hidden = !attach.files.length;
+  el.innerHTML = attach.files.map((f, i) => `<span class="achip"><span class="an">${esc(f.name)}</span><span class="as">${fmtSize(f.size)}</span><button type="button" data-ax="${i}" aria-label="${t("Remove")}">×</button></span>`).join("");
+  el.querySelectorAll("[data-ax]").forEach((b) => (b.onclick = () => { attach.files.splice(+b.dataset.ax, 1); renderAttach(); }));
+  syncSend();
+}
+async function uploadAttachments() {
+  const where = cur.kind === "transcript" ? `session=${encodeURIComponent(cur.id)}` : `target=${encodeURIComponent(cur.target)}`;
+  const paths = []; let asked = false;
+  for (let i = 0; i < attach.files.length; i++) {
+    const f = attach.files[i]; $("#send").textContent = `${i + 1}/${attach.files.length}…`;
+    const r = await fetch(`${nb(cur.node)}/api/upload?${where}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: f });
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || r.statusText);
+    paths.push(d.path); if (!d.inProject) asked = true;
+  }
+  if (asked) toast(t("Saved outside the project folder: Claude will ask before reading it"));
+  return paths;
+}
+$("#attach").onclick = () => $("#file").click();
+$("#file").addEventListener("change", (e) => { const fs = [...e.target.files]; e.target.value = ""; addFiles(fs); });
+$("#session").addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) e.preventDefault(); });
+$("#session").addEventListener("drop", (e) => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
 input.addEventListener("input", syncSend);
+input.addEventListener("paste", (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });   // a screenshot from the clipboard
 input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + "px"; });
 input.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return; // IME candidate selection
@@ -1110,16 +1165,21 @@ input.addEventListener("keydown", (e) => {
 });
 $("#composer").onsubmit = async (e) => {
   e.preventDefault();
-  const text = input.value; if (!text.trim()) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
-  const btn = $("#send"); btn.disabled = true;
+  let text = input.value; if (!text.trim() && !attach.files.length) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
+  const btn = $("#send"); btn.disabled = true; const label = btn.textContent;
   try {
+    if (attach.files.length) {
+      const paths = await uploadAttachments();
+      text = `${text.trim()}${text.trim() ? "\n\n" : ""}${paths.length > 1 ? "Attached files:" : "Attached file:"}\n${paths.join("\n")}`;
+      attach.files = []; renderAttach();
+    }
     if (cur.kind === "transcript") await resume(text);
     else if (cur.ptyWs?.readyState === 1) { sendPty({ t: "in", d: `\x1b[200~${text}\x1b[201~` }); setTimeout(() => sendPty({ t: "in", d: "\r" }), 150); }
     else await api(nb(cur.node) + "/api/send", { target: cur.target, text });
     input.value = ""; input.style.height = "auto"; syncSend();
     if (cur.kind === "job" && !$("#chat").hidden && text.trim()) { addPending(text); cur.workSince = cur.awaitingSince = Date.now(); renderActivity(); }
     else toast(t("sent"));
-  } catch (err) { toast(err.message); } finally { syncSend(); }
+  } catch (err) { toast(err.message); } finally { btn.textContent = label; syncSend(); }
 };
 async function resume(prompt) {
   if (!confirm(t("Resume this conversation as a background session? (If it is still open in a terminal, Claude starts a copy.)"))) return;
