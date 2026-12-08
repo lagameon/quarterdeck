@@ -492,8 +492,16 @@ function machinesBlock() {
     if (h?.disk?.low) { bad.push("disk"); warns.push(t("{m}: disk almost full — {p}% free ({g} GB).", { m: `<b>${esc(x.label)}</b>`, p: h.disk.freePct, g: h.disk.freeGB })); }
     for (const a of x.accounts) {
       const left = a.loginExpiresAt ? (Date.parse(a.loginExpiresAt) - Date.now()) / 86400000 : Infinity;
-      if (!a.loggedIn) { bad.push("login"); warns.push(t("{m}: Claude account {a} is logged out.", { m: `<b>${esc(x.label)}</b>`, a: esc(a.email || a.id) })); }
-      else if (left < 7) { bad.push("login"); warns.push(left < 1 ? t("{m}: Claude login ({a}) expires today.", { m: `<b>${esc(x.label)}</b>`, a: esc(a.email || a.id) }) : t("{m}: Claude login ({a}) expires in {n} days.", { m: `<b>${esc(x.label)}</b>`, a: esc(a.email || a.id), n: Math.ceil(left) })); }
+      // Two profiles signed in with the same e-mail look alike: say which one. And name the command that fixes it —
+      // a second profile needs its folder in front, or the login goes to the default one (and the warning stays).
+      const twin = x.accounts.some((b) => b !== a && (b.email || b.id) === (a.email || a.id));
+      const who = a.email ? esc(a.email) + (twin ? ` · ${t("profile")} ${esc(a.id)}` : "") : `${t("profile")} ${esc(a.id)}`;
+      const cmd = `<code>${a.isDefault ? "" : `CLAUDE_CONFIG_DIR=${esc(a.dir)} `}claude auth login</code>`;
+      const m = `<b>${esc(x.label)}</b>`;
+      if (!a.loggedIn) { bad.push("login"); warns.push(t("{m}: Claude account {a} is logged out.", { m, a: who }) + " " + t("On that machine, run {c}", { c: cmd })); }
+      // `claude auth status` keeps saying "logged in" after the date has passed, but requests are refused from then on.
+      else if (left < 0) { bad.push("login"); warns.push(t("{m}: Claude login ({a}) has expired — sessions on it are refused.", { m, a: who }) + " " + t("On that machine, run {c}", { c: cmd })); }
+      else if (left < 7) { bad.push("login"); warns.push((left < 1 ? t("{m}: Claude login ({a}) expires today.", { m, a: who }) : t("{m}: Claude login ({a}) expires in {n} days.", { m, a: who, n: Math.ceil(left) })) + " " + t("On that machine, run {c}", { c: cmd })); }
     }
     if (!h) { rows.push(`<div class="mrow"><b>${esc(x.label)}</b><span class="dim">${t("no machine data")}${qd ? "" : t(" (older version)")}</span></div>`); continue; }
     const login = x.accounts.filter((a) => a.loggedIn && a.loginExpiresAt).map((a) => a.loginExpiresAt.slice(5, 10)).sort()[0];

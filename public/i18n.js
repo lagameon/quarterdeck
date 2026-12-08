@@ -73,7 +73,7 @@ const zh = {
   // machines
   "{m} runs an older Quarterdeck": "{m} 运行的是旧版 Quarterdeck", " (protocol {p}, this page expects {e})": "（协议 {p}，本页需要 {e}）", ": deploy the update to it.": "：请给它部署更新。",
   "{m}: disk almost full — {p}% free ({g} GB).": "{m}：磁盘快满了——剩 {p}%（{g} GB）。", "{m}: Claude account {a} is logged out.": "{m}：Claude 账号 {a} 已登出。",
-  "{m}: Claude login ({a}) expires today.": "{m}：Claude 登录（{a}）今天到期。", "{m}: Claude login ({a}) expires in {n} days.": "{m}：Claude 登录（{a}）{n} 天后到期。",
+  "{m}: Claude login ({a}) expires today.": "{m}：Claude 登录（{a}）今天到期。", "{m}: Claude login ({a}) has expired — sessions on it are refused.": "{m}：Claude 登录（{a}）已过期，这个登录下的会话会被拒绝。", "On that machine, run {c}": "在那台机器上运行 {c}", "profile": "配置", "{m}: Claude login ({a}) expires in {n} days.": "{m}：Claude 登录（{a}）{n} 天后到期。",
   "no machine data": "没有机器数据", " (older version)": "（旧版本）", "disk {p}% free": "磁盘剩 {p}%", "load {l}/{c}": "负载 {l}/{c}", "mem {p}%": "内存 {p}%",
   "login until {d}": "登录到 {d}",
   // session header

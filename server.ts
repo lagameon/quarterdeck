@@ -96,7 +96,7 @@ const ZH: Record<string, string> = {
   ". Open Claude in this folder once and accept the trust question, then start the session.": "。先在这个文件夹里打开一次 Claude 并同意信任，再启动会话。",
   "⚠ {m}: disk almost full": "⚠ {m}：磁盘快满了", "{p}% free ({f} GB of {t} GB)": "剩 {p}%（{t} GB 中剩 {f} GB）",
   "⚠ {m}: Claude account {a} is logged out": "⚠ {m}：Claude 账号 {a} 已登出", "background sessions on this account can't run until you log in again": "重新登录之前，这个账号的后台会话无法运行",
-  "⚠ {m}: Claude login expires today": "⚠ {m}：Claude 登录今天到期", "⚠ {m}: Claude login expires in {n} days": "⚠ {m}：Claude 登录 {n} 天后到期",
+  "⚠ {m}: Claude login expires today": "⚠ {m}：Claude 登录今天到期", "⚠ {m}: Claude login has expired": "⚠ {m}：Claude 登录已过期", "⚠ {m}: Claude login expires in {n} days": "⚠ {m}：Claude 登录 {n} 天后到期",
   "{a}: run `claude auth login` on {m}": "{a}：在 {m} 上运行 `claude auth login`",
   "⚑ A session needs you": "⚑ 有会话在等你", "needs your reply": "需要你回复", "needs your input": "需要你处理",
   "✓ A session finished": "✓ 有会话完成了", "finished": "已完成",
@@ -1049,6 +1049,7 @@ function healthAlerts() {
     for (const a of x.accounts) {
       const left = a.loginExpiresAt ? (Date.parse(a.loginExpiresAt) - Date.now()) / 86400_000 : Infinity;
       if (!a.loggedIn) say(`login:${x.id}:${a.id}`, tr("⚠ {m}: Claude account {a} is logged out", { m: x.label, a: a.email || a.id }), tr("background sessions on this account can't run until you log in again"));
+      else if (left < 0) say(`login:${x.id}:${a.id}`, tr("⚠ {m}: Claude login has expired", { m: x.label }), tr("{a}: run `claude auth login` on {m}", { a: `${a.email || a.id}${a.isDefault ? "" : ` (${a.id})`}`, m: x.label }));
       else if (left < 3) say(`login:${x.id}:${a.id}`, left < 1 ? tr("⚠ {m}: Claude login expires today", { m: x.label }) : tr("⚠ {m}: Claude login expires in {n} days", { m: x.label, n: Math.ceil(left) }), tr("{a}: run `claude auth login` on {m}", { a: a.email || a.id, m: x.label }));
     }
   }
