@@ -450,3 +450,9 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 .achip .an { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46vw; }
 .achip .as { color: var(--dim); flex: none; }
 .achip button { flex: none; border: none; background: transparent; color: var(--dim); font-size: 16px; line-height: 1; padding: 2px 6px; }
+
+/* option card: the "type your own answer" option is a text field */
+.pc-opt.pc-input { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.pc-opt.pc-input.sel { border-color: var(--accent2); }
+.pc-input .pc-text { flex: 1; min-width: 0; font-size: 16px; padding: 6px 8px; }
+.pc-input .pc-send { flex: none; white-space: nowrap; }

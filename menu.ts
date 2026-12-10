@@ -6,6 +6,10 @@ export type Menu = {
   title: string; tabs: string; options: MenuOption[]; footer: string;
   multiSelect: boolean;  // options are checkboxes: digits toggle, nothing is submitted until you move on
   hasTabs: boolean;      // several questions / a Submit page: Tab (→) and Shift-Tab (←) move between them
+  // AskUserQuestion's last option is a text field ("Type something else"). While the cursor is on it, every key is
+  // TEXT — digits no longer pick options — and Enter submits what was typed; ↑/↓ leave the field.
+  input: number | null;  // the number of that option, when it can be told (its placeholder is showing, or it has the cursor)
+  typing: boolean;       // the cursor is in the text field right now
 };
 
 const OPT_RE = /^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$/;
@@ -61,8 +65,11 @@ export function parseMenu(lines: string[]): Menu | null {
   let ti = first - 1; const head: string[] = [];
   while (ti >= 0 && !SEP_RE.test(lines[ti].trim()) && head.length < 12) { if (lines[ti].trim()) head.unshift(lines[ti].trim()); ti--; }
   const tabs = head.find((l) => /[☐☑☒✔✓]/.test(l) && /(←|→|Submit)/.test(l)) || head.find((l) => /^[☐☑☒]/.test(l)) || "";
+  const typing = /ctrl\+g to edit/i.test(footer);                               // only the text field offers the editor
+  const input = typing ? options.find((o) => o.selected)?.n ?? null : options.find((o) => /^Type something\b/i.test(o.label))?.n ?? null;
   return {
     title: head.filter((l) => l !== tabs).join("\n"), tabs, options, footer,
     multiSelect: options.some((o) => o.checked !== null), hasTabs: /(←|→|Submit)/.test(tabs),
+    input, typing: typing && input !== null,
   };
 }

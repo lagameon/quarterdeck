@@ -94,7 +94,7 @@ const zh = {
   "no diff available": "没有可显示的差异", "{n} unchanged (already committed or reverted)": "{n} 个没有变化（已提交或已还原）",
   // terminal, key bar, composer
   "[process exited — reopen the session to restart it]": "[进程已退出——重新打开会话即可重启]", "[disconnected — reconnecting in {s}s]": "[连接断开——{s} 秒后重连]",
-  "⟳ redraw": "⟳ 重绘", "sent": "已发送", "Attach a picture or file": "添加图片或文件", "Remove": "移除", "At most {n} files per message": "每条消息最多 {n} 个文件", "{name} is larger than 25 MB": "{name} 超过 25 MB", "Saved outside the project folder: Claude will ask before reading it": "已存到项目目录之外：Claude 读取前会先询问", "Resume this conversation as a background session? (If it is still open in a terminal, Claude starts a copy.)": "把这段对话作为后台会话续接？（如果它还在某个终端里开着，Claude 会另起一份。）",
+  "⟳ redraw": "⟳ 重绘", "sent": "已发送", "Type your own answer…": "输入你自己的回答…", "Attach a picture or file": "添加图片或文件", "Remove": "移除", "At most {n} files per message": "每条消息最多 {n} 个文件", "{name} is larger than 25 MB": "{name} 超过 25 MB", "Saved outside the project folder: Claude will ask before reading it": "已存到项目目录之外：Claude 读取前会先询问", "Resume this conversation as a background session? (If it is still open in a terminal, Claude starts a copy.)": "把这段对话作为后台会话续接？（如果它还在某个终端里开着，Claude 会另起一份。）",
   "resumed": "已续接", "started": "已开始",
   // menus in chat
   "Check the answers, then tap “Submit answers”": "核对答案，然后点「Submit answers」", "Tick as many as you like, then tap Next ›": "可以多选，选完点「下一步 ›」",

@@ -1219,6 +1219,16 @@ function renderPrompt(m) {
     const done = /^[☒☑]/.test(t), label = t.replace(/^[☐☑☒✔✓]\s*/, "");
     return `<span class="pc-step ${done ? "done" : ""}">${done ? "✓ " : ""}${esc(label)}</span>`;
   }).join('<span class="pc-sep">›</span>') : "";
+  // Next/Back = Tab / Shift-Tab: moves between questions and to the "Review your answers" page.
+  const K = { up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", next: "\t", back: "\x1b[Z" };
+  // The "type your own answer" option. Its number is known while its placeholder shows or the cursor is on it; once
+  // something was typed and the cursor left, the row looks like any option — so remember it per question.
+  if (m.input !== null && m.input !== undefined) cur.promptInput = { title: m.title, n: m.input };
+  const inputN = m.input ?? (cur.promptInput?.title === m.title ? cur.promptInput.n : null);
+  if (cur.promptInput && cur.promptInput.title !== m.title) cur.promptDraft = "";
+  const inLabel = m.options.find((o) => o.n === inputN)?.label || "";
+  const typedNow = /^Type something\b/i.test(inLabel) ? "" : inLabel;      // what the terminal already holds in that field
+  const hadFocus = document.activeElement?.classList?.contains("pc-text");
   const review = m.options.some((o) => /^Submit answers/i.test(o.label));
   const hint = t(review ? "Check the answers, then tap “Submit answers”" : m.multiSelect ? "Tick as many as you like, then tap Next ›" : m.hasTabs ? "Pick one — it moves to the next question" : "");
   // Back/Next sit in the header so they stay visible on a phone without scrolling the card.
@@ -1226,7 +1236,12 @@ function renderPrompt(m) {
   el.innerHTML = `<div class="pc-head"><span class="chip blocked">${t("waiting for your choice")}</span>${steps ? `<span class="pc-tabs">${steps}</span>` : ""}${nav}</div>
     ${m.title ? `<div class="pc-title">${esc(m.title)}</div>` : ""}
     ${hint ? `<div class="pc-hint">${esc(hint)}</div>` : ""}
-    <div class="pc-opts">${m.options.map((o) => `<button class="pc-opt ${o.selected ? "sel" : ""} ${o.checked !== null ? "cb" : ""} ${o.checked ? "on" : ""}" data-n="${o.n}">${o.checked !== null ? `<span class="box">${o.checked ? "☑" : "☐"}</span>` : `<b>${o.n}.</b>`} ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("")}</div>
+    <div class="pc-opts">${m.options.map((o) => {
+      const mark = o.checked !== null ? `<span class="box">${o.checked ? "☑" : "☐"}</span>` : `<b>${o.n}.</b>`;
+      const cls = `pc-opt ${o.selected ? "sel" : ""} ${o.checked !== null ? "cb" : ""} ${o.checked ? "on" : ""}`;
+      if (o.n === inputN) return `<div class="${cls} pc-input" data-n="${o.n}">${mark}<input type="text" class="pc-text" enterkeyhint="send" autocapitalize="off" placeholder="${t("Type your own answer…")}"><button type="button" class="primary pc-send">${t("Send")}</button></div>`;
+      return `<button class="${cls}" data-n="${o.n}">${mark} ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`;
+    }).join("")}</div>
     <div class="pc-foot"><button data-k="up">↑</button><button data-k="down">↓</button><button data-k="enter">${t("⏎ Enter")}</button><button data-k="esc">Esc</button></div>`;
   const send = async (data) => {
     try {
@@ -1234,9 +1249,41 @@ function renderPrompt(m) {
       setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200);
     } catch (e) { toast(e.message); }
   };
-  el.querySelectorAll(".pc-opt").forEach((b) => (b.onclick = () => { b.classList.add("sending"); send(b.dataset.n); }));
-  // Next/Back = Tab / Shift-Tab: moves between questions and to the "Review your answers" page.
-  const K = { up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", next: "\t", back: "\x1b[Z" };
+  const raw = async (data) => { if (cur.ptyWs?.readyState === 1) sendPty({ t: "in", d: data }); else await api(nb(cur.node) + "/api/keys", { target: cur.target, data }); };
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const selN = m.options.find((o) => o.selected)?.n ?? null;
+  el.querySelectorAll("button.pc-opt").forEach((b) => (b.onclick = async () => {
+    b.classList.add("sending"); const n = +b.dataset.n;
+    // With the cursor in the text field a digit would be typed INTO it: step out of the field first.
+    if (m.typing && inputN !== null) { try { await raw(n < inputN ? K.up : K.down); await pause(180); } catch {} }
+    send(String(n));
+  }));
+  const box = el.querySelector(".pc-text");
+  if (box) {
+    box.value = cur.promptDraft ?? typedNow; if (hadFocus) box.focus();
+    box.oninput = () => { cur.promptDraft = box.value; };
+    const sendText = async () => {
+      const text = box.value.trim(); if (!text) { box.focus(); return; }
+      const btn = el.querySelector(".pc-send"); btn.disabled = true;
+      try {
+        if (!m.typing) {                                         // get the cursor into the field
+          const o = m.options.find((x) => x.n === inputN);
+          if (m.multiSelect && o?.checked === false) { await raw(String(inputN)); await pause(180); }   // tick it (the cursor stays where it was)
+          if (!m.multiSelect) await raw(String(inputN));                                                 // single choice: the digit moves there
+          else if (selN !== null && selN !== inputN) await raw((inputN > selN ? K.down : K.up).repeat(Math.abs(inputN - selN)));
+          else if (selN === null) await raw(K.up);                                                       // from the "Submit" row under the list
+          await pause(220);
+        }
+        await raw("\x15"); await pause(80);                      // Ctrl+U: clear what was typed there before
+        await raw(`\x1b[200~${text}\x1b[201~`); await pause(200);
+        await raw("\r");
+        cur.promptDraft = "";
+        setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200);
+      } catch (e) { toast(e.message); btn.disabled = false; }
+    };
+    el.querySelector(".pc-send").onclick = sendText;
+    box.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendText(); } };
+  }
   el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => send(K[b.dataset.k])));
 }
 
