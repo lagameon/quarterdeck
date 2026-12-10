@@ -823,7 +823,7 @@ function renderActivity() {
   else if (working) {
     if (!cur.workSince) cur.workSince = Date.now();
     text = `${t("Claude is working")}${j.detail && detailFresh ? " · " + j.detail : ""} · ${fmtSecs(Math.round((Date.now() - cur.workSince) / 1000))}`;
-  } else if (pending.length) text = t("sent — waiting for Claude to pick it up…");
+  } else if (pending.some((p) => Date.now() - Number(p.dataset.at) < 120_000)) text = t("sent — waiting for Claude to pick it up…");   // a bubble that never gets confirmed keeps its own "not confirmed yet"; this line does not stay for ever
   if (!working && !pending.length) cur.workSince = null;
   let el = $("#activity");
   if (!text) { el?.remove(); return; }

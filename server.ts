@@ -7,7 +7,7 @@ import { parseMenu } from "./menu";
 import { startWatchdog } from "./lib/watchdog";
 import { liveMerge, liveText } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
-import { userText } from "./lib/usertext";
+import { queuedUserTexts, userText } from "./lib/usertext";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
@@ -437,7 +437,10 @@ function parseLine(line: string, allowSidechain = false): Ev[] {
   const evs: Ev[] = [];
   // A task notification that arrives while the session is busy is not written as a user message but as a
   // queued command (an attachment line). Without this, a background shell that ended mid-turn stayed "running".
-  if (d.type === "attachment") { const tn = taskNotification(d); return tn ? [{ k: "bgdone", id: `${uuid}:bg`, ts, ...tn }] : []; }
+  if (d.type === "attachment") {
+    const tn = taskNotification(d); if (tn) return [{ k: "bgdone", id: `${uuid}:bg`, ts, ...tn }];
+    return queuedUserTexts(d).map((text, i) => ({ k: "user", id: `${uuid}:q${i}`, ts, text }));   // typed while Claude was working
+  }
   if (d.type === "user") {
     const c = d.message?.content;
     if (typeof c === "string") {
