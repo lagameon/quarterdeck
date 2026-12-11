@@ -55,3 +55,29 @@ test("a permission prompt has no text option", () => {
   expect(m).toMatchObject({ input: null, typing: false });
   expect(m.options.length).toBe(3);
 });
+
+// Several questions. Since Claude Code 2.1.33x the row of questions has no boxes: "Ask  Size   Toppings   Submit",
+// with a ✔ after a name once it is answered. Before the first answer only its shape says "several questions".
+describe("several questions (header without boxes)", () => {
+  const top = [RULE, "  Ask  Size   Toppings   Submit", "", "  Which size?", ""];
+  test("nothing answered yet: still known to be several questions", () => {
+    const m = parseMenu([...top, "  ❯ 1. Small", "       Small size", "    2. Large", "       Large size", "    3. Type something else", "",
+      "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"])!;
+    expect(m).toMatchObject({ hasTabs: true, multiSelect: false, tabs: "Ask  Size   Toppings   Submit", title: "Which size?" });
+  });
+  test("first one answered", () => {
+    const m = parseMenu([RULE, "  Ask  Size ✔   Toppings   Submit", "", "  Which toppings?", "", "  ❯ 1. [ ] Cheese", "    2. [ ] Ham", "    3. [ ] Type something else", "       Submit", "",
+      "  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"])!;
+    expect(m).toMatchObject({ hasTabs: true, multiSelect: true, onSubmit: false, tabs: "Ask  Size ✔   Toppings   Submit" });
+  });
+  test("the older header with boxes still works", () => {
+    const m = parseMenu([RULE, "←  ☒ Size  ☐ Toppings  ✔ Submit  →", "", "Which toppings?", "", "❯ 1. [ ] Cheese", "  2. [ ] Ham", "", "Enter to select · Tab/Arrow keys to navigate · Esc to cancel"])!;
+    expect(m).toMatchObject({ hasTabs: true, multiSelect: true });
+  });
+});
+test("one multi-select question: the cursor on the Submit row is told apart", () => {
+  const q = [RULE, "  Ask · Toppings", "", "  Which toppings would you like?", ""];
+  const list = (cur: number) => ["Cheese", "Ham"].map((x, i) => `  ${cur === i ? "❯" : " "} ${i + 1}. [${i === 1 ? "✔" : " "}] ${x}`);
+  expect(parseMenu([...q, ...list(0), "       Submit", "", "  ↑/↓ to navigate · space to toggle · esc to cancel", RULE])).toMatchObject({ multiSelect: true, hasTabs: false, onSubmit: false });
+  expect(parseMenu([...q, ...list(-1), "  ❯    Submit", "", "  ↑/↓ to navigate · enter to confirm · esc to cancel", RULE])).toMatchObject({ multiSelect: true, hasTabs: false, onSubmit: true });
+});

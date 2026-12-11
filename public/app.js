@@ -1215,8 +1215,9 @@ function renderPrompt(m) {
   if (!m) { el.hidden = true; el.innerHTML = ""; return; }
   el.hidden = false;
   // Tab bar ("← ☒ Color ☐ Toppings ✔ Submit →") → readable steps: answered ones get a check mark.
-  const steps = m.tabs ? m.tabs.replace(/[←→]/g, "").trim().split(/\s{2,}/).filter(Boolean).map((t) => {
-    const done = /^[☒☑]/.test(t), label = t.replace(/^[☐☑☒✔✓]\s*/, "");
+  // Both header styles: "☒ Size  ☐ Toppings  ✔ Submit" (mark first) and "Ask  Size ✔   Toppings   Submit" (mark after).
+  const steps = m.tabs ? m.tabs.replace(/[←→]/g, "").replace(/^Ask\s{2,}/, "").trim().split(/\s{2,}/).filter(Boolean).map((t) => {
+    const done = /^[☒☑]/.test(t) || /\s[✔✓]$/.test(t), label = t.replace(/^[☐☑☒✔✓]\s*/, "").replace(/\s[✔✓]$/, "");
     return `<span class="pc-step ${done ? "done" : ""}">${done ? "✓ " : ""}${esc(label)}</span>`;
   }).join('<span class="pc-sep">›</span>') : "";
   // Next/Back = Tab / Shift-Tab: moves between questions and to the "Review your answers" page.
@@ -1230,9 +1231,13 @@ function renderPrompt(m) {
   const typedNow = /^Type something\b/i.test(inLabel) ? "" : inLabel;      // what the terminal already holds in that field
   const hadFocus = document.activeElement?.classList?.contains("pc-text");
   const review = m.options.some((o) => /^Submit answers/i.test(o.label));
-  const hint = t(review ? "Check the answers, then tap “Submit answers”" : m.multiSelect ? "Tick as many as you like, then tap Next ›" : m.hasTabs ? "Pick one — it moves to the next question" : "");
+  // One multi-select question on its own: there is no next question — "Next" (Tab) only moved the cursor to the Submit
+  // row and then did nothing. It gets one button that submits: Tab to that row (unless already there), then Enter.
+  const lone = m.multiSelect && !m.hasTabs;
+  const hint = t(review ? "Check the answers, then tap “Submit answers”" : lone ? "Tick as many as you like, then tap Submit" : m.multiSelect ? "Tick as many as you like, then tap Next ›" : m.hasTabs ? "Pick one — it moves to the next question" : "");
   // Back/Next sit in the header so they stay visible on a phone without scrolling the card.
-  const nav = m.hasTabs || m.multiSelect ? `<span class="pc-nav"><button data-k="back">${t("‹ Back")}</button>${review ? "" : `<button data-k="next" class="primary">${t("Next ›")}</button>`}</span>` : "";
+  const nav = lone ? `<span class="pc-nav"><button data-submit class="primary">${t("Submit ✓")}</button></span>`
+    : m.hasTabs || m.multiSelect ? `<span class="pc-nav"><button data-k="back">${t("‹ Back")}</button>${review ? "" : `<button data-k="next" class="primary">${t("Next ›")}</button>`}</span>` : "";
   el.innerHTML = `<div class="pc-head"><span class="chip blocked">${t("waiting for your choice")}</span>${steps ? `<span class="pc-tabs">${steps}</span>` : ""}${nav}</div>
     ${m.title ? `<div class="pc-title">${esc(m.title)}</div>` : ""}
     ${hint ? `<div class="pc-hint">${esc(hint)}</div>` : ""}
@@ -1260,7 +1265,7 @@ function renderPrompt(m) {
   }));
   const box = el.querySelector(".pc-text");
   if (box) {
-    box.value = cur.promptDraft ?? typedNow; if (hadFocus) box.focus();
+    box.value = cur.promptDraft || typedNow; if (hadFocus) box.focus();
     box.oninput = () => { cur.promptDraft = box.value; };
     const sendText = async () => {
       const text = box.value.trim(); if (!text) { box.focus(); return; }
@@ -1285,6 +1290,12 @@ function renderPrompt(m) {
     box.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendText(); } };
   }
   el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => send(K[b.dataset.k])));
+  const sub = el.querySelector("[data-submit]");
+  if (sub) sub.onclick = async () => {
+    sub.disabled = true;
+    try { if (!m.onSubmit) { await raw(m.typing ? K.enter : K.next); await pause(250); } await raw(K.enter); setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200); }
+    catch (e) { toast(e.message); sub.disabled = false; }
+  };
 }
 
 function teardown() {

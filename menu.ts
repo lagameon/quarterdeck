@@ -10,6 +10,7 @@ export type Menu = {
   // TEXT — digits no longer pick options — and Enter submits what was typed; ↑/↓ leave the field.
   input: number | null;  // the number of that option, when it can be told (its placeholder is showing, or it has the cursor)
   typing: boolean;       // the cursor is in the text field right now
+  onSubmit: boolean;     // multi-select: the cursor is on the "Submit" row under the list (no option has it) — Enter submits
 };
 
 const OPT_RE = /^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$/;
@@ -64,12 +65,17 @@ export function parseMenu(lines: string[]): Menu | null {
   // Title: non-empty lines between the previous separator and the first option.
   let ti = first - 1; const head: string[] = [];
   while (ti >= 0 && !SEP_RE.test(lines[ti].trim()) && head.length < 12) { if (lines[ti].trim()) head.unshift(lines[ti].trim()); ti--; }
-  const tabs = head.find((l) => /[☐☑☒✔✓]/.test(l) && /(←|→|Submit)/.test(l)) || head.find((l) => /^[☐☑☒]/.test(l)) || "";
+  // The row of questions above the first one. Older Claude Code: "← ☐ Size  ☐ Toppings  ✔ Submit →". Since 2.1.33x:
+  // "Ask  Size   Toppings   Submit", a ✔ AFTER a name once it is answered — no boxes, so until the first answer nothing
+  // but its shape (and the footer's "←/→ to switch") says that there are several questions.
+  const tabs = head.find((l) => /[☐☑☒✔✓]/.test(l) && /(←|→|Submit)/.test(l)) || head.find((l) => /^[☐☑☒]/.test(l))
+    || head.find((l) => /^Ask\s{2,}\S.*\s{2,}Submit$/.test(l)) || "";
   const typing = /ctrl\+g to edit/i.test(footer);                               // only the text field offers the editor
   const input = typing ? options.find((o) => o.selected)?.n ?? null : options.find((o) => /^Type something\b/i.test(o.label))?.n ?? null;
   return {
     title: head.filter((l) => l !== tabs).join("\n"), tabs, options, footer,
-    multiSelect: options.some((o) => o.checked !== null), hasTabs: /(←|→|Submit)/.test(tabs),
+    multiSelect: options.some((o) => o.checked !== null), hasTabs: /(←|→|Submit)/.test(tabs) || /←\/→ to switch/.test(footer),
     input, typing: typing && input !== null,
+    onSubmit: options.some((o) => o.checked !== null) && !options.some((o) => o.selected),
   };
 }

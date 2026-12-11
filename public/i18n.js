@@ -97,7 +97,7 @@ const zh = {
   "⟳ redraw": "⟳ 重绘", "sent": "已发送", "Type your own answer…": "输入你自己的回答…", "Attach a picture or file": "添加图片或文件", "Remove": "移除", "At most {n} files per message": "每条消息最多 {n} 个文件", "{name} is larger than 25 MB": "{name} 超过 25 MB", "Saved outside the project folder: Claude will ask before reading it": "已存到项目目录之外：Claude 读取前会先询问", "Resume this conversation as a background session? (If it is still open in a terminal, Claude starts a copy.)": "把这段对话作为后台会话续接？（如果它还在某个终端里开着，Claude 会另起一份。）",
   "resumed": "已续接", "started": "已开始",
   // menus in chat
-  "Check the answers, then tap “Submit answers”": "核对答案，然后点「Submit answers」", "Tick as many as you like, then tap Next ›": "可以多选，选完点「下一步 ›」",
+  "Check the answers, then tap “Submit answers”": "核对答案，然后点「Submit answers」", "Tick as many as you like, then tap Next ›": "可以多选，选完点「下一步 ›」", "Tick as many as you like, then tap Submit": "可以多选，选完点「提交」", "Submit ✓": "提交 ✓",
   "Pick one — it moves to the next question": "选一个，会自动进入下一题", "‹ Back": "‹ 上一步", "Next ›": "下一步 ›", "waiting for your choice": "等你选择", "⏎ Enter": "⏎ 回车",
   // new-session dialog
   "recent": "最近", "has its own CLAUDE.md": "有自己的 CLAUDE.md", "only a folder above it is trusted; background sessions need this folder itself": "只有上级文件夹被信任；后台会话需要这个文件夹本身被信任",
