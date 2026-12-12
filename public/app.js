@@ -101,11 +101,15 @@ const stLabel = (st) => t(st); // state chips: working / blocked / done / failed
 // A plug-in's browser module registers through window.QD: a block at the top of the dashboard (mounted once,
 // updated on every refresh, so a half-typed text box survives), full pages at #/<name>, buttons in a session's
 // header, and a refresh function called before the dashboard or its page renders. Its API lives under /api/p/<name>/.
-const plug = { tops: [], pages: {}, jobButtons: [], refresh: [] };
+// A plug-in that shows some sessions in a place of its own can keep them out of the dashboard and the sidebar
+// (QD.hideJob); they stay reachable by link. QD.jobs() / QD.current() tell it what the page knows.
+const plug = { tops: [], pages: {}, jobButtons: [], refresh: [], hide: [] };
+const listedJobs = () => (plug.hide.length ? data.jobs.filter((j) => !plug.hide.some((f) => { try { return f(j); } catch { return false; } })) : data.jobs);
 window.QD = {
   api, esc, md, toast, ago, short, $, t, lang: () => getLang(), poll: () => poll(),
   dashTop: (p) => plug.tops.push(p), page: (name, p) => (plug.pages[name] = p),
   jobButton: (fn) => plug.jobButtons.push(fn), onRefresh: (fn) => plug.refresh.push(fn),
+  hideJob: (fn) => plug.hide.push(fn), jobs: () => data.jobs, jobState: (j) => jobState(j), current: () => cur,
   rerender: () => { const v = route().view; if (v === "list") renderDash(); else if (plug.pages[v]) renderPage(v); else { if ($("#meta")) $("#meta")._sig = ""; refreshMeta(); } },
 };
 const isDashView = (v) => v === "list" || !!plug.pages[v];
@@ -201,7 +205,7 @@ async function pollPaint() {
     if (v === "list") { renderDash(); Promise.all([refreshPlugins(), loadStats()]).then(() => route().view === "list" && renderDash()); }
     else if (plug.pages[v]) { await refreshPlugins(); renderPage(v); } else refreshMeta();
     renderSide();
-    const blocked = data.jobs.filter(isBlocked).length + data.tmux.filter(tmuxNeeds).length;
+    const blocked = listedJobs().filter(isBlocked).length + data.tmux.filter(tmuxNeeds).length;
     const title = blocked ? `(${blocked}) Quarterdeck` : "Quarterdeck"; if (document.title !== title) document.title = title;
     const off = (fleet.nodes || []).filter((n) => !n.online).length; $("#home").title = off ? `${off} machine(s) offline` : "";
     const sw = $("#swBtn"); const swText = blocked ? `⚑ ${blocked}` : "☰"; if (sw.textContent !== swText) sw.textContent = swText; sw.classList.toggle("warn", !!blocked);
@@ -278,7 +282,7 @@ $("#notif").onclick = async () => {
 // ───────────── all sessions as one flat list (sidebar, switcher) ─────────────
 function allItems() {
   const order = { blocked: 0, working: 1 };
-  const jobs = [...data.jobs].sort((a, b) => (order[jobState(a)] ?? 2) - (order[jobState(b)] ?? 2));
+  const jobs = [...listedJobs()].sort((a, b) => (order[jobState(a)] ?? 2) - (order[jobState(b)] ?? 2));
   const flat = [
     ...jobs.map((j) => ({ href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
     ...(data.codex || []).map((c) => ({ href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, group: c.state === "working" ? "Running" : "Codex", cls: c.state === "working" ? "working" : "", name: c.title, sub: short(c.cwd), age: c.mtime, key: `codex ${c.title} ${c.cwd}` })),
@@ -554,9 +558,10 @@ async function updateClaude(node, label, btn) {
 }
 function renderDash() {
   dashMode(false); renderPluginTops(); renderOverview();
-  const blocked = data.jobs.filter(isBlocked);
-  const working = data.jobs.filter((j) => jobState(j) === "working");
-  const rest = data.jobs.filter((j) => !isBlocked(j) && jobState(j) !== "working");
+  const shown = listedJobs();
+  const blocked = shown.filter(isBlocked);
+  const working = shown.filter((j) => jobState(j) === "working");
+  const rest = shown.filter((j) => !isBlocked(j) && jobState(j) !== "working");
   const el = $("#dashBody"); const y = $("#dash").scrollTop;
   const hint = wide() && store.get("hintHidden") !== "1" ? `<div class="hint"><button class="hx" title="${t("Hide this hint")}" aria-label="${t("Hide hint")}">×</button>${t("Open any session to get <b>Chat</b> · <b>Terminal</b> · <b>Split</b> (both side by side) · <b>Changes</b> (this session's diffs).")}
     <kbd>⌘K</kbd> ${t("switch session")} · <kbd>Alt+1–4</kbd> ${t("switch view")} · <kbd>Alt+N</kbd> ${t("new")} · <kbd>/</kbd> ${t("type a message")}</div>` : "";
