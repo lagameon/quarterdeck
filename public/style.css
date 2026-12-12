@@ -479,3 +479,6 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 #taskStrip .trow { display: flex; gap: 8px; padding: 2px 0; }
 #taskStrip .trow.completed { color: var(--dim); }
 #taskStrip .trow.in_progress { color: var(--accent2); }
+
+/* another agent's session (Codex) */
+.chip.agent { background: #1d2b22; color: var(--ok); }

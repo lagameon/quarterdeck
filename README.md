@@ -52,7 +52,8 @@ What it is not: the full experience (chat view, buttons, status) is for Claude C
 - **Plug-ins** — private features (your own routes, a dashboard block, pages, session buttons) live outside the repo and load from the config, so you never need a fork. See [Plug-ins](#plug-ins).
 - **Stays up** — every `claude` / `git` / `tailscale` call runs without blocking and with a timeout; if the server's main thread is ever stuck for 45 s it exits and the service manager starts a fresh one.
 - **Pictures and files** — attach a screenshot, a photo or a file to a message (📎, paste, or drop). It is uploaded to the session's machine, into `<project>/.quarterdeck/uploads/` (a folder that ignores itself for git), and Claude Code reads it from there without a permission question; a picture goes to the model as an image. Large photos are made smaller first, HEIC becomes JPEG. Up to 8 files of 25 MB (`uploadMaxMB`) per message; uploads older than 30 days are removed.
-- **Other agents** — Codex, OpenCode, Antigravity CLI or anything else running in a tmux session: watch and drive it in the Terminal view, and get a push when it finishes or needs you, reported by the agent's own hook. See [Other agents](#other-agents).
+- **Codex** — your Codex sessions are listed and shown as a conversation; start or resume one from the page (it runs in tmux). See [Other agents](#other-agents).
+- **Other agents** — OpenCode, Antigravity CLI or anything else running in a tmux session: watch and drive it in the Terminal view, and get a push when it finishes or needs you, reported by the agent's own hook. See [Other agents](#other-agents).
 - **Keyboard** — ⌘K session switcher, Alt+1–4 Chat / Terminal / Split / Changes, Alt+N new session, `/` focus the composer.
 
 ## Requirements
@@ -163,6 +164,19 @@ Quarterdeck's chat view, buttons and status are built for Claude Code. Any other
 | See and drive the session | Chat view + real terminal | Real terminal (attach the tmux session) |
 | "Needs you" / "finished" on the dashboard, push notification | Automatic | When the agent's hook calls `scripts/qd-notify` |
 | Questions as buttons, live typing, changes, usage | Yes | No |
+
+### Codex
+
+The OpenAI Codex CLI gets more than a terminal, because it keeps a record of each session that Quarterdeck can read (`~/.codex/sessions`, developed against codex-cli 0.145 – 0.173):
+
+- **Listed** — the sessions you started yourself appear under *Codex* on the dashboard of their machine. Runs of `codex exec` (scripts, other agents delegating work) and sub-agent threads are left out.
+- **Chat view** — your messages, the replies, and each command with its output, updating while Codex works.
+- **Start and resume** — *New* has an *Agent* choice; a message typed into a listed session resumes it (`codex resume <id>`). Either way Codex runs in a tmux session of its own on that machine, so the Terminal and Split views work and it survives closing the page.
+- **Finished → push** — set for that run only (`-c notify=…`), your Codex config is not changed. Codex shows a startup warning about running without its shared background server when given `-c`; to avoid it, put the `notify` line below into `~/.codex/config.toml` yourself, and Quarterdeck passes nothing.
+
+Not there for Codex: questions and approvals as buttons (answer them in the Terminal view — including the "trust this folder" question of a new folder), live typing, the Changes view, usage numbers.
+
+### Any agent in tmux
 
 Run the agent inside tmux (`tmux new -s work`, then start it) — the session appears under *tmux* on the dashboard of that machine. A quiet terminal does not tell Quarterdeck that an agent is done, so let the agent say so: point its hook at `scripts/qd-notify`.
 

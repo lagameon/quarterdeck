@@ -9,6 +9,7 @@ import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
+import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
@@ -484,7 +485,7 @@ function parseLine(line: string, allowSidechain = false): Ev[] {
 // Incremental reader per websocket: tracks byte offset, emits complete lines only.
 class Tail {
   off = 0; rem = ""; skipPartial = false; startedMidFile = false;
-  constructor(public path: string, maxInitial = 4_000_000) {
+  constructor(public path: string, maxInitial = 4_000_000, public parse: (line: string) => Ev[] = parseLine) {
     try { const size = statSync(path).size; if (size > maxInitial) { this.off = size - maxInitial; this.skipPartial = true; this.startedMidFile = true; } } catch {}
   }
   readNew(): Ev[] {
@@ -497,9 +498,101 @@ class Tail {
       const text = this.rem + b.toString("utf8");
       const lines = text.split("\n"); this.rem = lines.pop() || "";
       if (this.skipPartial) { lines.shift(); this.skipPartial = false; } // started mid-line
-      return lines.flatMap(parseLine);
+      return lines.flatMap((l) => this.parse(l));
     } finally { closeSync(fd); }
   }
+}
+
+// ───────────────────────────── Codex sessions ─────────────────────────────
+// The OpenAI Codex CLI keeps its sessions in ~/.codex/sessions. Quarterdeck lists the ones a person started
+// (not the thousands a script or another agent runs through `codex exec`), shows them as a conversation, and can
+// start or resume one — in a tmux session, so it is driven in the Terminal view like any other terminal program.
+// Questions and approvals are answered there; there is no option card for Codex. See lib/codex.ts for the file format.
+const CODEX_DIR = join(HOME, ".codex", "sessions");
+const QD_NOTIFY = join(import.meta.dir, "scripts", "qd-notify");
+type CodexFile = { path: string; meta: CodexMeta; title?: string };
+const codexSeen = new Map<string, CodexFile | null>();                       // path → its first line (which never changes); null = not a session
+const codexById = new Map<string, CodexFile>();
+const codexTmux: Record<string, string> = confRead("codex_tmux.json", {});   // session id → the tmux session it runs in
+let codexPending: { tmux: string; cwd: string; at: number }[] = [];         // started from here, session id not known yet
+let codexScanAt = 0;
+function readHead(path: string, n: number): string { const fd = openSync(path, "r"); try { const b = Buffer.alloc(n); const k = readSync(fd, b, 0, n, 0); return b.subarray(0, k).toString("utf8"); } finally { closeSync(fd); } }
+function readTail(path: string, n: number): string { const fd = openSync(path, "r"); try { const size = statSync(path).size; const k = Math.min(n, size); const b = Buffer.alloc(k); readSync(fd, b, 0, k, size - k); return b.toString("utf8"); } finally { closeSync(fd); } }
+function codexScan() {
+  if (Date.now() - codexScanAt < 8000) return; codexScanAt = Date.now();
+  const ls = (d: string) => { try { return readdirSync(d).sort().reverse(); } catch { return [] as string[]; } };
+  let days = 0;
+  for (const y of ls(CODEX_DIR)) for (const m of ls(join(CODEX_DIR, y))) for (const day of ls(join(CODEX_DIR, y, m))) {
+    if (++days > 400) return;                                                // more than a year of days: enough
+    for (const f of ls(join(CODEX_DIR, y, m, day))) {
+      if (!f.startsWith("rollout-") || !f.endsWith(".jsonl")) continue;
+      const path = join(CODEX_DIR, y, m, day, f); if (codexSeen.has(path)) continue;
+      let meta: CodexMeta | null = null; try { meta = codexMeta(readHead(path, 8192)); } catch {}
+      const cf = meta ? { path, meta } : null; codexSeen.set(path, cf); if (cf) codexById.set(cf.meta.id, cf);
+    }
+  }
+}
+function codexTitle(cf: CodexFile): string {
+  if (cf.title) return cf.title;
+  let title = "";
+  try { for (const l of readHead(cf.path, 600_000).split("\n")) { const u = codexEvents(l).find((e) => e.k === "user"); if (u) { title = String(u.text).split("\n")[0].slice(0, 90); break; } } } catch {}
+  if (title) cf.title = title;                                               // a session without a message yet is asked again next time
+  return title || `Codex ${cf.meta.id.slice(0, 8)}`;
+}
+function listCodex(tmuxNames: string[]) {
+  codexScan();
+  const mine = [...codexById.values()].filter((c) => c.meta.mine);
+  // A session started from here: the first new session in that folder is the one running in that tmux session.
+  codexPending = codexPending.filter((p) => Date.now() - p.at < 15 * 60_000 && tmuxNames.includes(p.tmux));
+  for (const p of [...codexPending]) {
+    const c = mine.filter((x) => x.meta.cwd === p.cwd && Date.parse(x.meta.at) >= p.at - 5000 && !codexTmux[x.meta.id]).sort((a, b) => Date.parse(a.meta.at) - Date.parse(b.meta.at))[0];
+    if (c) { codexTmux[c.meta.id] = p.tmux; codexPending = codexPending.filter((x) => x !== p); confWrite("codex_tmux.json", codexTmux); }
+  }
+  let dropped = false; for (const [id, name] of Object.entries(codexTmux)) if (!tmuxNames.includes(name)) { delete codexTmux[id]; dropped = true; }
+  if (dropped) confWrite("codex_tmux.json", codexTmux);
+  const out: any[] = [];
+  for (const c of mine) {
+    let mtime = 0; try { mtime = statSync(c.path).mtimeMs; } catch { continue; }
+    out.push({ c, mtime });
+  }
+  return out.sort((a, b) => b.mtime - a.mtime).slice(0, 30).map(({ c, mtime }) => {
+    let state = "done"; if (Date.now() - mtime < 10 * 60_000) { try { state = codexState(readTail(c.path, 8000)); } catch {} }
+    return { kind: "codex", id: c.meta.id, title: codexTitle(c), cwd: c.meta.cwd, mtime, state, version: c.meta.version, ...(codexTmux[c.meta.id] ? { tmux: codexTmux[c.meta.id] } : {}) };
+  });
+}
+function codexFile(id: string): string | null { if (!/^[0-9a-f-]{20,40}$/.test(id)) return null; codexScan(); return codexById.get(id)?.path || null; }
+// Where the codex command is: the config's "codex", the usual install places, then PATH. Found once.
+let codexBinPath = "";
+async function codexBin(): Promise<string> {
+  if (codexBinPath && existsSync(codexBinPath)) return codexBinPath;
+  const conf = String(CONFIG.codex || "");
+  const found = [conf, ...[".local/bin", ".bun/bin", ".npm-global/bin"].map((d) => join(HOME, d, "codex")), "/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/usr/bin/codex"].find((f) => f.startsWith("/") && existsSync(f));
+  if (found) return (codexBinPath = found);
+  const w = await run(["which", conf || "codex"], { timeoutMs: 15000, env: childEnv() });
+  return (codexBinPath = w.code === 0 ? w.out.trim().split("\n")[0] : "");
+}
+// Start a new Codex session, or resume one, in a tmux session of its own. The notify hook is set for this run only
+// (`-c notify=…`), so "finished" reaches Quarterdeck without touching the user's Codex config.
+async function actCodexStart(body: any) {
+  const resume = body.resume ? String(body.resume) : ""; const prompt = String(body.prompt || "").trim();
+  let cwd = String(body.cwd || "");
+  if (resume) { codexScan(); const c = codexById.get(resume); if (!c) return json({ error: "unknown Codex session" }, 404); cwd = c.meta.cwd; if (codexTmux[resume]) return json({ ok: true, tmux: codexTmux[resume] }); }
+  if (!cwd || !existsSync(cwd)) return json({ error: `folder not found: ${cwd}` }, 400);
+  if (!projectDirOk(cwd)) return json({ error: tccProtected(cwd) ? "macOS protects this folder (Documents, Desktop, Downloads…); Quarterdeck does not start sessions there" : "not a folder under your home folder" }, 400);
+  const bin = await codexBin(); if (!bin) { console.warn("[codex] start: codex command not found"); return json({ error: "the codex command was not found on this machine (set \"codex\" in the config to its full path)" }, 400); }
+  const name = `cx-${Math.random().toString(16).slice(2, 6)}`;
+  // If the user's own Codex config already calls qd-notify, nothing is overridden (an override makes Codex show a
+  // startup warning: with `-c` it runs without its shared background server).
+  let hooked = false; try { hooked = /^\s*notify\s*=.*qd-notify/m.test(readFileSync(join(HOME, ".codex", "config.toml"), "utf8")); } catch {}
+  const cmd = ["tmux", "new-session", "-d", "-s", name, "-c", cwd, "-x", "120", "-y", "40", "env", `QUARTERDECK_PORT=${PORT}`, bin];
+  if (!hooked) cmd.push("-c", `notify=${JSON.stringify([QD_NOTIFY, "codex"])}`);
+  if (resume) cmd.push("resume", resume);
+  if (prompt) cmd.push("--", prompt);                                         // "--": a message that starts with "-" is not an option
+  const r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
+  if (r.code !== 0) { console.warn(`[codex] start failed: ${(r.err || r.out).trim().slice(0, 200)}`); return json({ error: (r.err || r.out || "tmux failed").trim().slice(0, 300) }, 500); }
+  if (resume) { codexTmux[resume] = name; confWrite("codex_tmux.json", codexTmux); } else codexPending.push({ tmux: name, cwd, at: Date.now() });
+  console.log(`[codex] ${resume ? "resume " + resume.slice(0, 8) : "new"} in tmux ${name}`);
+  return json({ ok: true, tmux: name });
 }
 
 // ───────────────────────────── PTY hub ─────────────────────────────
@@ -1100,7 +1193,9 @@ function agentNotify(f: Record<string, unknown>): AgentEvent | null {
   if (!message) message = str(raw.message || raw["last-assistant-message"] || raw.last_assistant_message || "", 500);
   const e: AgentEvent = { id: Math.random().toString(36).slice(2, 10), at: Date.now(), agent: str(f.agent, 24) || "agent", event: event as AgentEvent["event"],
     message, tmux: /^[\w.@%+-]{1,64}$/.test(str(f.tmux, 64)) ? str(f.tmux, 64) : "", cwd: str(f.cwd || raw.cwd, 300) };
-  const dup = agentEvents.find((x) => Date.now() - x.at < 5000 && x.tmux === e.tmux && x.event === e.event && x.message === e.message && x.agent === e.agent);
+  // The same thing twice within seconds (Codex 0.159 runs its notify program twice per turn) is one event.
+  const dup = agentEvents.find((x) => Date.now() - x.at < 5000 && x.tmux === e.tmux && x.event === e.event && x.agent === e.agent && (e.tmux || x.message === e.message));
+  if (dup && !dup.message) dup.message = e.message;
   if (dup || agentEvents.filter((x) => Date.now() - x.at < 60_000).length >= 30) return null;   // a hook gone wild must not flood the phone
   for (const x of agentEvents) if (x.tmux === e.tmux && x.agent === e.agent) x.cleared = true;      // only the latest state of a session counts
   agentEvents.push(e); if (agentEvents.length > 60) agentEvents.shift();
@@ -1278,13 +1373,14 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (!targetCommand(key)) return new Response("bad target", { status: 400 });
       if (server.upgrade(req, { data: { kind: "pty", key, who: auth.who, peer: authPeer(req, ip) } })) return;
     } else {
-      const file = findSessionFile(url.searchParams.get("session") || "");
+      const cx = url.searchParams.get("codex");
+      const file = cx ? codexFile(cx) : findSessionFile(url.searchParams.get("session") || "");
       if (!file) return new Response("no session", { status: 404 });
       // "Load earlier" re-opens the tail with a larger event limit and byte window (both capped).
       const num = (k: string, def: number, lo: number, hi: number) => { const v = Number(url.searchParams.get(k)); return Number.isFinite(v) && v > 0 ? Math.max(lo, Math.min(hi, Math.floor(v))) : def; };
       const limit = num("limit", 150, 50, 6000), bytes = num("bytes", 3_000_000, 1_000_000, 40_000_000);
       const tkey = normKey(url.searchParams.get("target") || ""); const target = tkey && targetCommand(tkey) ? tkey : undefined;
-      if (server.upgrade(req, { data: { kind: "tail", tail: new Tail(file, bytes), limit, target, who: auth.who, peer: authPeer(req, ip) } })) return;
+      if (server.upgrade(req, { data: { kind: "tail", tail: new Tail(file, bytes, cx ? (codexEvents as unknown as (l: string) => Ev[]) : parseLine), limit, target: cx ? undefined : target, who: auth.who, peer: authPeer(req, ip) } })) return;
     }
     return new Response("upgrade failed", { status: 400 });
   }
@@ -1316,7 +1412,8 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const transcripts = listTranscripts(Number(url.searchParams.get("limit") || 40), jobSids);
       const tmux = (await listTmux()).map((x) => ({ ...x, agent: agentOf(x.name) }));
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
-      return json({ jobs, transcripts, tmux, cwds, ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
+      let codex: any[] = []; try { codex = listCodex(tmux.map((x) => x.name)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
+      return json({ jobs, transcripts, tmux, codex, cwds, ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }
     if (path === "/api/job") {
       const id = url.searchParams.get("id") || "";
@@ -1411,6 +1508,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/new") return actNew(body);
       if (path === "/api/resume") return actResume(body);
       if (path === "/api/send") return actSend(body);
+      if (path === "/api/codex/start") return actCodexStart(body);
       if (path === "/api/notify-prefs") return setNotifyPrefs(body);
       if (path === "/api/keys") return actKeys(body);
       if (path === "/api/stop") return actStop(body);

@@ -1,0 +1,71 @@
+// OpenAI Codex CLI sessions, read from Codex's own files (~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl).
+// Like everything Quarterdeck reads, these are not a public interface; the shapes below are those of codex-cli
+// 0.145 – 0.173. Unknown lines are skipped, never an error.
+//
+// A rollout file starts with a `session_meta` line. `originator` tells who started the session:
+//   codex-tui   a person, in a terminal            → listed
+//   codex_exec  `codex exec …` — a script or another agent delegating work → not listed (there are thousands)
+// and a `source` that is an object marks a sub-agent thread of another session → not listed either.
+
+export type CodexMeta = { id: string; cwd: string; originator: string; version: string; at: string; mine: boolean };
+
+// The first line can be very long (it carries the base instructions), so the few fields are picked out of its start
+// instead of parsing the whole line.
+export function codexMeta(head: string): CodexMeta | null {
+  if (!head.includes('"session_meta"')) return null;
+  const str = (k: string) => (head.match(new RegExp(`"${k}":"((?:[^"\\\\]|\\\\.)*)"`)) || [])[1] ?? "";
+  const id = str("id") || str("session_id"); if (!id) return null;
+  const originator = str("originator"); const source = str("source");               // "" when `source` is an object (a sub-agent)
+  let cwd = str("cwd"); try { cwd = JSON.parse(`"${cwd}"`); } catch {}
+  return { id, cwd, originator, version: str("cli_version"), at: (head.match(/"timestamp":"([^"]+)"/) || [])[1] || "",
+    mine: originator !== "codex_exec" && !!source && str("thread_source") !== "subagent" };
+}
+
+type Ev = { k: string; id: string; ts: string; [x: string]: unknown };
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…" : s);
+const textOf = (content: unknown) => (Array.isArray(content) ? content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("\n") : typeof content === "string" ? content : "");
+
+// What a tool call does, in one line. Codex runs shell commands through a small script:
+//   text(await tools.exec_command({cmd:"cat note.txt",max_output_tokens:2000}));
+function toolSummary(name: string, input: string): string {
+  const cmd = input.match(/\bcmd\s*:\s*"((?:[^"\\]|\\.)*)"/) || input.match(/"(?:command|cmd)"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (cmd) { try { return JSON.parse(`"${cmd[1]}"`).split("\n")[0].slice(0, 200); } catch { return cmd[1].slice(0, 200); } }
+  return input.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+// One rollout line → chat events, in the vocabulary the page already knows (user, assistant, tool, result, note).
+export function codexEvents(line: string): Ev[] {
+  if (!line.startsWith("{")) return [];
+  let d: any; try { d = JSON.parse(line); } catch { return []; }
+  const p = d.payload; if (!p || typeof p !== "object") return [];
+  const ts = d.timestamp || "", id = `cx${d.ordinal ?? ""}:${p.id || p.call_id || ts}`;
+  if (d.type === "compacted") return [{ k: "note", kind: "compact", id, ts, text: "Conversation compacted" }];
+  if (d.type !== "response_item") return [];
+  if (p.type === "message") {
+    const text = textOf(p.content).trim();
+    if (!text) return [];
+    if (p.role === "assistant") return [{ k: "assistant", id, ts, text }];
+    if (p.role === "user" && !text.startsWith("<") && !text.startsWith("# AGENTS.md instructions")) return [{ k: "user", id, ts, text }];   // "<environment_context>…" etc. are Codex's own notes
+    return [];
+  }
+  if (p.type === "custom_tool_call" || p.type === "function_call" || p.type === "local_shell_call") {
+    const input = typeof p.input === "string" ? p.input : typeof p.arguments === "string" ? p.arguments : JSON.stringify(p.action ?? p.input ?? p.arguments ?? "");
+    const shell = /exec_command|"command"|\bcmd\b/.test(input) || p.type === "local_shell_call";
+    return [{ k: "tool", id, ts, name: shell ? "Shell" : String(p.name || "tool"), summary: toolSummary(String(p.name || ""), input), input: clip(input, 3000), toolId: String(p.call_id || p.id || id) }];
+  }
+  if (p.type === "custom_tool_call_output" || p.type === "function_call_output" || p.type === "local_shell_call_output") {
+    let text = textOf(p.output) || (typeof p.output === "string" ? p.output : "");
+    // {"chunk_id":…,"output":"…","exit_code":0}: show the output, flag a non-zero exit
+    let isError = false;
+    const m = text.match(/\{"chunk_id"[\s\S]*\}\s*$/);
+    if (m) { try { const o = JSON.parse(m[0]); text = String(o.output ?? ""); isError = typeof o.exit_code === "number" && o.exit_code !== 0; } catch {} }
+    return [{ k: "result", id, ts, toolId: String(p.call_id || ""), text: clip(text.trim(), 4000), isError }];
+  }
+  return [];
+}
+
+// Is a turn running? The last `task_started` / `task_complete` in the tail of the file says so.
+export function codexState(tail: string): "working" | "done" {
+  const a = tail.lastIndexOf('"type":"task_started"'), b = Math.max(tail.lastIndexOf('"type":"task_complete"'), tail.lastIndexOf('"type":"turn_aborted"'));
+  return a > b ? "working" : "done";
+}
