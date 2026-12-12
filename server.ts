@@ -8,6 +8,7 @@ import { startWatchdog } from "./lib/watchdog";
 import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
+import { inputBox, notesOf } from "./lib/notes";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
@@ -421,6 +422,8 @@ type Ev =
 function clip(s: string, n: number) { return s.length > n ? s.slice(0, n) + `\n… [${s.length - n} more chars]` : s; }
 function toolSummary(name: string, inp: any): string {
   if (!inp || typeof inp !== "object") return "";
+  if (name === "TaskCreate") return String(inp.subject || "").slice(0, 200);
+  if (name === "TaskUpdate") return `#${inp.taskId}${inp.status ? " → " + inp.status : ""}${inp.subject ? " · " + String(inp.subject).slice(0, 150) : ""}`;
   const pick = inp.command ?? inp.file_path ?? inp.pattern ?? inp.description ?? inp.url ?? inp.query ?? inp.prompt ?? inp.skill ?? inp.path ?? "";
   return String(pick).split("\n")[0].slice(0, 200);
 }
@@ -435,21 +438,27 @@ function parseLine(line: string, allowSidechain = false): Ev[] {
   if (d.isSidechain && !allowSidechain) return [];
   const ts = d.timestamp || "", uuid = d.uuid || "";
   const evs: Ev[] = [];
+  // What the terminal shows besides messages and tool calls: recaps, notices, messages from other sessions, your own
+  // "!" commands, the task list (lib/notes.ts).
+  const notes = notesOf(d).map((n, i) => ({ ...n, id: `${uuid || ts}:n${i}`, ts })) as unknown as Ev[];
+  if (d.type === "system") return notes;
   // A task notification that arrives while the session is busy is not written as a user message but as a
   // queued command (an attachment line). Without this, a background shell that ended mid-turn stayed "running".
   if (d.type === "attachment") {
     const tn = taskNotification(d); if (tn) return [{ k: "bgdone", id: `${uuid}:bg`, ts, ...tn }];
-    return queuedUserTexts(d).map((text, i) => ({ k: "user", id: `${uuid}:q${i}`, ts, text }));   // typed while Claude was working
+    const typed = queuedUserTexts(d).map((text, i) => ({ k: "user", id: `${uuid}:q${i}`, ts, text })) as Ev[];   // typed while Claude was working
+    return typed.length ? typed : notes;
   }
   if (d.type === "user") {
     const c = d.message?.content;
     if (typeof c === "string") {
       if (d.isMeta) return [];
+      if (/^<bash-(?:input|stdout)>/.test(c)) return notes;                              // a command run with "!", and its output
       // A background shell / async sub-agent finished: tell the page which one, so it can stop polling it.
       const tn = taskNotification(d);
       if (tn) evs.push({ k: "bgdone", id: `${uuid}:bg`, ts, ...tn });
       if (c.startsWith("<task-notification>") || c.startsWith("<system-reminder>")) evs.push({ k: "system", id: uuid, ts, text: clip(c.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), 400) });
-      else if (c.startsWith("<command-name>") || c.startsWith("<local-command")) evs.push({ k: "system", id: uuid, ts, text: clip(c.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), 300) });
+      else if (c.startsWith("<command-name>") || c.startsWith("<command-message>") || c.startsWith("<local-command")) evs.push({ k: "system", id: uuid, ts, text: clip(c.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), 300) });
       else { const text = userText(c); if (text) evs.push({ k: "user", id: uuid, ts, text }); }
     } else if (Array.isArray(c)) {
       c.forEach((b: any, i: number) => {
@@ -469,7 +478,7 @@ function parseLine(line: string, allowSidechain = false): Ev[] {
       else if (b?.type === "tool_use") evs.push({ k: "tool", id: `${uuid}:${i}`, ts, name: b.name, summary: toolSummary(b.name, b.input), input: clip(JSON.stringify(b.input, null, 2), 3000), toolId: b.id });
     });
   }
-  return evs;
+  return notes.length ? evs.concat(notes) : evs;
 }
 
 // Incremental reader per websocket: tracks byte offset, emits complete lines only.
@@ -739,8 +748,22 @@ async function actSend(body: any) {
   agentCleared(key);
   if (fresh) await waitQuiet(p, 1500, 12000);
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
-  if (body.enter !== false) { await Bun.sleep(text ? 200 : 0); p.write("\r"); }
-  return json({ ok: true });
+  let stuck = false, retries = 0;
+  if (body.enter !== false) {
+    await Bun.sleep(text ? 250 : 0); p.write("\r");
+    // Claude Code sometimes swallows an Enter that comes right after a paste: the text then sits in its input box,
+    // unsent, while the page says "sent". Look at the box; while the text is still there, press Enter again.
+    // (Only then — an Enter into anything else could answer a question that has just appeared.)
+    const key16 = text.replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 16);
+    const inBox = () => { const b = inputBox(p.lines()); return !!b && !!key16 && b.replace(/[^\p{L}\p{N}]+/gu, "").includes(key16); };
+    if (key16) for (let i = 0; i < 4; i++) {
+      await Bun.sleep(450 + i * 350);
+      if (!inBox()) { stuck = false; break; }
+      stuck = true; if (i < 3) { p.write("\r"); retries++; }
+    }
+    if (retries) console.log(`[send] ${key}: Enter repeated ${retries}×${stuck ? " — still not submitted" : ""}`);
+  }
+  return json({ ok: true, ...(stuck ? { stuck: true } : {}) });
 }
 // In a Claude session's main view with an empty input box, Left opens Claude Code's own "all sessions" overview
 // (hint "← N agents" in the footer). Quarterdeck's dashboard is that overview, and leaving it with Esc closes the

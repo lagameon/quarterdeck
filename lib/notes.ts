@@ -1,0 +1,69 @@
+// Things the terminal shows that are neither a user line, an assistant line nor a tool call — and that the Chat view
+// therefore left out: a recap after you have been away, "conversation compacted", notices from Claude Code, a message
+// from another session, a shell command you ran yourself with "!", and the task list.
+// One transcript line in, zero or more events out. Shapes are those of Claude Code 2.1.33x transcripts.
+export type Note =
+  | { k: "note"; kind: "recap" | "compact" | "info" | "warn" | "peer" | "shell"; text: string; from?: string }
+  | { k: "user"; text: string }
+  | { k: "tasks"; items: { id: string; subject: string; status: string }[] }
+  | { k: "task"; id: string; subject?: string; status?: string };
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…" : s);
+const kTok = (n: unknown) => (typeof n === "number" ? `${Math.round(n / 1000)}k` : "");
+
+export function notesOf(d: any): Note[] {
+  if (!d || d.isSidechain) return [];
+  if (d.type === "system") {
+    const text = String(d.content || "").trim();
+    if (d.subtype === "away_summary" && text) return [{ k: "note", kind: "recap", text: clip(text.replace(/\s*\(disable recaps in \/config\)\s*$/, ""), 1200) }];
+    if (d.subtype === "compact_boundary") {
+      const m = d.compactMetadata || {};
+      return [{ k: "note", kind: "compact", text: (text || "Conversation compacted") + (m.preTokens ? ` (${kTok(m.preTokens)} → ${kTok(m.postTokens)} tokens)` : "") }];
+    }
+    if (d.subtype === "informational" && text) return [{ k: "note", kind: d.level === "warning" ? "warn" : "info", text: clip(text, 600) }];
+    return [];
+  }
+  if (d.type === "attachment") {
+    const a = d.attachment || {};
+    if (a.type === "task_reminder" && Array.isArray(a.content))
+      return [{ k: "tasks", items: a.content.filter((t: any) => t && t.id != null).map((t: any) => ({ id: String(t.id), subject: String(t.subject || ""), status: String(t.status || "pending") })) }];
+    const origin = typeof a.origin === "string" ? a.origin : a.origin?.kind;
+    if (a.type === "queued_command" && origin === "peer" && typeof a.prompt === "string") {
+      const m = a.prompt.match(/^<cross-session-message\b([^>]*)>\n?([\s\S]*?)\n?(?:<\/cross-session-message>\s*)?$/);
+      if (m) return [{ k: "note", kind: "peer", from: (m[1].match(/from-name="([^"]*)"/) || [])[1] || "another session", text: clip(m[2].trim(), 2000) }];
+    }
+    return [];
+  }
+  if (d.type === "user") {
+    const c = d.message?.content;
+    if (typeof c === "string" && !d.isMeta) {
+      const cmd = c.match(/^<bash-input>([\s\S]*?)<\/bash-input>\s*$/);
+      if (cmd) return [{ k: "user", text: "! " + cmd[1].trim() }];                       // a command you ran yourself with "!"
+      const out = c.match(/^<bash-stdout>([\s\S]*?)<\/bash-stdout>\s*(?:<bash-stderr>([\s\S]*?)<\/bash-stderr>)?\s*$/);
+      if (out) return [{ k: "note", kind: "shell", text: clip([out[1], out[2] || ""].map((x) => x.trim()).filter(Boolean).join("\n") || "(no output)", 3000) }];
+    }
+    // a task was created: the result names it
+    const task = d.toolUseResult && typeof d.toolUseResult === "object" ? d.toolUseResult.task : null;
+    if (task && task.id != null && typeof task.subject === "string") return [{ k: "task", id: String(task.id), subject: task.subject, status: "pending" }];
+    return [];
+  }
+  if (d.type === "assistant") {
+    const out: Note[] = [];
+    for (const b of Array.isArray(d.message?.content) ? d.message.content : [])
+      if (b?.type === "tool_use" && b.name === "TaskUpdate" && b.input?.taskId != null && (b.input.status || b.input.subject))
+        out.push({ k: "task", id: String(b.input.taskId), ...(b.input.status ? { status: String(b.input.status) } : {}), ...(b.input.subject ? { subject: String(b.input.subject) } : {}) });
+    return out;
+  }
+  return [];
+}
+
+// What is in the terminal's input box right now (between the two rules above the footer), without the "❯ ".
+// Used after pasting a message: if the text is still there, the Enter that followed it was not taken.
+export function inputBox(lines: string[]): string | null {
+  const L = lines.map((l) => l.replace(/\s+$/, ""));
+  const rules: number[] = []; for (let i = 0; i < L.length; i++) if (/^[─━]{20,}/.test(L[i])) rules.push(i);
+  if (rules.length < 2) return null;
+  const body = L.slice(rules[rules.length - 2] + 1, rules[rules.length - 1]);
+  if (!body.length || !/^\s*❯/.test(body[0])) return null;
+  return body.map((l, i) => (i === 0 ? l.replace(/^\s*❯\s?/, "") : l.trim())).join("\n").trim();
+}

@@ -901,6 +901,20 @@ setInterval(() => {
 // What is still running in the background, right above the message box: the tool call that started it scrolls
 // away, this does not. One chip per sub-agent / background shell; tap = jump to it in the conversation.
 // A finished one shows "✓" for 20 seconds, then leaves.
+// The task list Claude keeps (the terminal shows it under the conversation; ctrl+t there). One line above the
+// message box: how many are done and what is in progress; tap to see all of them.
+function renderTasks() {
+  const el = $("#taskStrip"); if (!el) return;
+  const items = cur?.tasks && !$("#chat").hidden ? [...cur.tasks.entries()].filter(([, x]) => x.subject) : [];
+  const open = items.filter(([, x]) => x.status !== "completed");
+  if (!items.length || !open.length) { el.hidden = true; el.innerHTML = ""; return; }
+  const done = items.length - open.length; const now = items.find(([, x]) => x.status === "in_progress");
+  const mark = (s) => (s === "completed" ? "✔" : s === "in_progress" ? "◼" : "◻");
+  el.hidden = false;
+  el.innerHTML = `<button type="button" class="tsum"><span class="tcar">${cur.tasksOpen ? "▾" : "▸"}</span><b>${t("{d}/{n} tasks done", { d: done, n: items.length })}</b>${now ? `<span class="tnow">◼ ${esc(now[1].subject)}</span>` : ""}</button>` +
+    (cur.tasksOpen ? `<div class="tlist">${items.map(([, x]) => `<div class="trow ${x.status}"><span>${mark(x.status)}</span>${esc(x.subject)}</div>`).join("")}</div>` : "");
+  el.querySelector(".tsum").onclick = () => { cur.tasksOpen = !cur.tasksOpen; renderTasks(); };
+}
 function renderBgStrip() {
   const el = $("#bgStrip"); if (!el) return;
   const now = Date.now(); const items = [];
@@ -932,6 +946,12 @@ function addEvent(e) {
   if (ts && ts - cur.lastTs > 20 * 60_000) { const d = document.createElement("div"); d.className = "ts-label"; d.textContent = new Date(ts).toLocaleString(); ev.appendChild(d); }
   if (ts) cur.lastTs = ts;
   if (e.k === "bgdone") { markBgDone(e.taskId, e.status, ts); return; }
+  if (e.k === "tasks") { cur.tasks = new Map(e.items.map((x) => [x.id, { subject: x.subject, status: x.status }])); renderTasks(); return; }
+  if (e.k === "task") {
+    const m = (cur.tasks ||= new Map()); const old = m.get(e.id) || { subject: "", status: "pending" };
+    if (e.status === "deleted") m.delete(e.id); else m.set(e.id, { subject: e.subject || old.subject, status: e.status || old.status });
+    renderTasks(); return;
+  }
   if (e.k === "result") {
     const det = cur.toolEls.get(e.toolId); if (!det) return;
     if (cur.runningTool === e.toolId) cur.runningTool = null;
@@ -975,7 +995,14 @@ function addEvent(e) {
   const reused = !!div;
   if (!div) div = document.createElement("div");
   div.className = `ev ${e.k}`; if (e.id) div.dataset.id = e.id;
-  if (e.k === "user" || e.k === "system") div.textContent = e.text;
+  if (e.k === "note") {
+    // recap after being away · conversation compacted · a notice · a message from another session · output of your own "!" command
+    div.className = `ev note ${e.kind}`;
+    if (e.kind === "peer") div.innerHTML = `<details><summary>✉ ${t("Message from {name}", { name: `<b>${esc(e.from || "")}</b>` })}<span class="nprev">${esc(e.text.slice(0, 90))}</span></summary><div class="nbody"></div></details>`, div.querySelector(".nbody").textContent = e.text;
+    else if (e.kind === "shell") { const pre = document.createElement("pre"); pre.textContent = e.text; div.appendChild(pre); }
+    else div.textContent = ({ recap: "※ ", compact: "⟲ ", warn: "⚠ ", info: "ℹ " }[e.kind] || "") + e.text;
+  }
+  else if (e.k === "user" || e.k === "system") div.textContent = e.text;
   else if (e.k === "assistant") { div.innerHTML = md(e.text); cur.lastAsst = bare(e.text); }
   else if (e.k === "tool") {
     const det = document.createElement("details"); det.className = "tool";
@@ -1201,8 +1228,10 @@ $("#composer").onsubmit = async (e) => {
       attach.files = []; renderAttach();
     }
     if (cur.kind === "transcript") await resume(text);
-    else if (cur.ptyWs?.readyState === 1) { sendPty({ t: "in", d: `\x1b[200~${text}\x1b[201~` }); setTimeout(() => sendPty({ t: "in", d: "\r" }), 150); }
-    else await api(nb(cur.node) + "/api/send", { target: cur.target, text });
+    else {   // always through the server: it checks that the Enter after the paste was taken, and repeats it if not
+      const r = await api(nb(cur.node) + "/api/send", { target: cur.target, text });
+      if (r.stuck) toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"));
+    }
     input.value = ""; input.style.height = "auto"; syncSend();
     if (cur.kind === "job" && !$("#chat").hidden && text.trim()) { addPending(text); cur.workSince = cur.awaitingSince = Date.now(); renderActivity(); }
     else toast(t("sent"));
