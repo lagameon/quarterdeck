@@ -72,7 +72,9 @@ CHAT = [
 MENU = {"title": "How many retries should the worker make before it marks a webhook job failed?", "tabs": "", "footer": "", "multiSelect": False, "hasTabs": False,
         "options": [{"n": 1, "label": "Keep 3, add backoff (recommended)", "desc": "1 s, 10 s, 60 s — covers short outages", "selected": True, "checked": None},
                     {"n": 2, "label": "Raise to 5", "desc": "adds 5 min and 30 min — covers a deploy", "selected": False, "checked": None},
-                    {"n": 3, "label": "Leave as it is", "desc": "3 attempts, no backoff", "selected": False, "checked": None}]}
+                    {"n": 3, "label": "Leave as it is", "desc": "3 attempts, no backoff", "selected": False, "checked": None},
+                    {"n": 4, "label": "Type something else", "desc": "", "selected": False, "checked": None}],
+        "input": 4, "typing": False, "onSubmit": False}
 LIVE_TEXT = ("With backoff in place, a short outage on our side no longer turns into a failed job.\n\nWhat changes:\n\n"
              "1. Attempt 1 runs at once, as before.\n2. Attempt 2 waits 1 second, attempt 3 waits 10 seconds.\n3. After the third failure the job is parked and you get a notification.\n\n"
              "Nothing changes for events that succeed the first time, which is 99.4% of them in last month's log.")

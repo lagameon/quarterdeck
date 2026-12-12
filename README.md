@@ -35,14 +35,14 @@ What it is not: the full experience (chat view, buttons, status) is for Claude C
 ## Features
 
 - **Dashboard** — background sessions grouped as *Needs you* / *Running* / *Finished*, with the question each one is waiting on or its result line; recent interactive transcripts (resumable); tmux sessions. The tab title shows how many sessions are waiting on you.
-- **Chat view** — the session transcript rendered as a conversation (Markdown, tool calls folded with their output), updating live. Readable on a phone, unlike a TUI.
+- **Chat view** — the session transcript rendered as a conversation (Markdown, tool calls folded with their output). The reply is typed out while Claude writes it, tables included; a running shell command shows for how long it has run and how many lines it has printed; a message you send while Claude is working appears in its place. Readable on a phone, unlike a TUI.
 - **Terminal view** — the real Claude Code TUI (`claude attach <id>`) in xterm.js. One PTY per session on the server, shared by all your devices (tmux-style); the screen is replayed when you reconnect (mosh-style). A key bar provides Esc, ⇧Tab, arrows, 1/2/3, ^C for touch keyboards.
 - **Sub-agents & background shells** — an Agent call shows the sub-agent live (running / done, step count, latest tool) and, expanded, its own steps; a background Bash command shows its output tail live and turns ✓ when it finishes.
-- **Menus as buttons** — when Claude shows a numbered menu (a multiple-choice question, a permission prompt), the Chat view shows it as tappable buttons. The server keeps a headless terminal mirror of each attached session to see it.
+- **Menus as buttons** — when Claude shows a numbered menu (a question, several questions in a row, a multi-select, a permission prompt), the Chat view shows it as a card of tappable buttons with Back / Next / Submit; the "type your own answer" option is a text field. The server keeps a headless terminal mirror of each attached session to see it.
 - **Composer** — works with CJK input methods; text is pasted into the session and submitted.
 - **Split view & changes** — on wide screens (≥ 900 px: laptop, iPad landscape) a session sidebar, chat beside the live terminal, and a *Changes* tab with the diffs of the files *this* session edited.
 - **Continue / start / stop / close** — resume an interactive transcript as a background session, start a new one in a chosen directory, stop one, or close it (×). Closing runs `claude rm`; the transcript stays, so the conversation remains resumable.
-- **Push notifications** — Web Push (iOS/iPadOS Home Screen app, desktop browsers) and optionally a Telegram bot, sent by the server when a session becomes *blocked* or *done*. Tapping opens that session.
+- **Push notifications** — Web Push (iOS/iPadOS Home Screen app, desktop browsers) and optionally a Telegram bot, sent by the server when a session becomes *blocked* or *done*. Tapping opens that session. You decide how much: each session can be set to *always / only when it needs me / never*, quiet hours hold back "finished" at night, and a session that works by itself for hours sends at most one "finished" per 15 minutes. Nothing is sent for a session you are looking at.
 - **Overview** — today's tiles (running / waiting / done, active sessions, your messages, Claude turns and tool calls, output and input tokens by model) and 14-day charts, built incrementally from your local transcripts. Optional subscription-quota tiles from a [quotad](#optional-quota-tiles)-compatible endpoint.
 - **Several accounts** — keep more than one Claude account signed in side by side and pick the account when you start or resume a session; every session shows which account it runs on. See [Several accounts](#several-accounts).
 - **Several machines** — one page for the Claude Code sessions on all your machines (e.g. a desktop, a laptop and a Linux workstation): every session shows its machine, and Start / Chat / Terminal / menus / Stop act on the machine it lives on. The dashboard has one line per machine (free disk, load, memory, GPU, Claude Code version, login expiry) and warns about low disk, an expiring login or a machine on an older Quarterdeck. See [Several machines](#several-machines).
@@ -98,6 +98,8 @@ Browsers only allow Web Push on HTTPS. Tailscale can provide a certificate:
 | `allowedHosts` | `[]` | Extra Host names to accept (localhost and the machine's Tailscale names/IPs are always allowed). |
 | `notifyDone` | `true` | Also notify when a session finishes, not only when it needs you. |
 | `hideBody` | `false` | Notifications show neither session names nor text (lock-screen privacy). |
+| `doneGapMinutes` | `15` | At most one "finished" notification per session in this many minutes (`0` = no limit). |
+| `uploadMaxMB` | `25` | Largest picture or file that can be attached to a message. |
 | `claude`, `tailscale` | auto | Paths to the CLIs. |
 | `quotaUrl` | — | Optional quota endpoint, see below. |
 | `telegram` | — | `{ "token": "...", "chatId": "..." }` for a **dedicated** bot. |
