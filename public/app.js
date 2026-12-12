@@ -690,6 +690,11 @@ function openChat(opt = {}) {
     const d = JSON.parse(m.data); if (ctx !== cur) return;
     if (d.t === "menu") { ctx.menuPushed = true; if (!$("#chat").hidden) renderPrompt(d.menu); return; } // menus come with the stream — no polling
     if (d.t === "live") { renderLive(d); return; }
+    if (d.t === "run") {                                       // the shell command that is running: time and lines so far, on its box
+      const det = d.run && ctx.runningTool && ctx.toolEls.get(ctx.runningTool);
+      if (det) { const st = det.querySelector(".st"); if (st?.classList.contains("pending")) st.textContent = `${t("running")} · ${d.run.secs}${d.run.lines != null ? " · " + t("{n} lines of output", { n: d.run.lines }) : ""}`; }
+      return;
+    }
     if (d.t !== "events") return;
     const chat = $("#chat"); const stick = !d.initial && following();
     if (d.initial) {
@@ -751,8 +756,12 @@ function liveFrame() {
   }
   if (live.shown < live.target.length) live.raf = requestAnimationFrame(liveFrame);
 }
+// Letters and digits only: the terminal shows Markdown rendered (no **, other bullets), the transcript has it raw.
+const bare = (x) => String(x || "").replace(/[^\p{L}\p{N}]+/gu, "");
 function renderLive(d) {
-  const text = d.text || "";
+  let text = d.text || "";
+  // Text with a tool already under it is a finished message. If the conversation has it, do not show it a second time.
+  if (d.settled && text) { const head = bare(text).slice(0, 40); if (head && (cur.lastAsst || "").includes(head)) text = ""; }
   if (!text) {                                   // the turn left the screen: the finished message is about to arrive — keep the text until then
     if ($("#liveText") && !live.endTimer) live.endTimer = setTimeout(liveDrop, 4000);
     return;
@@ -925,6 +934,7 @@ function addEvent(e) {
   if (e.k === "bgdone") { markBgDone(e.taskId, e.status, ts); return; }
   if (e.k === "result") {
     const det = cur.toolEls.get(e.toolId); if (!det) return;
+    if (cur.runningTool === e.toolId) cur.runningTool = null;
     { const st = det.querySelector(".st"); st.textContent = e.isError ? t("error") : "✓"; st.className = `st ${e.isError ? "err" : ""}`; } // generic first; special states below override it
     const sub = cur.subs.get(e.toolId);
     if (sub) { // sub-agent: async ones keep running until their task notification; sync ones are done now
@@ -966,12 +976,13 @@ function addEvent(e) {
   if (!div) div = document.createElement("div");
   div.className = `ev ${e.k}`; if (e.id) div.dataset.id = e.id;
   if (e.k === "user" || e.k === "system") div.textContent = e.text;
-  else if (e.k === "assistant") div.innerHTML = md(e.text);
+  else if (e.k === "assistant") { div.innerHTML = md(e.text); cur.lastAsst = bare(e.text); }
   else if (e.k === "tool") {
     const det = document.createElement("details"); det.className = "tool";
     det.innerHTML = `<summary><span class="tn" title="${esc(e.name)}">${esc(toolName(e.name))}</span>${sumHtml(e.summary)}<span class="st pending">…</span></summary>`;
     const pre = document.createElement("pre"); pre.textContent = e.input; det.appendChild(pre);
     cur.toolEls.set(e.toolId, det); div.appendChild(det);
+    if (e.name === "Bash") cur.runningTool = e.toolId;
     { const tmp = document.createElement("span"); tmp.innerHTML = sumHtml(e.summary); det.dataset.label = tmp.textContent.trim().slice(0, 80); }
     if (e.name === "Agent" || e.name === "Task") {
       const feed = document.createElement("div"); feed.className = "subfeed"; feed.textContent = "…"; det.appendChild(feed);
@@ -1087,7 +1098,15 @@ function connectPty(ctx) {
 function sendPty(m) { const ws = cur?.ptyWs; if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 function fitTerm(force) {
   if (!cur?.term || $("#term").hidden) return;
-  try { cur.fit.fit(); } catch {}
+  // In split view the option card takes room from the terminal. If the terminal then told the program to shrink to what
+  // is left, the question no longer fitted on its screen, the card (which is read off that screen) vanished, the
+  // terminal grew back, the card came back … a loop, three times a second — and whatever you were typing in the card
+  // was thrown away each time. So while the card shows, the terminal never asks the program for FEWER rows; it is
+  // simply cut off at the bottom until the question is answered.
+  let prop = null; try { prop = cur.fit.proposeDimensions(); } catch {}
+  const floor = !$("#promptCard").hidden ? cur.rows || 24 : 0;
+  if (prop && prop.rows < floor) { try { cur.term.resize(prop.cols, floor); } catch {} }
+  else { try { cur.fit.fit(); } catch {} }
   const { cols, rows } = cur.term;
   if (force || cols !== cur.cols || rows !== cur.rows) { cur.cols = cols; cur.rows = rows; sendPty({ t: "resize", cols, rows }); }
 }
@@ -1205,14 +1224,34 @@ async function pollPrompt() {
   ctx.promptBusy = true;
   try {
     const d = await api(nb(ctx.node) + "/api/prompt", { target: ctx.target });
-    if (ctx === cur) renderPrompt(d.menu);
+    if (ctx === cur && (d.menu || !ctx.menuPushed)) renderPrompt(d.menu);   // once the stream delivers menus, "none" comes from the stream only
   } catch {} finally { ctx.promptBusy = false; }
 }
 function renderPrompt(m) {
   const el = $("#promptCard");
-  const sig = m ? JSON.stringify(m) : "";
+  cur.promptWant = m || null;
+  if (!m) {
+    // A menu that is gone for a moment (the program repaints its screen, e.g. after a resize) must not tear the card
+    // down: wait, and take it away only if it is still gone.
+    if (el.hidden) { cur.promptSig = ""; return; }
+    const ctx = cur; clearTimeout(ctx.promptGone);
+    ctx.promptGone = setTimeout(() => { if (ctx === cur && !ctx.promptWant) { ctx.promptSig = ""; ctx.promptMenu = null; el.hidden = true; el.innerHTML = ""; fitTerm(); } }, 900);
+    return;
+  }
+  clearTimeout(cur.promptGone);
+  const sig = JSON.stringify(m);
   if (sig === cur.promptSig) return; cur.promptSig = sig;
-  if (!m) { el.hidden = true; el.innerHTML = ""; return; }
+  const before = cur.promptMenu; cur.promptMenu = m;            // the handlers below always read the latest menu
+  // Someone is typing in the card's text field and it is still the same question: do not rebuild the card under their
+  // fingers (that drops the focus, the keyboard and an input method's half-typed word) — only update the marks.
+  if (!el.hidden && before && before.title === m.title && before.options.length === m.options.length && document.activeElement?.classList?.contains("pc-text")) {
+    for (const o of m.options) {
+      const row = el.querySelector(`.pc-opt[data-n="${o.n}"]`); if (!row) continue;
+      row.classList.toggle("sel", !!o.selected); row.classList.toggle("on", !!o.checked);
+      const mark = row.querySelector(".box"); if (mark) mark.textContent = o.checked ? "☑" : "☐";
+    }
+    return;
+  }
   el.hidden = false;
   // Tab bar ("← ☒ Color ☐ Toppings ✔ Submit →") → readable steps: answered ones get a check mark.
   // Both header styles: "☒ Size  ☐ Toppings  ✔ Submit" (mark first) and "Ask  Size ✔   Toppings   Submit" (mark after).
@@ -1256,11 +1295,12 @@ function renderPrompt(m) {
   };
   const raw = async (data) => { if (cur.ptyWs?.readyState === 1) sendPty({ t: "in", d: data }); else await api(nb(cur.node) + "/api/keys", { target: cur.target, data }); };
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  const selN = m.options.find((o) => o.selected)?.n ?? null;
+  const M = () => cur.promptMenu || m;
+  const selOf = () => M().options.find((o) => o.selected)?.n ?? null;
   el.querySelectorAll("button.pc-opt").forEach((b) => (b.onclick = async () => {
     b.classList.add("sending"); const n = +b.dataset.n;
     // With the cursor in the text field a digit would be typed INTO it: step out of the field first.
-    if (m.typing && inputN !== null) { try { await raw(n < inputN ? K.up : K.down); await pause(180); } catch {} }
+    if (M().typing && inputN !== null) { try { await raw(n < inputN ? K.up : K.down); await pause(180); } catch {} }
     send(String(n));
   }));
   const box = el.querySelector(".pc-text");
@@ -1271,6 +1311,7 @@ function renderPrompt(m) {
       const text = box.value.trim(); if (!text) { box.focus(); return; }
       const btn = el.querySelector(".pc-send"); btn.disabled = true;
       try {
+        const m = M(), selN = selOf();
         if (!m.typing) {                                         // get the cursor into the field
           const o = m.options.find((x) => x.n === inputN);
           if (m.multiSelect && o?.checked === false) { await raw(String(inputN)); await pause(180); }   // tick it (the cursor stays where it was)
@@ -1293,7 +1334,7 @@ function renderPrompt(m) {
   const sub = el.querySelector("[data-submit]");
   if (sub) sub.onclick = async () => {
     sub.disabled = true;
-    try { if (!m.onSubmit) { await raw(m.typing ? K.enter : K.next); await pause(250); } await raw(K.enter); setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200); }
+    try { if (!M().onSubmit) { await raw(M().typing ? K.enter : K.next); await pause(250); } await raw(K.enter); setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200); }
     catch (e) { toast(e.message); sub.disabled = false; }
   };
 }

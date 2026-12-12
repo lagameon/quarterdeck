@@ -5,7 +5,7 @@
 import { expect, test, describe } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { liveText, liveMerge } from "../lib/livetext";
+import { liveText, liveMerge, liveTool } from "../lib/livetext";
 
 const fx = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
 const RULE = "─".repeat(100);
@@ -85,9 +85,16 @@ describe("what is not a reply", () => {
   const prose = ["⏺ The fix is in and the tests pass.", "", "  Next I will look at the retry policy."];
   test("nothing while no turn is running", () => expect(liveText([...prose, ...footer(false)], 100)).toBeNull());
   test("a tool call", () => expect(liveText(["⏺ Bash(npm test)", "  ⎿  Running…", ...footer()], 100)).toBeNull());
+  test("text with a tool under it: the text alone, marked as settled", () => {
+    const r = liveText(["⏺ I will start by running the loop.", "", "  Running 1 shell command · 6s…", "  ⎿  $ for i in 1 2 3; do echo $i; done (7s · 4 lines)", "     (ctrl+b to run in background)", ...footer()], 100)!;
+    expect(r).toMatchObject({ text: "I will start by running the loop.", settled: true });
+    expect(liveText(["⏺ Running 1 shell command · 2s…", "  ⎿  $ sleep 6", ...footer()], 100)).toBeNull();
+  });
   test("a collapsed tool line — with its bullet and with the bullet blinked off", () => {
-    for (const line of ["⏺ Running 1 shell command…", "  Running 1 shell command…", "  Ran 2 shell commands", "⏺ Reading 3 files… (ctrl+o to expand)"])
-      expect(liveText([...prose, "", line, ...footer()], 100)).toBeNull();
+    for (const line of ["⏺ Running 1 shell command…", "  Running 1 shell command…", "  Ran 2 shell commands", "⏺ Reading 3 files… (ctrl+o to expand)"]) {
+      const r = liveText([...prose, "", line, ...footer()], 100);
+      expect(!r || (r.settled === true && !/shell command|Reading 3 files/.test(r.text))).toBe(true);
+    }
   });
   test("plain prose is un-wrapped and otherwise untouched", () => {
     const t = liveText(["⏺ " + "word ".repeat(19).trim(), "  continues on the next line because the terminal wrapped it here and so on", "", "  Second paragraph.", ...footer()], 100)!.text;
@@ -121,5 +128,33 @@ describe("joining a scrolled reply to its beginning", () => {
     const tail = "| beta two | second role in the table |\n| --- | --- |\n| gamma three | third role in the table |";
     const out = liveMerge(table, { text: tail, partial: true });
     expect(out).toBe(table + "\n| gamma three | third role in the table |");
+  });
+});
+
+describe("text, a running shell command, more text (recorded)", () => {
+  const { cols, frames } = JSON.parse(fx("tool-run.json")) as { cols: number; frames: string[][] };
+  const texts = frames.map((l) => liveText(l, cols)?.text || "");
+  test("the tool's status is never previewed as reply text", () => {
+    for (const t of texts) expect(t).not.toMatch(/shell command|ctrl\+b to run|⎿|\(\d+s · \d+ lines?\)/);
+  });
+  test("a finished sentence is not previewed again while its command runs", () => {
+    const running = frames.map((l, i) => (liveTool(l) ? i : -1)).filter((i) => i >= 0);
+    expect(running.length).toBeGreaterThan(10);
+    // …it may still be handed out, but only marked as settled (the page then drops it if it already shows that message)
+    for (const i of running) { const r = liveText(frames[i], cols); expect(!r || r.settled === true).toBe(true); }
+  });
+  test("the text written between the two commands and after them is previewed", () => {
+    expect(texts.some((t) => t.includes("tick loop finished"))).toBe(true);
+    expect(texts.filter(Boolean).length).toBeGreaterThan(3);
+  });
+  test("the running command reports its time and a growing number of lines", () => {
+    const runs = frames.map((l) => liveTool(l)).filter(Boolean) as { secs: string; lines: number | null }[];
+    const counts = runs.map((r) => r.lines).filter((n): n is number => n !== null);
+    expect(Math.max(...counts)).toBeGreaterThanOrEqual(7);
+    expect(runs.every((r) => /^\d+(m \d+)?s$/.test(r.secs))).toBe(true);
+  });
+  test("nothing is reported when no command runs", () => {
+    expect(liveTool(["⏺ All done.", "", "─".repeat(100), "❯ ", "─".repeat(100), "  ⏵⏵ auto mode on"])).toBeNull();
+    expect(liveTool(frames[frames.length - 1])).toBeNull();
   });
 });

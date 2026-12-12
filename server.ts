@@ -5,7 +5,7 @@ import webpush from "web-push";
 import { Terminal as HeadlessTerm } from "@xterm/headless";
 import { parseMenu } from "./menu";
 import { startWatchdog } from "./lib/watchdog";
-import { liveMerge, liveText } from "./lib/livetext";
+import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
@@ -499,7 +499,7 @@ class Tail {
 type WsAuth = { who: string; peer?: string }; // peer = tailnet address to re-check (absent for plain local)
 // A chat stream ("tail") also carries the menu of its session (target) and knows whether its page is in front
 // (visible) — so a finished turn isn't pushed to a phone while its owner is reading that very session.
-type WsData = ({ kind: "pty"; key: string } | { kind: "tail"; tail: Tail; limit: number; timer?: Timer; target?: string; menuSig?: string; liveSig?: string; liveAcc?: string; visible?: boolean }
+type WsData = ({ kind: "pty"; key: string } | { kind: "tail"; tail: Tail; limit: number; timer?: Timer; target?: string; menuSig?: string; liveSig?: string; liveAcc?: string; visible?: boolean ; runSig?: string }
   | { kind: "proxy"; target: string; queue: (string | Buffer)[]; up?: WebSocket; visible?: boolean }) & WsAuth;
 const openSockets = new Set<ServerWebSocket<WsData>>();
 const RING = 400_000;
@@ -1458,7 +1458,10 @@ const websocket = {
           if (acc.length > 60_000) acc = acc.slice(-60_000);
         }
         d.liveAcc = acc;
-        if (acc !== (d.liveSig || "")) { d.liveSig = acc; ws.send(JSON.stringify({ t: "live", text: acc })); }
+        if (acc !== (d.liveSig || "")) { d.liveSig = acc; ws.send(JSON.stringify({ t: "live", text: acc, ...(live?.settled ? { settled: true } : {}) })); }
+        // A foreground shell command in progress: how long, how many lines so far (shown on its tool box).
+        const run = menu ? null : liveTool(p.lines()); const runSig = run ? `${run.secs}:${run.lines}` : "";
+        if (runSig !== (d.runSig || "")) { d.runSig = runSig; ws.send(JSON.stringify({ t: "run", run })); }
       };
       let tick = 0;
       d.timer = setInterval(() => {

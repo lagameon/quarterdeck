@@ -75,7 +75,8 @@ details.tool .st.err { color: var(--bad); }
 details.tool pre { margin: 0 8px 8px; white-space: pre-wrap; max-height: 50vh; overflow: auto; }
 .ts-label { color: var(--dim); font-size: 11px; text-align: center; margin: 14px 0 4px; }
 
-#term { background: #0b0d11; padding: 4px; }
+#term { background: #0b0d11; padding: 4px; overflow: hidden; }   /* a terminal taller than its pane (see fitTerm) is cut off, never drawn over what is below it */
+#xterm { overflow: hidden; }
 #xterm { position: absolute; inset: 4px; }
 #keys { flex: none; display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; border-top: 1px solid var(--line); background: var(--panel); scrollbar-width: none; }
 #keys button { flex: none; font: 13px var(--mono); padding: 6px 10px; }

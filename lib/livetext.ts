@@ -40,7 +40,7 @@ function boxTable(run: string[]): string[] {
   return ["", row(rows[0]), "|" + " --- |".repeat(n), ...rows.slice(1).map(row), ""];
 }
 
-export function liveText(lines: string[], cols: number): { text: string; partial: boolean } | null {
+export function liveText(lines: string[], cols: number): { text: string; partial: boolean; settled?: boolean } | null {
   const L = lines.map((l) => l.replace(/\s+$/, ""));
   if (!L.slice(-4).some((l) => l.includes("esc to interrupt"))) return null;   // no turn in progress
   // The input box: a rule, the "❯" line(s), a rule. Everything above its upper rule is conversation.
@@ -58,6 +58,20 @@ export function liveText(lines: string[], cols: number): { text: string; partial
   const partial = start < 0;                                                   // its first line has scrolled off the top
   const block = L.slice(partial ? 0 : start, end);
   if (!block.length) return null;
+  // A tool under the text ("  Running 1 shell command · 6s…" / "  ⎿  $ cmd (7s · 4 lines)"): the tool's lines are not
+  // reply text — glued to its end they made the preview flicker. The text above them is complete ("settled"): it is
+  // still handed out, because the transcript gets it only once the tool call has been written too, a few seconds
+  // later; the page shows it unless it already has that message.
+  const toolAt = block.findIndex((l, k) => /^\s+⎿/.test(l) || (k > 0 && TOOL_LINE.test(l) && (k === block.length - 1 || /^\s+⎿/.test(block[k + 1] || ""))));
+  let settled = false;
+  if (toolAt >= 0) {
+    if (toolAt <= 1 && (partial || TOOL_LINE.test(block[0]) || /^\s+⎿/.test(block[toolAt]) && toolAt === 0)) return null;   // the block IS a tool call
+    const cut = /^\s+⎿/.test(block[toolAt]) && toolAt > 0 && TOOL_LINE.test(block[toolAt - 1]) ? toolAt - 1 : toolAt;
+    if (cut < 1) return null;
+    block.length = cut; settled = true;
+    while (block.length && !block[block.length - 1].trim()) block.pop();
+    if (!block.length) return null;
+  }
   if (!partial) {
     if (!block[0].startsWith("⏺ ")) return null;                               // a prompt echo, the banner …: nothing being written yet
     if (/^⏺ [\w.:-]+\(/.test(block[0]) || /^\s+⎿/.test(block[1] || "")) return null; // a tool call, not prose
@@ -82,7 +96,7 @@ export function liveText(lines: string[], cols: number): { text: string; partial
   }
   if (cur) out.push(cur);
   const text = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  return text ? { text: text.slice(-8000), partial } : null;
+  return text ? { text: text.slice(-8000), partial, ...(settled ? { settled } : {}) } : null;
 }
 
 // A long reply scrolls: the screen then holds only its tail (`partial`). The tail overlaps what was seen before, so the
@@ -116,4 +130,20 @@ export function liveMerge(prev: string, live: { text: string; partial: boolean }
   if (prev.endsWith(t)) return prev;
   const mid = t.slice(Math.floor(t.length / 2), Math.floor(t.length / 2) + 24);
   return mid.trim().length >= 12 && prev.includes(mid) ? prev : t;
+}
+
+// A shell command running in the foreground. The TUI does not show its output while it runs (it is collapsed), only
+//   ⏺ Running 1 shell command · 6s…
+//     ⎿  $ <command> (7s · 4 lines)
+// so that is what can be told: for how long it has been running and how many lines it has printed so far.
+export function liveTool(lines: string[]): { secs: string; lines: number | null } | null {
+  const L = lines.map((l) => l.replace(/\s+$/, ""));
+  if (!L.slice(-4).some((l) => l.includes("esc to interrupt"))) return null;
+  let at = -1;
+  for (let i = L.length - 1; i >= 0 && i >= L.length - 40; i--) if (/^(?:⏺ |  )Running \d+ shell commands?\b/.test(L[i])) { at = i; break; }
+  if (at < 0) return null;
+  for (let i = at + 1; i < L.length && !RULE.test(L[i]); i++) if (L[i] && !L[i].startsWith(" ") && !SPINNER.test(L[i])) return null;   // something newer below it (above the input box): that run is over
+  const tail = L.slice(at, at + 8).join(" ");
+  const m = tail.match(/\((\d+(?:m \d+)?s) · (\d+) lines?/) || tail.match(/\((\d+(?:m \d+)?s)\)/) || L[at].match(/· (\d+(?:m \d+)?s)…/);
+  return m ? { secs: m[1], lines: m[2] ? +m[2] : null } : null;
 }
