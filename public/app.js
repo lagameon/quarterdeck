@@ -487,9 +487,11 @@ function machinesBlock() {
   const vnum = (v) => String(v || "").split(".").map((n) => parseInt(n, 10) || 0);
   const vcmp = (a, b) => { const x = vnum(a), y = vnum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
   const newest = ms.filter((x) => x.online && x.m?.health?.claudeVersion).map((x) => x.m.health.claudeVersion).sort(vcmp).pop();
+  // Codex: the newest of what the machines have and what their package managers say is out.
+  const newestCx = ms.filter((x) => x.online && x.m?.codex?.version).flatMap((x) => [x.m.codex.version, x.m.codex.latest].filter(Boolean)).sort(vcmp).pop();
   for (const x of ms) {
     if (!x.online) continue; // the offline banner covers it
-    const h = x.m?.health, qd = x.m?.quarterdeck, bad = [];
+    const h = x.m?.health, qd = x.m?.quarterdeck, bad = [], cx = x.m?.codex;
     if (x.id && (!qd || qd.protocol < mine)) { bad.push("old"); warns.push(t("{m} runs an older Quarterdeck", { m: `<b>${esc(x.label)}</b>` }) + (qd ? t(" (protocol {p}, this page expects {e})", { p: qd.protocol, e: mine }) : "") + t(": deploy the update to it.")); }
     if (h?.claudeVersion && newest && vcmp(h.claudeVersion, newest) < 0) warns.push(t("{m}: Claude Code {v} is older than {n} on your other machines.", { m: `<b>${esc(x.label)}</b>`, v: esc(h.claudeVersion), n: esc(newest) }));
     if (h?.disk?.low) { bad.push("disk"); warns.push(t("{m}: disk almost full — {p}% free ({g} GB).", { m: `<b>${esc(x.label)}</b>`, p: h.disk.freePct, g: h.disk.freeGB })); }
@@ -516,6 +518,10 @@ function machinesBlock() {
       h.claudeVersion ? (newest && vcmp(h.claudeVersion, newest) < 0
         ? `<span class="warnt">Claude ${esc(h.claudeVersion)}</span> <button class="mini" data-cu="${esc(x.id)}" data-label="${esc(x.label)}" title="${t("Runs the official 'claude update' on that machine")}">${t("Update to {v}", { v: esc(newest) })}</button>`
         : `Claude ${esc(h.claudeVersion)}`) : "",
+      cx ? (newestCx && vcmp(cx.version, newestCx) < 0
+        ? `<span class="warnt">Codex ${esc(cx.version)}</span> ` + (cx.install === "manual" ? `<span class="dim" title="${t("Codex on that machine was not installed with npm or Homebrew: update it there by hand")}">${t("{v} is out", { v: esc(newestCx) })}</span>`
+          : `<button class="mini" data-cxu="${esc(x.id)}" data-label="${esc(x.label)}" data-how="${cx.install}" title="${cx.install === "npm" ? "npm install -g @openai/codex@latest" : "brew upgrade --cask codex"}">${t("Update to {v}", { v: esc(newestCx) })}</button>`)
+        : `Codex ${esc(cx.version)}`) : "",
       login ? `<span class="${bad.includes("login") ? "warnt" : ""}">${t("login until {d}", { d: esc(login) })}</span>` : "",
     ].filter(Boolean);
     rows.push(`<div class="mrow" title="Quarterdeck ${esc(qd?.version || "?")} · build ${esc(qd?.build || "?")} · protocol ${qd?.protocol ?? "?"}"><b>${esc(x.label)}</b>${parts.map((p) => `<span>${p}</span>`).join("")}</div>`);
@@ -524,6 +530,17 @@ function machinesBlock() {
   return warnHtml + (multiHost() ? `<div class="machines">${rows.join("")}</div>` : "");
 }
 
+// Codex: updated with the package manager it was installed with on that machine (npm or Homebrew).
+async function updateCodex(node, label, how, btn) {
+  if (claudeUpdating) return;
+  if (!confirm(t("Update Codex on {m} now?\nIt runs '{c}' there. Codex sessions that are running may have to be restarted.", { m: label, c: how === "npm" ? "npm install -g @openai/codex@latest" : "brew upgrade --cask codex" }))) return;
+  claudeUpdating = "cx:" + (node || "self"); btn.disabled = true; btn.textContent = t("updating…");
+  try {
+    const r = await api(nb(node) + "/api/codex/update", {});
+    toast(r.ok ? t("{m}: Codex is now {v}", { m: label, v: r.version || "?" }) : `${label}: ${String(r.out || "").slice(-300)}`, r.ok ? 6000 : 15000);
+  } catch (e) { toast(`${label}: ${e.message}`, 12000); }
+  claudeUpdating = ""; await poll();
+}
 let claudeUpdating = "";
 async function updateClaude(node, label, btn) {
   if (claudeUpdating) return;
@@ -559,6 +576,7 @@ function renderDash() {
   el.querySelectorAll("[data-more]").forEach((b) => (b.onclick = () => { showAll[b.dataset.more] = true; renderDash(); }));
   $("#shellBtn").onclick = () => (location.hash = "#/shell");
   $("#dash").querySelectorAll("[data-cu]").forEach((b) => (b.onclick = () => updateClaude(b.dataset.cu, b.dataset.label, b)));
+  $("#dash").querySelectorAll("[data-cxu]").forEach((b) => (b.onclick = () => updateCodex(b.dataset.cxu, b.dataset.label, b.dataset.how, b)));
   el.querySelectorAll("[data-quiet]").forEach((a) => (a.onclick = async (e) => { e.preventDefault(); try { data.notifyPrefs = await api("/api/notify-prefs", { quiet: a.dataset.quiet }); renderDash(); } catch (err) { toast(err.message); } }));
   el.querySelectorAll("[data-lang]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); store.set("lang", a.dataset.lang); location.reload(); }));
   $("#dash").querySelectorAll("#dashTop [data-rm], #dashBody [data-rm]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removeJob(b.dataset.rm, b.dataset.node || ""); }));

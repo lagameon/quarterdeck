@@ -11,7 +11,7 @@ import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
-import { join, basename } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
 import type { ServerWebSocket } from "bun";
 
@@ -570,6 +570,57 @@ async function codexBin(): Promise<string> {
   if (found) return (codexBinPath = found);
   const w = await run(["which", conf || "codex"], { timeoutMs: 15000, env: childEnv() });
   return (codexBinPath = w.code === 0 ? w.out.trim().split("\n")[0] : "");
+}
+// Which Codex is installed here, how, and what the newest release is — for the version line and the update button
+// on the dashboard. How it was installed decides how it is updated:
+//   npm   (…/node_modules/@openai/codex/…)  → npm install -g @openai/codex@latest
+//   brew  (…/Caskroom/codex/…)              → brew upgrade --cask codex
+//   manual (anything else)                   → shown, not updated from here
+// The newest release is asked from the same package manager (npm registry / Homebrew), a few times a day.
+type CodexInfo = { version: string; install: "npm" | "brew" | "manual"; latest?: string };
+let codexInfoVal: CodexInfo | null = null, codexInfoAt = 0, codexInfoBusy = false, codexLatestAt = 0, codexUpdateBusy = false;
+const semver = (s: string) => (s.match(/\d+\.\d+\.\d+/) || [""])[0];
+function codexInstall(bin: string): { install: CodexInfo["install"]; tool: string } {
+  let real = bin; try { real = realpathSync(bin); } catch {}
+  const beside = (name: string) => [join(dirname(bin), name), `/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`, `/home/linuxbrew/.linuxbrew/bin/${name}`].find((f) => existsSync(f)) || "";
+  if (real.includes("/node_modules/@openai/codex/")) { const npm = beside("npm"); if (npm) return { install: "npm", tool: npm }; }
+  if (real.includes("/Caskroom/codex/")) { const brew = beside("brew"); if (brew) return { install: "brew", tool: brew }; }
+  return { install: "manual", tool: "" };
+}
+async function codexRefresh(force = false) {
+  if (codexInfoBusy || (!force && Date.now() - codexInfoAt < 10 * 60_000)) return;
+  codexInfoBusy = true; codexInfoAt = Date.now();
+  try {
+    const bin = await codexBin(); if (!bin) { codexInfoVal = null; return; }
+    const v = await run([bin, "--version"], { timeoutMs: 15000, env: childEnv() });
+    const version = v.code === 0 ? semver(v.out) : ""; if (!version) { codexInfoVal = null; return; }
+    const { install, tool } = codexInstall(bin);
+    let latest = codexInfoVal?.latest;
+    if (tool && (force || Date.now() - codexLatestAt > 6 * 3600_000)) {
+      codexLatestAt = Date.now();
+      const r = install === "npm" ? await run([tool, "view", "@openai/codex", "version"], { timeoutMs: 30000, env: childEnv() })
+        : await run([tool, "info", "--cask", "--json=v2", "codex"], { timeoutMs: 60000, env: { ...childEnv(), HOMEBREW_NO_AUTO_UPDATE: "1" } });
+      const got = r.code !== 0 ? "" : install === "npm" ? semver(r.out) : semver(String((() => { try { return JSON.parse(r.out).casks?.[0]?.version; } catch { return ""; } })() || ""));
+      if (got) latest = got;
+    }
+    codexInfoVal = { version, install, ...(latest ? { latest } : {}) };
+  } catch (e: any) { console.warn(`[codex] version check: ${e?.message || e}`); }
+  finally { codexInfoBusy = false; }
+}
+const codexInfo = () => { codexRefresh(); return codexInfoVal; };
+async function actCodexUpdate() {
+  if (codexUpdateBusy) return json({ ok: false, out: "an update is already running" }, 409);
+  const bin = await codexBin(); if (!bin) return json({ ok: false, out: "the codex command was not found on this machine" }, 400);
+  const { install, tool } = codexInstall(bin);
+  if (install === "manual") return json({ ok: false, manual: true, out: "Codex on this machine was not installed with npm or Homebrew; update it there by hand" }, 400);
+  codexUpdateBusy = true;
+  try {
+    const r = install === "npm" ? await run([tool, "install", "-g", "@openai/codex@latest"], { timeoutMs: 10 * 60_000, env: childEnv() })
+      : await run([tool, "upgrade", "--cask", "codex"], { timeoutMs: 15 * 60_000, env: childEnv() });
+    await codexRefresh(true);
+    console.log(`[codex-update] ${install} exit ${r.code}, now ${codexInfoVal?.version}`);
+    return json({ ok: r.code === 0, version: codexInfoVal?.version || null, out: (r.out + r.err).trim().slice(-2000) }, r.code === 0 ? 200 : 500);
+  } finally { codexUpdateBusy = false; }
 }
 // Start a new Codex session, or resume one, in a tmux session of its own. The notify hook is set for this run only
 // (`-c notify=…`), so "finished" reaches Quarterdeck without touching the user's Codex config.
@@ -1151,7 +1202,7 @@ async function proxyToNode(req: Request, server: any, url: URL, id: string, inne
 const health = startHealth(run, CLAUDE_BIN, HOME);
 // "diskWarnPct" in config.json (default 10): below this much free space the page warns and a daily push goes out.
 const DISK_WARN_PCT = Number(CONFIG.diskWarnPct ?? 10);
-const machineInfo = () => { const h = health(); return { node: FLEET.self, quarterdeck: { version: APP_VERSION, build: BUILD, protocol: PROTOCOL, startedAt: STARTED_AT },
+const machineInfo = () => { const h = health(); return { node: FLEET.self, codex: codexInfo(), quarterdeck: { version: APP_VERSION, build: BUILD, protocol: PROTOCOL, startedAt: STARTED_AT },
   health: h && h.disk ? { ...h, disk: { ...h.disk, low: h.disk.freePct < DISK_WARN_PCT } } : h }; };
 // Push once a day per problem: disk almost full, an account logged out or its login about to expire.
 const alerted = new Map<string, number>();
@@ -1513,6 +1564,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/keys") return actKeys(body);
       if (path === "/api/stop") return actStop(body);
       if (path === "/api/claude-update") return actClaudeUpdate();
+      if (path === "/api/codex/update") return actCodexUpdate();
       if (path === "/api/rm") return actRm(body);
     }
     const pm = path.match(/^\/api\/p\/([\w-]{1,32})(\/.*)?$/); // a plug-in's own API: /api/p/<name>/<sub-path>
