@@ -481,4 +481,8 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 #taskStrip .trow.in_progress { color: var(--accent2); }
 
 /* another agent's session (Codex) */
-.chip.agent { background: #1d2b22; color: var(--ok); }
+.chip.agent { margin-right: 6px; }
+.chip.agent.codex { background: #1d2b22; color: var(--ok); }
+.chip.agent.claude { background: #2e211b; color: var(--accent); }
+.si .hn.ag.codex { color: var(--ok); border-color: #2a4634; }
+.si .hn.ag.claude { color: var(--accent); border-color: #4a3227; }

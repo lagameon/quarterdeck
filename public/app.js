@@ -284,10 +284,10 @@ function allItems() {
   const order = { blocked: 0, working: 1 };
   const jobs = [...listedJobs()].sort((a, b) => (order[jobState(a)] ?? 2) - (order[jobState(b)] ?? 2));
   const flat = [
-    ...jobs.map((j) => ({ href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
-    ...(data.codex || []).map((c) => ({ href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, group: c.state === "working" ? "Running" : "Codex", cls: c.state === "working" ? "working" : "", name: c.title, sub: short(c.cwd), age: c.mtime, key: `codex ${c.title} ${c.cwd}` })),
+    ...jobs.map((j) => ({ agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
+    ...(data.codex || []).map((c) => { const st = cxState(c); return { agent: "codex", href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, group: st === "blocked" ? "Needs you" : st === "working" ? "Running" : "Finished", cls: st === "done" ? "" : st, name: c.title, sub: (st === "blocked" && cxTmux(c)?.agent?.message) || short(c.cwd), age: cxStamp(c), key: `codex ${c.title} ${c.cwd} ${hostLabel(c.node)}` }; }),
     ...data.transcripts.map((t) => ({ href: hrefOf("t", t.sessionId, t.node), node: t.node, group: "Interactive", cls: "", name: t.title, sub: t.lastPrompt, age: t.mtime, key: `${t.title} ${t.lastPrompt} ${t.cwd} ${hostLabel(t.node)}` })),
-    ...data.tmux.map((s) => ({ href: hrefOf("tmux", s.name, s.node), node: s.node, group: tmuxNeeds(s) ? "Needs you" : "tmux", cls: tmuxNeeds(s) ? "blocked" : "", name: `${s.agent ? s.agent.name + " · " : "tmux: "}${s.name}`, sub: s.agent?.message || `${s.command} · ${short(s.path)}`, age: s.agent?.at || s.activity, key: `tmux ${s.name} ${s.path} ${s.agent?.name || ""}` })),
+    ...data.tmux.filter((s) => !cxLinked(s)).map((s) => ({ href: hrefOf("tmux", s.name, s.node), node: s.node, group: tmuxNeeds(s) ? "Needs you" : "tmux", cls: tmuxNeeds(s) ? "blocked" : "", name: `${s.agent ? s.agent.name + " · " : "tmux: "}${s.name}`, sub: s.agent?.message || `${s.command} · ${short(s.path)}`, age: s.agent?.at || s.activity, key: `tmux ${s.name} ${s.path} ${s.agent?.name || ""}` })),
     { href: "#/shell", group: "tmux", cls: "", name: "shell (tmux quarterdeck)", sub: t("persistent shell"), age: "", key: "shell Quarterdeck" },
     ...(fleet.nodes || []).filter((n) => n.online).map((n) => ({ href: `#/shell/main/${n.id}`, node: n.id, group: "tmux", cls: "", name: t("shell on {m}", { m: n.label }), sub: t("persistent shell (tmux)"), age: "", key: `shell ${n.label}` })),
   ];
@@ -295,7 +295,7 @@ function allItems() {
   return flat.map((x, i) => [x, i]).sort((a, b) => (rank[a[0].group] ?? 2) - (rank[b[0].group] ?? 2) || a[1] - b[1]).map((x) => x[0]);
 }
 function itemHtml(it, extra = "") {
-  return `<a class="si ${it.cls} ${extra}" href="${it.href}"><div class="n"><b>${esc(it.name)}</b>${multiHost() && it.node !== undefined ? `<span class="hn">${esc(hostLabel(it.node))}</span>` : ""}<i>${ago(it.age)}</i></div><div class="d">${esc(it.sub)}</div></a>`;
+  return `<a class="si ${it.cls} ${extra}" href="${it.href}"><div class="n"><b>${esc(it.name)}</b>${it.agent && multiAgent() ? `<span class="hn ag ${it.agent}">${it.agent === "codex" ? "Codex" : "Claude"}</span>` : ""}${multiHost() && it.node !== undefined ? `<span class="hn">${esc(hostLabel(it.node))}</span>` : ""}<i>${ago(it.age)}</i></div><div class="d">${esc(it.sub)}</div></a>`;
 }
 function match(it, q) { return !q || q.toLowerCase().split(/\s+/).every((w) => it.key.toLowerCase().includes(w) || it.name.toLowerCase().includes(w)); }
 
@@ -314,14 +314,16 @@ function groupByProject(list, timeOf) {
 const grpOpen = (k, i) => { const v = store.get(`grp:${k}`); return v === null ? i < 2 : v === "1"; };
 const rememberGroups = (root, sel, when = () => true) => root.querySelectorAll(sel).forEach((d) => d.addEventListener("toggle", () => { if (when()) store.set(`grp:${d.dataset.g}`, d.open ? "1" : "0"); }));
 function finishedSection(list) {
-  const groups = groupByProject(list, (j) => Date.parse(j.updatedAt) || 0);
+  const stamp = (x) => (x.kind === "codex" ? x.mtime : Date.parse(x.updatedAt)) || 0;
+  list = [...list].sort((a, b) => stamp(b) - stamp(a));
+  const groups = groupByProject(list, stamp);
   const body = groups.map((g, i) => {
     const all = showAll[`g:${g.k}`], shown = all ? g.items : g.items.slice(0, 5);
     return `<details class="grp" data-g="${esc(g.k)}" ${grpOpen(g.k, i) ? "open" : ""}><summary><span class="gname">${esc(projName(g.cwd))}</span>${hostChip(g.node)}<span class="gpath">${esc(short(g.cwd))}</span><span class="gcount">${g.items.length}</span><span class="age">${ago(g.last)}</span></summary>` +
-      shown.map((j) => jobCard(j, { stateChip: true, inGroup: true })).join("") +
+      shown.map((j) => anyCard(j, { stateChip: true, inGroup: true })).join("") +
       (!all && g.items.length > 5 ? `<button class="more" data-more="g:${esc(g.k)}">${t("show {n} more", { n: g.items.length - 5 })}</button>` : "") + `</details>`;
   }).join("") || `<div class="empty">${t("none")}</div>`;
-  return `<div><h2>${t("Finished background sessions")}<span class="count">${list.length}</span></h2>${body}</div>`;
+  return `<div><h2>${t(multiAgent() ? "Finished sessions" : "Finished background sessions")}<span class="count">${list.length}</span></h2>${body}</div>`;
 }
 function renderSide() {
   const side = $("#side"); if (side.hidden) return;
@@ -331,6 +333,7 @@ function renderSide() {
   for (const it of items) {
     if (it.group === "Finished") {
       if (group === "Finished") continue; group = "Finished";
+      fin.sort((a, b) => (Date.parse(b.age) || 0) - (Date.parse(a.age) || 0));
       html += `<div class="sg">${t("Finished")}<span class="sgc">${fin.length}</span></div>` + groupByProject(fin, (x) => Date.parse(x.age) || 0).map((g, i) =>
         `<details class="sgrp" data-g="${esc(g.k)}" ${q || grpOpen(g.k, i) || g.items.some((x) => x.href === here) ? "open" : ""}><summary><span class="sgn">${esc(projName(g.cwd))}</span>${multiHost() ? `<span class="hn">${esc(hostLabel(g.node))}</span>` : ""}<span class="sgc">${g.items.length}</span></summary>` +
         g.items.map((x) => itemHtml({ ...x, node: undefined }, x.href === here ? "on" : "")).join("") + `</details>`).join("");
@@ -361,10 +364,21 @@ function jobCard(j, opt = {}) {
   const chip = opt.stateChip && st !== "done" ? `<span class="chip ${st}">${esc(stLabel(st))}</span>` : "";
   return `<a class="card ${st}" href="${hrefOf("job", j.id, j.node)}">
     <div class="l1"><span class="name">${esc(j.name)}</span><span class="age">${ago(j.updatedAt)}</span><button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
-    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${acctBadge(j.profile, j.node)}${chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
+    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${acctBadge(j.profile, j.node)}${chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
 }
-// A Codex session (read from Codex's own files): its first message, where it ran, and whether it is open in a terminal here.
-const codexCard = (c) => `<a class="card ${c.state === "working" ? "working" : ""}" href="${hrefOf("cx", c.id, c.node)}"><div class="l1"><span class="name">${esc(c.title)}</span><span class="chip agent">Codex</span>${c.state === "working" ? `<span class="chip working">${t("running")}</span>` : ""}${c.tmux ? `<span class="chip live">${t("open in a terminal")}</span>` : ""}<span class="age">${ago(c.mtime)}</span></div><div class="l2 lm">${hostChip(c.node)}${esc(short(c.cwd))}</div></a>`;
+// Which agent a session belongs to — shown like the machine chip, and only when there is more than one kind to tell apart.
+const multiAgent = () => (data.codex || []).length > 0;
+const agentTag = (codex) => (multiAgent() ? `<span class="chip agent ${codex ? "codex" : "claude"}">${codex ? "Codex" : "Claude"}</span>` : "");
+// Codex sessions (read from Codex's own files) are listed with the Claude Code sessions: needs you / running / finished
+// by project. One that runs in a terminal here takes its "needs you" from that terminal's notify hook.
+const cxTmux = (c) => (c.tmux ? data.tmux.find((s) => s.name === c.tmux && (s.node || "") === (c.node || "")) : null);
+const cxState = (c) => { const s = cxTmux(c); return s && tmuxNeeds(s) ? "blocked" : c.state === "working" ? "working" : "done"; };
+const cxStamp = (c) => new Date(c.mtime || 0).toISOString();
+const cxLinked = (s) => (data.codex || []).some((c) => c.tmux === s.name && (c.node || "") === (s.node || ""));   // that terminal is shown as its Codex session
+const codexCard = (c, opt = {}) => { const st = cxState(c), s = cxTmux(c);
+  return `<a class="card ${st === "done" ? "" : st}" href="${hrefOf("cx", c.id, c.node)}"><div class="l1"><span class="name">${esc(c.title)}</span><span class="age">${ago(c.mtime)}</span></div>
+    ${st === "blocked" && s?.agent?.message ? `<div class="needs">⚑ ${esc(s.agent.message)}</div>` : ""}<div class="l2 lm">${opt.inGroup ? "" : hostChip(c.node)}${agentTag(true)}${c.tmux ? `<span class="chip live">${t("open in a terminal")}</span>` : ""}${opt.inGroup ? "" : esc(short(c.cwd))}</div></a>`; };
+const anyCard = (x, opt) => (x.kind === "codex" ? codexCard(x, opt) : jobCard(x, opt));
 const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}"><div class="l1"><span class="name">${esc(t.title)}</span><span class="age">${ago(t.mtime)}</span></div><div class="l2">${esc(t.lastPrompt)}</div><div class="l2 lm">${hostChip(t.node)}${esc(short(t.cwd))}</div></a>`;
 // A tmux session whose agent reported through its hook (scripts/qd-notify): "needs you" / "finished".
 const tmuxNeeds = (s) => s.agent?.event === "needs";
@@ -566,11 +580,12 @@ function renderDash() {
   const hint = wide() && store.get("hintHidden") !== "1" ? `<div class="hint"><button class="hx" title="${t("Hide this hint")}" aria-label="${t("Hide hint")}">×</button>${t("Open any session to get <b>Chat</b> · <b>Terminal</b> · <b>Split</b> (both side by side) · <b>Changes</b> (this session's diffs).")}
     <kbd>⌘K</kbd> ${t("switch session")} · <kbd>Alt+1–4</kbd> ${t("switch view")} · <kbd>Alt+N</kbd> ${t("new")} · <kbd>/</kbd> ${t("type a message")}</div>` : "";
   // What needs you and what is running: left column on wide screens, the very top on phones.
-  const top = section(t("Needs you"), [...blocked, ...data.tmux.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : jobCard(x)), { empty: t("nothing waiting on you") }) + section(t("Running"), working, jobCard);
-  const others = finishedSection(rest) +
+  const cx = data.codex || [], tmuxShown = data.tmux.filter((s) => !cxLinked(s));
+  const top = section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
+    + section(t("Running"), [...working, ...cx.filter((c) => cxState(c) === "working")], anyCard);
+  const others = finishedSection([...rest, ...cx.filter((c) => cxState(c) === "done")]) +
     section(t("Interactive sessions (resume)"), data.transcripts, trCard, { limit: 8, key: "tr" }) +
-    ((data.codex || []).length ? section("Codex", data.codex, codexCard, { limit: 6, key: "cx" }) : "") +
-    section("tmux", data.tmux, tmuxCard, { empty: t("no tmux sessions") }) +
+    section("tmux", tmuxShown, tmuxCard, { empty: t("no tmux sessions") }) +
     `<p><button id="shellBtn">${t("Open shell (tmux “quarterdeck”)")}</button></p>` +
     `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
     `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")}</p>`;
@@ -645,7 +660,7 @@ function go() {
   $("#input").placeholder = t(cur.kind === "codex" && !cur.target ? "Message → resumes this Codex session in a terminal…" : cur.kind === "transcript" ? "Message → resumes this session in the background…" : wide() ? "Message…  (Enter send · Shift+Enter newline)" : "Message…");
   syncSend();
   const saved = store.get(`tab:${cur.kind}:${wide() ? "w" : "n"}`);
-  setTab(saved && has[saved] && (saved !== "split" || wide()) ? saved : has.chat ? (wide() && has.split && cur.kind === "job" ? "split" : "chat") : "term");
+  setTab(saved && has[saved] && (saved !== "split" || wide()) ? saved : has.chat ? (wide() && has.split && (cur.kind === "job" || cur.kind === "codex") ? "split" : "chat") : "term");
 }
 addEventListener("resize", () => {
   applyLayout(); renderSide();
@@ -680,7 +695,7 @@ function refreshMeta() {
     const c = (data.codex || []).find((x) => x.id === cur.id && (x.node || "") === (cur.node || ""));
     if (c?.tmux && !cur.target) { go(); return; }                // it has been opened in a terminal meanwhile: show that too
     if (!c?.tmux && cur.target) { go(); return; }                // …or that terminal has closed
-    const html = `<b class="meta-name">${esc(cur.title)}</b><span class="chip agent">Codex</span>${c?.state === "working" ? `<span class="chip working">${t("running")}</span>` : ""}${hostChip(cur.node)}<span class="meta-detail">${esc(short(c?.cwd || ""))}</span><span class="spacer"></span>${cur.target ? "" : `<button id="cxResume" class="primary">${t("Open in a terminal")}</button>`}`;
+    const html = `<b class="meta-name">${esc(cur.title)}</b><span class="chip agent codex">Codex</span>${c?.state === "working" ? `<span class="chip working">${t("running")}</span>` : ""}${hostChip(cur.node)}<span class="meta-detail">${esc(short(c?.cwd || ""))}</span><span class="spacer"></span>${cur.target ? "" : `<button id="cxResume" class="primary">${t("Open in a terminal")}</button>`}`;
     if (m._sig === html) return; m._sig = html; m.innerHTML = html;
     if ($("#cxResume")) $("#cxResume").onclick = () => codexResume("");
   } else if (cur.kind === "transcript") {
@@ -689,7 +704,10 @@ function refreshMeta() {
     m.innerHTML = `<b class="meta-name">${esc(cur.title)}</b><span class="chip">${t("interactive transcript")}</span><span>${esc(short(tr?.cwd))}</span><span class="spacer"></span>${hostChip(cur.node)}${multiAccount(cur.node) ? `<select id="resumeProfile" title="${t("Account that resumes this conversation")}">${acctOptions(cur.resumeProfile || "default", cur.node)}</select>` : ""}<button id="resumeBtn">${t("Resume in background")}</button>`;
     $("#resumeBtn").onclick = () => resume("");
     if ($("#resumeProfile")) $("#resumeProfile").onchange = (e) => { cur.resumeProfile = e.target.value; };
-  } else m.innerHTML = `<b class="meta-name">${esc(cur.title)}</b><span class="chip">${esc(cur.kind)}</span><span>${t("persistent — closing this page does not stop it")}</span>`;
+  } else {
+    if (cur.kind === "tmux") { const c = (data.codex || []).find((x) => x.tmux === cur.id && (x.node || "") === (cur.node || "")); if (c) { location.replace(hrefOf("cx", c.id, c.node)); return; } }
+    m.innerHTML = `<b class="meta-name">${esc(cur.title)}</b><span class="chip">${esc(cur.kind)}</span><span>${t("persistent — closing this page does not stop it")}</span>`;
+  }
 }
 
 // ───────────── tabs ─────────────

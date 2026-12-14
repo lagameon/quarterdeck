@@ -45,7 +45,7 @@ const zh = {
   // session lists
   "Needs you": "等你处理", "Running": "运行中", "Finished": "已结束", "Interactive": "交互会话", "persistent shell": "常驻 shell",
   "shell on {m}": "{m} 上的 shell", "persistent shell (tmux)": "常驻 shell（tmux）", "show {n} more": "再显示 {n} 个", "none": "无",
-  "Finished background sessions": "已结束的后台会话", "Close and remove from the list (transcript is kept)": "关闭并从列表移除（对话记录保留）",
+  "Finished background sessions": "已结束的后台会话", "Finished sessions": "已结束的会话", "Close and remove from the list (transcript is kept)": "关闭并从列表移除（对话记录保留）",
   "Close session": "关闭会话", "{n} attached": "{n} 个已连接", "{n} win": "{n} 个窗口", "nothing waiting on you": "没有在等你的",
   "Interactive sessions (resume)": "交互会话（可续接）", "no tmux sessions": "没有 tmux 会话", "Open shell (tmux “quarterdeck”)": "打开 shell（tmux「quarterdeck」）",
   "{m} is offline": "{m} 离线", " (last seen {t} ago)": "（{t} 前最后在线）",
