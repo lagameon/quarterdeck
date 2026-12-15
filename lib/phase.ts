@@ -1,0 +1,52 @@
+// Is a Claude Code session in the middle of a turn? Decided from how its transcript ends — state.json lags in both
+// directions. Reading backwards, the first main-chain entry that says something decides:
+//   system turn_duration / away_summary        → idle (the turn is over)
+//   assistant with end_turn / stop_sequence …  → idle
+//   assistant with a tool call                  → working (waiting, if the tool is a question to the user)
+//   a message from the user                     → working
+// Entries that look like a user message but start no turn must not count, or the "working" bubble keeps moving
+// after everything has ended (seen in 10 of 178 finished transcripts):
+//   output of a local command (/login, /clear, /model …) and that command's own line
+//   "!" shell commands and their output
+//   "[Request interrupted by user…]"            → the turn was stopped: idle
+//   the summary written by a compaction         → `soft` working: true only while the file is still being written
+//     (compaction in the middle of a turn goes on within seconds; a manual /compact ends there)
+
+export type Phase = "working" | "idle" | "waiting";
+const END_SUBTYPES = new Set(["turn_duration", "away_summary"]);
+const NO_TURN = /^<(local-command-(stdout|stderr)|bash-(input|stdout|stderr))>/;
+const LOCAL_OUT = /^<local-command-(stdout|stderr)>/;
+
+const userText = (e: any): string => {
+  const c = e.message?.content;
+  if (typeof c === "string") return c.trimStart();
+  if (Array.isArray(c)) { const b = c.find((x: any) => x?.type === "text"); return b ? String(b.text || "").trimStart() : ""; }
+  return "";
+};
+
+/** `lines`: the end of a transcript, oldest first. `sidechain`: the file is a sub-agent's own (all its entries are sidechain). */
+export function phaseOfLines(lines: string[], sidechain = false): { phase: Phase; soft?: boolean } {
+  let localOut = false;       // a local command's output was just skipped: the <command-name> line before it is that command
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]; if (!l.startsWith("{")) continue;
+    let e: any; try { e = JSON.parse(l); } catch { continue; }
+    if (e.isSidechain && !sidechain) continue;
+    if (e.type === "system") { if (END_SUBTYPES.has(e.subtype)) return { phase: "idle" }; continue; }
+    if (e.type === "assistant") {
+      const sr = e.message?.stop_reason; const content = Array.isArray(e.message?.content) ? e.message.content : [];
+      if (sr === "end_turn" || sr === "stop_sequence" || sr === "max_tokens") return { phase: "idle" };
+      const tool = content.find((b: any) => b?.type === "tool_use");
+      return { phase: tool && tool.name === "AskUserQuestion" ? "waiting" : "working" };
+    }
+    if (e.type === "user") {
+      if (e.isMeta) continue;
+      if (e.isCompactSummary) return { phase: "working", soft: true };
+      const text = userText(e);
+      if (NO_TURN.test(text)) { localOut = localOut || LOCAL_OUT.test(text); continue; }
+      if (localOut && /^<command-(name|message)>/.test(text)) { localOut = false; continue; }
+      if (text.startsWith("[Request interrupted by user")) return { phase: "idle" };
+      return { phase: "working" };
+    }
+  }
+  return { phase: "idle" };
+}

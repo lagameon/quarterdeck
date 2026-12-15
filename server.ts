@@ -9,6 +9,7 @@ import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
+import { phaseOfLines } from "./lib/phase";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename, dirname } from "node:path";
@@ -259,31 +260,15 @@ type Job = {
 // state.json lags in both directions (seen: "working" 80 s after the turn ended; "blocked" while Claude was
 // already answering the user's reply). The transcript is the truth: its last main-chain entry says whether
 // a turn is in progress. Cached per file by mtime, so polling stays cheap.
-const END_SUBTYPES = new Set(["turn_duration", "away_summary"]);
-const phaseCache = new Map<string, { mtime: number; phase: "working" | "idle" | "waiting" }>();
+const phaseCache = new Map<string, { mtime: number; phase: "working" | "idle" | "waiting"; soft?: boolean }>();
 function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; at: number } | null {
   let st; try { st = statSync(file); } catch { return null; }
   const ck = sidechain ? file + "#side" : file;
-  const c2 = phaseCache.get(ck);
-  let phase = c2 && c2.mtime === st.mtimeMs ? c2.phase : null;
-  if (!phase) {
-    phase = "idle";
-    const lines = readTail(file, 256_000).split("\n");
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const l = lines[i]; if (!l.startsWith("{")) continue;
-      let e: any; try { e = JSON.parse(l); } catch { continue; }
-      if (e.isSidechain && !sidechain) continue; // a sub-agent's own file is all sidechain entries
-      if (e.type === "system") { if (END_SUBTYPES.has(e.subtype)) { phase = "idle"; break; } continue; }
-      if (e.type === "assistant") {
-        const sr = e.message?.stop_reason; const content = Array.isArray(e.message?.content) ? e.message.content : [];
-        if (sr === "end_turn" || sr === "stop_sequence" || sr === "max_tokens") { phase = "idle"; break; }
-        const tool = content.find((b: any) => b?.type === "tool_use");
-        phase = tool && tool.name === "AskUserQuestion" ? "waiting" : "working"; break;
-      }
-      if (e.type === "user") { if (e.isMeta) continue; phase = "working"; break; }
-    }
-    phaseCache.set(ck, { mtime: st.mtimeMs, phase });
-  }
+  let c2 = phaseCache.get(ck);
+  if (!c2 || c2.mtime !== st.mtimeMs) { c2 = { mtime: st.mtimeMs, ...phaseOfLines(readTail(file, 256_000).split("\n"), sidechain) }; phaseCache.set(ck, c2); }
+  let phase = c2.phase;
+  // Weak evidence (a compaction summary at the end) counts only while the file is still being written.
+  if (phase === "working" && c2.soft && Date.now() - st.mtimeMs > 90_000) phase = "idle";
   // A crashed/abandoned turn must not look busy forever: no writes for 20 min and not active → idle.
   if (phase === "working" && Date.now() - st.mtimeMs > 20 * 60_000 && tempo !== "active") phase = "idle";
   return { phase, at: st.mtimeMs };
@@ -556,7 +541,7 @@ function listCodex(tmuxNames: string[]) {
     out.push({ c, mtime });
   }
   return out.sort((a, b) => b.mtime - a.mtime).slice(0, 30).map(({ c, mtime }) => {
-    let state = "done"; if (Date.now() - mtime < 10 * 60_000) { try { state = codexState(readTail(c.path, 8000)); } catch {} }
+    let state = "done"; if (Date.now() - mtime < 30 * 60_000) { try { state = codexState(readTail(c.path, 400_000), Date.now() - mtime); } catch {} }
     return { kind: "codex", id: c.meta.id, title: codexTitle(c), cwd: c.meta.cwd, mtime, state, version: c.meta.version, ...(codexTmux[c.meta.id] ? { tmux: codexTmux[c.meta.id] } : {}) };
   });
 }

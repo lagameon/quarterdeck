@@ -65,7 +65,10 @@ export function codexEvents(line: string): Ev[] {
 }
 
 // Is a turn running? The last `task_started` / `task_complete` in the tail of the file says so.
-export function codexState(tail: string): "working" | "done" {
+// `quietMs`: how long ago the file was last written. A turn whose start marker lies further back than the tail that was
+// read still counts as running while the file is being written.
+export function codexState(tail: string, quietMs = Infinity): "working" | "done" {
   const a = tail.lastIndexOf('"type":"task_started"'), b = Math.max(tail.lastIndexOf('"type":"task_complete"'), tail.lastIndexOf('"type":"turn_aborted"'));
+  if (a < 0 && b < 0) return quietMs < 20_000 ? "working" : "done";
   return a > b ? "working" : "done";
 }

@@ -875,11 +875,19 @@ function renderActivity() {
   // with an update newer than that send (the session list refreshes only every few seconds).
   // After a send, the transcript needs a moment to show the new turn: bridge that gap with awaitingSince,
   // and drop it once the server reports any phase newer than the send (working → the phase takes over).
-  const phaseAfterSend = j && cur.awaitingSince && j.activityAt && j.activityAt > cur.awaitingSince;
-  if (phaseAfterSend || (cur.awaitingSince && Date.now() - cur.awaitingSince > 10 * 60_000)) cur.awaitingSince = null;
+  // The same for a Codex session: its record says whether a turn is running.
+  const cx = cur.kind === "codex" ? (data.codex || []).find((x) => x.id === cur.id && (x.node || "") === (cur.node || "")) : null;
+  const busyNow = j ? j.phase === "working" : cx ? cx.state === "working" : false;
+  const phaseAfterSend = cur.awaitingSince && ((j && j.activityAt && j.activityAt > cur.awaitingSince) || (cx && cx.mtime > cur.awaitingSince));
+  // The device's clock may be ahead of the machine's: then "newer than the send" never comes true and the bubble kept
+  // moving for ten minutes after a quick reply. Having seen the turn run and then stop is proof enough that it is over.
+  if (cur.awaitingSince && busyNow) cur.sawBusy = true;
+  const ranAndStopped = cur.awaitingSince && cur.sawBusy && !busyNow && Date.now() - cur.awaitingSince > 4000;
+  if (phaseAfterSend || ranAndStopped || (cur.awaitingSince && Date.now() - cur.awaitingSince > 10 * 60_000)) { cur.awaitingSince = null; cur.sawBusy = false; }
   // Note: a resumed/attached session keeps state "done" while generating; only tempo turns "active".
   const menuShown = !$("#promptCard")?.hidden; // waiting for a choice → the option card says so, no bubble
-  const working = !!(j && !menuShown && (j.phase ? j.phase === "working" : (!isBlocked(j) && (j.state === "working" || j.tempo === "active"))) || (j && cur.awaitingSince && !menuShown));
+  const working = !!(j && !menuShown && (j.phase ? j.phase === "working" : (!isBlocked(j) && (j.state === "working" || j.tempo === "active"))) || (j && cur.awaitingSince && !menuShown)
+    || (cx && (cx.state === "working" || cur.awaitingSince) && cxState(cx) !== "blocked"));
   const detailFresh = j && !(cur.awaitingSince && Date.parse(j.updatedAt) <= cur.awaitingSince) && Date.parse(j.updatedAt) >= (j.activityAt || 0) - 60_000; // don't show a stale status line
   const pending = [...ev.querySelectorAll(".ev.user.pending")];
   for (const p of pending) if (Date.now() - Number(p.dataset.at) > 30_000) p.querySelector(".pstate").textContent = t("not confirmed yet");
@@ -887,8 +895,8 @@ function renderActivity() {
   if (cur.tailWs?.readyState !== 1) { text = t((cur.tailFails || 0) >= 3 ? "can't open this session's transcript (not found on that machine) — still trying; the Terminal view works" : "live connection lost — reconnecting…"); cls = "warn"; }
   else if (working) {
     if (!cur.workSince) cur.workSince = Date.now();
-    text = `${t("Claude is working")}${j.detail && detailFresh ? " · " + j.detail : ""} · ${fmtSecs(Math.round((Date.now() - cur.workSince) / 1000))}`;
-  } else if (pending.some((p) => Date.now() - Number(p.dataset.at) < 120_000)) text = t("sent — waiting for Claude to pick it up…");   // a bubble that never gets confirmed keeps its own "not confirmed yet"; this line does not stay for ever
+    text = `${t(cx ? "Codex is working" : "Claude is working")}${j && j.detail && detailFresh ? " · " + j.detail : ""} · ${fmtSecs(Math.round((Date.now() - cur.workSince) / 1000))}`;
+  } else if (pending.some((p) => Date.now() - Number(p.dataset.at) < 120_000)) text = t(cx ? "sent — waiting for Codex to pick it up…" : "sent — waiting for Claude to pick it up…");   // a bubble that never gets confirmed keeps its own "not confirmed yet"; this line does not stay for ever
   if (!working && !pending.length) cur.workSince = null;
   let el = $("#activity");
   if (!text) { el?.remove(); return; }
@@ -1290,7 +1298,7 @@ $("#composer").onsubmit = async (e) => {
       if (r.stuck) toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"));
     }
     input.value = ""; input.style.height = "auto"; syncSend();
-    if (cur.kind === "job" && !$("#chat").hidden && text.trim()) { addPending(text); cur.workSince = cur.awaitingSince = Date.now(); renderActivity(); }
+    if ((cur.kind === "job" || (cur.kind === "codex" && cur.target)) && !$("#chat").hidden && text.trim()) { addPending(text); cur.workSince = cur.awaitingSince = Date.now(); cur.sawBusy = false; renderActivity(); }
     else toast(t("sent"));
   } catch (err) { toast(err.message); } finally { btn.textContent = label; syncSend(); }
 };
@@ -1298,7 +1306,8 @@ $("#composer").onsubmit = async (e) => {
 async function codexResume(prompt) {
   const node = cur.node;
   const r = await api(nb(node) + "/api/codex/start", { resume: cur.id, prompt });
-  toast(t("Codex is starting in a terminal")); await poll(); if (cur?.kind === "codex" && r.tmux) go();
+  toast(t("Codex is starting in a terminal")); await poll();
+  if (cur?.kind === "codex" && r.tmux) { go(); if (prompt && cur) { cur.workSince = cur.awaitingSince = Date.now(); renderActivity(); } }
 }
 async function resume(prompt) {
   if (!confirm(t("Resume this conversation as a background session? (If it is still open in a terminal, Claude starts a copy.)"))) return;
