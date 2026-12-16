@@ -866,6 +866,7 @@ function addPending(text) {
   d.className = "ev user pending"; d.dataset.text = text.replace(/\s+/g, " ").trim(); d.dataset.at = String(Date.now());
   d.innerHTML = `<span class="ptext"></span><span class="pstate">${t("sending…")}</span>`; d.querySelector(".ptext").textContent = text;
   ev.appendChild(d); const c = $("#chat"); c.scrollTop = c.scrollHeight; follow.on = true;
+  return d;
 }
 const fmtSecs = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`);
 function renderActivity() {
@@ -1284,7 +1285,7 @@ input.addEventListener("keydown", (e) => {
 $("#composer").onsubmit = async (e) => {
   e.preventDefault();
   let text = input.value; if (!text.trim() && !attach.files.length) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
-  const btn = $("#send"); btn.disabled = true; const label = btn.textContent;
+  const btn = $("#send"); btn.disabled = true; const label = btn.textContent; let pend = null;
   try {
     if (attach.files.length) {
       const paths = await uploadAttachments();
@@ -1294,13 +1295,18 @@ $("#composer").onsubmit = async (e) => {
     if (cur.kind === "transcript") await resume(text);
     else if (cur.kind === "codex" && !cur.target) await codexResume(text);
     else {   // always through the server: it checks that the Enter after the paste was taken, and repeats it if not
+      // The "sending…" bubble goes up BEFORE the call: the server answers only after it has checked the terminal
+      // (0.7 s and more), and by then the transcript has often delivered the message already — a bubble added
+      // afterwards found nothing left to be confirmed by and stayed next to the real one.
+      const ctx = cur, bubble = (cur.kind === "job" || cur.kind === "codex") && !$("#chat").hidden && text.trim();
+      if (bubble) { pend = addPending(text); cur.workSince = cur.awaitingSince = Date.now(); cur.sawBusy = false; renderActivity(); }
       const r = await api(nb(cur.node) + "/api/send", { target: cur.target, text });
-      if (r.stuck) toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"));
+      if (r.stuck) { pend?.remove(); pend = null; if (ctx === cur) cur.awaitingSince = null; toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")); }
+      else if (!bubble) toast(t("sent"));
+      pend = null;
     }
     input.value = ""; input.style.height = "auto"; syncSend();
-    if ((cur.kind === "job" || (cur.kind === "codex" && cur.target)) && !$("#chat").hidden && text.trim()) { addPending(text); cur.workSince = cur.awaitingSince = Date.now(); cur.sawBusy = false; renderActivity(); }
-    else toast(t("sent"));
-  } catch (err) { toast(err.message); } finally { btn.textContent = label; syncSend(); }
+  } catch (err) { if (pend) { pend.remove(); if (cur) cur.awaitingSince = null; renderActivity(); } toast(err.message); } finally { btn.textContent = label; syncSend(); }
 };
 // A Codex session that is not open anywhere: `codex resume <id>` in a new tmux session on its machine.
 async function codexResume(prompt) {
