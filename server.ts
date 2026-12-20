@@ -766,8 +766,14 @@ function targetCommand(key: string): { cmd: string[]; cwd: string; env?: Record<
 // "shell:<x>" string would spawn another attach process).
 const normKey = (k: string) => (k.startsWith("shell:") ? "shell:" : k);
 const MAX_PTYS = 24;
+// A session that is being removed must not be attached to again: the page that still shows it reconnects its terminal
+// (and its chat stream keeps an attach client alive) within the same second, and `claude attach` on a session that
+// has just been removed puts it back on the list — "×" then seemed to do nothing.
+const removing = new Map<string, number>();
+const beingRemoved = (key: string) => key.startsWith("job:") && Date.now() - (removing.get(key.slice(4)) || 0) < 60_000;
 function getPty(key: string): Pty | null {
   key = normKey(key);
+  if (beingRemoved(key)) return null;
   let p = ptys.get(key);
   if (p && !p.exited) return p;
   const t = targetCommand(key); if (!t) return null;
@@ -919,9 +925,12 @@ async function actRm(body: any) {
   const prof = profileOfJob(id); const env = profileEnv(prof);
   const st = prof ? readJson(join(prof.dir, "jobs", id, "state.json")) : null;
   let out = "";
-  if (st && st.state !== "done") out += ((await run([CLAUDE_BIN, "stop", id], { timeoutMs: 30000, env })).out + "\n");
+  removing.set(id, Date.now()); for (const [k, at] of removing) if (Date.now() - at > 120_000) removing.delete(k);
   const p = ptys.get(`job:${id}`); if (p) { p.kill(); ptys.delete(`job:${id}`); }
+  if (st && st.state !== "done") out += ((await run([CLAUDE_BIN, "stop", id], { timeoutMs: 30000, env })).out + "\n");
   const r = await run([CLAUDE_BIN, "rm", id], { timeoutMs: 30000, env }); agentsCache.invalidate(); jobsSnap.at = 0;
+  if (r.code !== 0) removing.delete(id);                      // not removed (e.g. unpushed work in its worktree): it can be opened again
+  console.log(`[rm] ${id} exit ${r.code}${r.code ? ": " + (r.out + r.err).trim().slice(0, 200) : ""}`);
   return json({ ok: r.code === 0, out: (out + r.out + r.err).trim() }, r.code === 0 ? 200 : 500);
 }
 
