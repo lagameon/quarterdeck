@@ -473,8 +473,19 @@ class Tail {
   constructor(public path: string, maxInitial = 4_000_000, public parse: (line: string) => Ev[] = parseLine) {
     try { const size = statSync(path).size; if (size > maxInitial) { this.off = size - maxInitial; this.skipPartial = true; this.startedMidFile = true; } } catch {}
   }
+  // Claude Code moves a session's transcript to another project folder when the session changes its working folder
+  // (entering a worktree writes a "relocated" line and the file continues elsewhere). A stream that was open at that
+  // moment went on reading a path that no longer exists: the Chat view stood still while the terminal went on.
+  relocate?: () => string | null; lookedAt = 0;
   readNew(): Ev[] {
-    let size = 0; try { size = statSync(this.path).size; } catch { return []; }
+    let size = 0;
+    try { size = statSync(this.path).size; } catch {
+      if (!this.relocate || Date.now() - this.lookedAt < 2000) return [];
+      this.lookedAt = Date.now();
+      const now = this.relocate(); if (!now || now === this.path) return [];
+      console.log(`[tail] transcript moved: ${basename(this.path)} → ${basename(dirname(now))}`);
+      this.path = now; try { size = statSync(now).size; } catch { return []; }
+    }
     if (size < this.off) { this.off = 0; this.rem = ""; }
     if (size === this.off) return [];
     const fd = openSync(this.path, "r");
@@ -1425,7 +1436,9 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const num = (k: string, def: number, lo: number, hi: number) => { const v = Number(url.searchParams.get(k)); return Number.isFinite(v) && v > 0 ? Math.max(lo, Math.min(hi, Math.floor(v))) : def; };
       const limit = num("limit", 150, 50, 6000), bytes = num("bytes", 3_000_000, 1_000_000, 40_000_000);
       const tkey = normKey(url.searchParams.get("target") || ""); const target = tkey && targetCommand(tkey) ? tkey : undefined;
-      if (server.upgrade(req, { data: { kind: "tail", tail: new Tail(file, bytes, cx ? (codexEvents as unknown as (l: string) => Ev[]) : parseLine), limit, target: cx ? undefined : target, who: auth.who, peer: authPeer(req, ip) } })) return;
+      const sid = url.searchParams.get("session") || "";
+      const mk = () => { const tl = new Tail(file, bytes, cx ? (codexEvents as unknown as (l: string) => Ev[]) : parseLine); if (!cx) tl.relocate = () => findSessionFile(sid); return tl; };
+      if (server.upgrade(req, { data: { kind: "tail", tail: mk(), limit, target: cx ? undefined : target, who: auth.who, peer: authPeer(req, ip) } })) return;
     }
     return new Response("upgrade failed", { status: 400 });
   }
