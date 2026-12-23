@@ -1488,7 +1488,7 @@ function navBuild() {
 }
 function navPlace() {
   if (!nav.el) return;
-  const chat = $("#chat"), on = !!cur && !$("#session").hidden && !chat.hidden && nav.items.filter((x) => x.kind === "user").length >= 3;
+  const chat = $("#chat"), on = !!cur && !$("#session").hidden && !chat.hidden && nav.items.length >= 3;   // counting the "earlier" mark: a session full of tool calls may have only two of your messages loaded
   nav.el.hidden = !on; if (!on) { nav.tip.hidden = true; return; }
   const r = chat.getBoundingClientRect(), right = innerWidth < 700;
   nav.el.classList.toggle("right", right);
