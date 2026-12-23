@@ -505,6 +505,7 @@ class Tail {
 // start or resume one — in a tmux session, so it is driven in the Terminal view like any other terminal program.
 // Questions and approvals are answered there; there is no option card for Codex. See lib/codex.ts for the file format.
 const CODEX_DIR = join(HOME, ".codex", "sessions");
+const CODEX_MAX_AGE_DAYS = Number(CONFIG.codexMaxAgeDays ?? 100);
 const QD_NOTIFY = join(import.meta.dir, "scripts", "qd-notify");
 type CodexFile = { path: string; meta: CodexMeta; title?: string };
 const codexSeen = new Map<string, CodexFile | null>();                       // path → its first line (which never changes); null = not a session
@@ -549,6 +550,9 @@ function listCodex(tmuxNames: string[]) {
   const out: any[] = [];
   for (const c of mine) {
     let mtime = 0; try { mtime = statSync(c.path).mtimeMs; } catch { continue; }
+    // Old conversations drop off the list by themselves ("codexMaxAgeDays" in the config, default 100; 0 = keep all).
+    // Nothing is deleted: Codex keeps its files, `codex resume` still finds them, and one that is open in a terminal stays.
+    if (CODEX_MAX_AGE_DAYS > 0 && Date.now() - mtime > CODEX_MAX_AGE_DAYS * 86400_000 && !codexTmux[c.meta.id]) continue;
     out.push({ c, mtime });
   }
   return out.sort((a, b) => b.mtime - a.mtime).slice(0, 30).map(({ c, mtime }) => {

@@ -169,7 +169,7 @@ Quarterdeck's chat view, buttons and status are built for Claude Code. Any other
 
 The OpenAI Codex CLI gets more than a terminal, because it keeps a record of each session that Quarterdeck can read (`~/.codex/sessions`, developed against codex-cli 0.145 – 0.173):
 
-- **Listed** — the sessions you started yourself appear under *Codex* on the dashboard of their machine. Runs of `codex exec` (scripts, other agents delegating work) and sub-agent threads are left out.
+- **Listed** — the sessions you started yourself appear in the same lists as Claude Code sessions (by project), marked *Codex*. Runs of `codex exec` (scripts, other agents delegating work) and sub-agent threads are left out. One not touched for 100 days leaves the list (`"codexMaxAgeDays"` in the config; `0` keeps all) — the files stay, `codex resume` still finds it.
 - **Chat view** — your messages, the replies, and each command with its output, updating while Codex works.
 - **Start and resume** — *New* has an *Agent* choice; a message typed into a listed session resumes it (`codex resume <id>`). Either way Codex runs in a tmux session of its own on that machine, so the Terminal and Split views work and it survives closing the page.
 - **Finished → push** — set for that run only (`-c notify=…`), your Codex config is not changed. Codex shows a startup warning about running without its shared background server when given `-c`; to avoid it, put the `notify` line below into `~/.codex/config.toml` yourself, and Quarterdeck passes nothing.
