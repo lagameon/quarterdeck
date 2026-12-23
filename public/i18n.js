@@ -22,7 +22,7 @@ const zh = {
   // header, tabs, dialogs (index.html)
   "Back to dashboard": "返回首页", "Switch session (⌘K)": "切换会话（⌘K）", "Chat": "对话", "Terminal": "终端", "Split": "分屏", "Changes": "改动",
   "Enable notifications": "开启通知", "New session (Alt+N)": "新建会话（Alt+N）", "＋ New": "＋ 新建", "Filter sessions…": "筛选会话…",
-  "↓ latest": "↓ 最新", "Send": "发送", "New background session": "新建后台会话", "Machine": "机器", "Account": "账号", "Project": "项目",
+  "↓ latest": "↓ 最新", "earlier messages": "更早的消息", "Send": "发送", "New background session": "新建后台会话", "Machine": "机器", "Account": "账号", "Project": "项目",
   "Filter projects…": "筛选项目…", "Folder": "文件夹", "Name (optional)": "名称（可选）", "Prompt": "任务", "Permission mode": "权限模式",
   "Cancel": "取消", "Start": "开始", "Jump to session…  (↑↓ Enter)": "跳到会话…（↑↓ 回车）", "Language": "语言", "Notify me": "通知我", "always": "总是", "only when it needs me": "只在需要我时", "never": "不通知", "off": "关", "Quiet hours (no “finished” notifications)": "免打扰时段（不推送「完成」）", "notifications off for this session": "这个会话不通知", "notifies only when it needs you": "只在需要你时通知",
   // states

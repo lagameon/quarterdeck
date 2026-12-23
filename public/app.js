@@ -725,6 +725,7 @@ function setTab(tab, byUser) {
   $("#keys").hidden = !cur.target || tab === "changes" || tab === "chat";
   $("#composer").hidden = tab === "changes";
   if (showChat && !cur.tailWs) openChat();
+  setTimeout(navBuild, 0);
   if (showChat && cur.target && !cur.codex) pollPrompt();   // once, now; changes then arrive over the chat stream (Claude Code only: Codex's questions are answered in the terminal)
   if (!showChat) $("#promptCard").hidden = true;
   sendVisible();
@@ -1446,7 +1447,75 @@ function renderPrompt(m) {
   };
 }
 
+// ───────────── turn dots: one dot per message of yours, to jump back to where a turn began ─────────────
+// A thin column beside the conversation — left on wide screens, right on a phone (the left edge belongs to the
+// system's back gesture). Hover or slide along it for the first words of each message; click or lift to jump there.
+// Only the most recent turns get a dot; the top one loads / reveals earlier ones. Compaction marks have their own dot.
+const NAV_STEP = 20;
+const nav = { el: null, tip: null, items: [], sig: "", max: NAV_STEP, pick: -1, down: false, raf: 0, timer: 0 };
+function navInit() {
+  nav.el = document.createElement("div"); nav.el.id = "turnNav"; nav.el.hidden = true;
+  nav.tip = document.createElement("div"); nav.tip.id = "turnTip"; nav.tip.hidden = true;
+  document.body.append(nav.el, nav.tip);
+  const at = (e) => { let best = -1, d = 1e9; nav.el.querySelectorAll("i").forEach((dot, i) => { const r = dot.getBoundingClientRect(), x = Math.abs(e.clientY - (r.top + r.height / 2)); if (x < d) { d = x; best = i; } }); return best; };
+  const show = (i) => {
+    nav.pick = i; nav.el.querySelectorAll("i").forEach((dot, k) => dot.classList.toggle("pick", k === i));
+    const it = nav.items[i], dot = nav.el.children[i]; if (!it || !dot) { nav.tip.hidden = true; return; }
+    nav.tip.textContent = it.label; nav.tip.hidden = false;
+    const r = dot.getBoundingClientRect(), right = nav.el.classList.contains("right");
+    nav.tip.style.top = Math.max(60, Math.min(innerHeight - 60, r.top - 8)) + "px";
+    nav.tip.style.left = right ? "" : r.right + 8 + "px"; nav.tip.style.right = right ? innerWidth - r.left + 8 + "px" : "";
+  };
+  const hide = () => { nav.pick = -1; nav.down = false; nav.tip.hidden = true; nav.el.querySelectorAll("i.pick").forEach((d) => d.classList.remove("pick")); };
+  nav.el.addEventListener("pointerdown", (e) => { nav.down = true; try { nav.el.setPointerCapture(e.pointerId); } catch {} show(at(e)); e.preventDefault(); });
+  nav.el.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || nav.down) show(at(e)); });
+  nav.el.addEventListener("pointerup", (e) => { const i = nav.down ? at(e) : -1; hide(); if (i >= 0) navGo(i); });
+  nav.el.addEventListener("pointercancel", hide); nav.el.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });
+  new MutationObserver(() => { clearTimeout(nav.timer); nav.timer = setTimeout(navBuild, 250); }).observe($("#events"), { childList: true });
+  $("#chat").addEventListener("scroll", () => { if (!nav.raf) nav.raf = requestAnimationFrame(() => { nav.raf = 0; navMark(); }); }, { passive: true });
+  addEventListener("resize", navPlace);
+}
+function navBuild() {
+  if (!nav.el) return;
+  const all = [...$("#events").querySelectorAll(":scope > .ev.user:not(.pending), :scope > .ev.note.compact")];
+  const shown = all.slice(-nav.max), more = all.length > shown.length || !!$("#earlierBtn");
+  const items = shown.map((el) => ({ el, kind: el.classList.contains("user") ? "user" : "compact", label: (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 70) || "…" }));
+  if (more) items.unshift({ el: null, kind: "more", label: t("earlier messages") });
+  const sig = (cur?.sessionId || "") + "|" + items.map((x) => x.kind[0] + (x.el?.dataset.id || "")).join(",");
+  nav.items = items;
+  if (sig !== nav.sig) { nav.sig = sig; nav.el.innerHTML = items.map((x) => `<i class="${x.kind}"></i>`).join(""); }
+  navPlace(); navMark();
+}
+function navPlace() {
+  if (!nav.el) return;
+  const chat = $("#chat"), on = !!cur && !$("#session").hidden && !chat.hidden && nav.items.filter((x) => x.kind === "user").length >= 3;
+  nav.el.hidden = !on; if (!on) { nav.tip.hidden = true; return; }
+  const r = chat.getBoundingClientRect(), right = innerWidth < 700;
+  nav.el.classList.toggle("right", right);
+  nav.el.style.left = right ? "" : r.left + "px"; nav.el.style.right = right ? "0" : "";
+  nav.el.style.top = r.top + r.height / 2 + "px"; nav.el.style.maxHeight = Math.max(80, r.height - 40) + "px";
+}
+// The dot of the turn that is on screen: the last one whose message starts above the middle of the view.
+function navMark() {
+  if (!nav.el || nav.el.hidden) return;
+  const c = $("#chat").getBoundingClientRect(), line = c.top + c.height * 0.5; let on = -1;
+  nav.items.forEach((x, i) => { if (x.el && x.kind === "user" && x.el.getBoundingClientRect().top <= line) on = i; });
+  [...nav.el.children].forEach((d, i) => d.classList.toggle("on", i === on));
+}
+function navGo(i) {
+  const it = nav.items[i]; if (!it) return;
+  if (it.kind === "more") {   // older turns: show more of what is loaded, else load earlier messages
+    const loaded = $("#events").querySelectorAll(":scope > .ev.user:not(.pending), :scope > .ev.note.compact").length;
+    if (loaded > nav.max) { nav.max += NAV_STEP; navBuild(); } else if ($("#earlierBtn")) { nav.max += NAV_STEP; loadEarlier(); }
+    return;
+  }
+  const chat = $("#chat"); chat.scrollTop += it.el.getBoundingClientRect().top - chat.getBoundingClientRect().top - 8;
+  it.el.classList.add("flash"); setTimeout(() => it.el.classList.remove("flash"), 900);
+}
+navInit();
+
 function teardown() {
+  nav.max = NAV_STEP; nav.sig = ""; nav.items = []; if (nav.el) { nav.el.hidden = true; nav.tip.hidden = true; }
   if (!cur) return;
   cur.closing = true; clearInterval(cur.promptTimer); $("#promptCard").hidden = true; $("#promptCard").innerHTML = "";
   cur.tailWs?.close(); cur.ptyWs?.close(); cur.ro?.disconnect(); cur.term?.dispose();

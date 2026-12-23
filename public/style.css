@@ -486,3 +486,17 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 .chip.agent.claude { background: #2e211b; color: var(--accent); }
 .si .hn.ag.codex { color: var(--ok); border-color: #2a4634; }
 .si .hn.ag.claude { color: var(--accent); border-color: #4a3227; }
+
+/* turn dots: jump to where a turn began */
+#turnNav { position: fixed; z-index: 15; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; width: 12px; padding: 6px 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+#turnNav.right { width: 24px; }
+#turnNav.right i::after { left: auto; right: 3px; margin-left: 0; }
+#turnNav.right i.more::after { margin-left: 0; right: 1px; }
+#turnNav i { flex: 0 1 13px; min-height: 7px; width: 100%; position: relative; }
+#turnNav i::after { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: var(--dim); opacity: .45; transition: transform .1s, opacity .1s; }
+#turnNav i.compact::after { background: var(--warn); border-radius: 1px; }
+#turnNav i.more::after { width: 9px; height: 2px; margin: -1px 0 0 -4.5px; border-radius: 1px; }
+#turnNav i.on::after { background: var(--text); opacity: 1; }
+#turnNav i.pick::after { background: var(--accent2); opacity: 1; transform: scale(1.7); }
+#turnTip { position: fixed; z-index: 16; max-width: min(320px, 70vw); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 13px; color: var(--text); box-shadow: 0 4px 14px rgba(0,0,0,.45); pointer-events: none; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ev.user.flash, .ev.note.flash { outline: 2px solid var(--accent2); outline-offset: 2px; }
