@@ -15,6 +15,7 @@ import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename, dirname } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
 import type { ServerWebSocket } from "bun";
+import { deviceAllowed, parseAllowedDevices } from "./lib/devices.ts";
 
 // `bun server.ts --build-id` prints the id of this code and exits (the deploy script compares it with the node's).
 const BUILD = buildId(import.meta.dir);
@@ -169,7 +170,10 @@ function readTail(path: string, bytes: number): string {
 
 // ───────────────────────────── auth ─────────────────────────────
 // Loopback = local user (or `tailscale serve`, which forwards identity headers).
-// Tailnet peers are checked with `tailscale whois`: must be OWNER's own, untagged device.
+// Tailnet peers are checked with `tailscale whois`: must be OWNER's own, untagged device — and, when
+// "allowedDevices" is set, one of the listed Tailscale IPs. Without the list every untagged machine of the
+// owner's gets in, including servers that face the internet.
+const ALLOWED_DEVICES = parseAllowedDevices(CONFIG.allowedDevices);
 const whoisCache = new Map<string, { ok: boolean; who: string; at: number }>();
 const whoisInflight = new Map<string, Promise<{ ok: boolean; who: string }>>();
 async function authorize(req: Request, ip: string | undefined): Promise<{ ok: boolean; who: string }> {
@@ -207,7 +211,7 @@ async function whoisLookup(addr: string): Promise<{ ok: boolean; who: string }> 
       const d = JSON.parse(r.out);
       const tags = d?.Node?.Tags || [];
       const login = d?.UserProfile?.LoginName || "";
-      res = { ok: login === OWNER && tags.length === 0, who: `${login}@${d?.Node?.ComputedName || d?.Node?.Name || addr}`, at: Date.now() };
+      res = { ok: login === OWNER && tags.length === 0 && deviceAllowed(ALLOWED_DEVICES, d?.Node?.Addresses), who: `${login}@${d?.Node?.ComputedName || d?.Node?.Name || addr}`, at: Date.now() };
     } catch {}
   }
   // Cache only real answers: if `tailscale whois` itself failed (CLI hiccup, daemon restarting), deny this
