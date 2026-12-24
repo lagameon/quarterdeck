@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quarterdeck compared with Happy, Paseo, CloudCLI and HAPI</title>
-<meta name="description" content="How Quarterdeck differs from other remotes for Claude Code and coding agents: no wrapper, no relay, Tailscale only — and what the others do that it does not.">
+<title>Quarterdeck compared with Claude Code's own remote options, Happy, Paseo, CloudCLI and HAPI</title>
+<meta name="description" content="Where Quarterdeck sits next to Claude Code's Remote Control and cloud sessions and next to other open-source remotes: your own machines, no wrapper, no relay, Tailscale only — and when something else is the better choice.">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -17,37 +17,60 @@
 </header>
 
 <h1 style="margin-top:28px">How Quarterdeck compares</h1>
-<p class="lede">There are several good ways to reach a coding agent from your phone. They make different trade-offs; this page says where Quarterdeck sits and when another tool is the better choice.</p>
-<p class="note">The other columns summarise what each project's own README said on 27 November 2026. Projects move fast — check theirs before deciding, and <a href="https://github.com/lagameon/quarterdeck/issues">tell us</a> if something here is out of date.</p>
+<p class="lede">There are several good ways to reach a coding agent from your phone — the first of them made by Anthropic itself. They make different trade-offs; this page says where Quarterdeck sits and when something else is the better choice.</p>
+<p class="note">Checked on 24 December 2026 against Anthropic's documentation and each project's own README. All of this moves fast — follow the links before deciding, and <a href="https://github.com/lagameon/quarterdeck/issues">tell us</a> if something here is out of date.</p>
 
+<h2>First: what Claude Code offers by itself</h2>
+<p>If you use Claude Code, start here. Anthropic has its own ways to work away from the terminal; these two are the ones closest to what Quarterdeck does, and they may well be all you need.</p>
+<div class="tablewrap">
+<table>
+<tr><th></th><th class="us">Quarterdeck</th><th><a href="https://code.claude.com/docs/en/remote-control">Remote Control</a></th><th><a href="https://code.claude.com/docs/en/claude-code-on-the-web">Cloud sessions</a> and <a href="https://code.claude.com/docs/en/claude-projects">Projects</a></th></tr>
+<tr><td>Where the work runs</td><td class="us">On your own machines</td><td>On your own machine</td><td>In a virtual machine managed by Anthropic by default; a self-hosted environment is possible on Team and Enterprise, and a Projects thread can run on your computer through Remote Control</td></tr>
+<tr><td>What it can reach</td><td class="us">Everything that machine can: local files, devices, your network</td><td>The same — files and tools stay local</td><td>Repositories it can clone (GitHub, or a local repository uploaded from the CLI) and the network within the environment's limits; your computer through the desktop app while it is open</td></tr>
+<tr><td>Where you use it</td><td class="us">A web page inside your Tailscale network, added to the Home Screen</td><td>claude.ai/code and the Claude apps for iOS and Android</td><td>claude.ai/code, the desktop app, the Claude apps for iOS and Android, the CLI</td></tr>
+<tr><td>Path between phone and machine</td><td class="us">Inside your tailnet, encrypted between your devices by Tailscale (which may relay the encrypted traffic); no server of this project</td><td>Through Anthropic's API (outbound HTTPS from your machine); the transcript is stored on Anthropic's servers under their retention policy</td><td>Hosted by Anthropic by default</td></tr>
+<tr><td>Which sessions you see</td><td class="us">Every background session on each machine, however it was started, and the interactive ones to resume</td><td>The sessions connected to Remote Control, which can be set up to happen automatically</td><td>The ones started in the cloud</td></tr>
+<tr><td>Machine has to stay on</td><td class="us">Yes</td><td>Yes, with <code>claude</code> running</td><td>No</td></tr>
+<tr><td>Several machines</td><td class="us">One page for all of them, with disk, load, GPU, versions and login expiry</td><td>Sessions from the machines signed in to the account</td><td>Does not apply</td></tr>
+<tr><td>Several Claude accounts</td><td class="us">Side by side</td><td colspan="2">The account you are signed in to</td></tr>
+<tr><td>Other agents</td><td class="us">Codex with a conversation view; anything in tmux as a terminal</td><td colspan="2">Claude only</td></tr>
+<tr><td>What you need</td><td class="us">Tailscale; any way of running Claude Code</td><td>A Claude subscription (API keys are not supported)</td><td>A Claude subscription</td></tr>
+</table>
+</div>
+<p class="note">The official columns summarise Anthropic's documentation as linked, and leave out its other options (channels, SSH sessions, scheduled tasks). Projects is in public beta.</p>
+<p><strong>Use the official options if</strong> your work lives in GitHub repositories and can run in the cloud — then nothing has to stay switched on — or if Remote Control covers what you do: it is made by the people who make Claude Code, and it comes with the Claude apps.</p>
+<p><strong>Quarterdeck is a narrower thing:</strong> for work that stays on your own machines (hardware on a desk, a GPU box, a private network) when you want all machines and accounts on one page with their health, every background session without connecting each one, the real terminal next to the conversation, Codex beside Claude — and no vendor's or project's server holding the conversation.</p>
+
+<h2>Other open-source remotes</h2>
 <div class="tablewrap">
 <table>
 <tr><th></th><th class="us">Quarterdeck</th><th><a href="https://github.com/slopus/happy">Happy</a></th><th><a href="https://github.com/getpaseo/paseo">Paseo</a></th><th><a href="https://github.com/siteboon/claudecodeui">CloudCLI (Claude Code UI)</a></th><th><a href="https://github.com/tiann/hapi">HAPI</a></th></tr>
-<tr><td>Agents</td><td class="us">Claude Code in full; any agent in tmux with terminal + notifications</td><td>Claude, Codex, Grok and more</td><td>Several coding agents</td><td>Claude Code, OpenCode, Cursor CLI, Codex</td><td>Codex, Claude Code, OpenCode and more</td></tr>
-<tr><td>How sessions start</td><td class="us">Claude Code's own background sessions; anything started anywhere appears</td><td>Its own CLI wraps the agent</td><td>A local daemon manages the agents</td><td>—</td><td>Wraps the agent in your terminal</td></tr>
-<tr><td>How the phone reaches your machine</td><td class="us">Directly, inside your Tailscale network</td><td>Through a relay server (end-to-end encrypted)</td><td>Optional end-to-end encrypted relay</td><td>Hosted cloud, or expose the self-hosted server yourself</td><td>End-to-end encrypted relay, or your own tunnel / Tailscale</td></tr>
-<tr><td>Account with the project</td><td class="us">None</td><td>—</td><td>No forced login</td><td>For the hosted cloud</td><td>—</td></tr>
-<tr><td>On the phone</td><td class="us">Web page on the Home Screen, Web Push</td><td>iOS and Android apps, web</td><td>Mobile, desktop and web apps</td><td>Web</td><td>Web / PWA free; native apps paid</td></tr>
-<tr><td>Several machines in one view</td><td class="us">Yes, with machine health</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><td>Several Claude accounts</td><td class="us">Yes, side by side</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td>Agents</td><td class="us">Claude Code in full; Codex with its conversation; any agent in tmux with terminal + notifications</td><td>Claude Code, Codex, Grok; more through its harness</td><td>Claude Code, Codex, Copilot, OpenCode and more</td><td>Claude Code, Cursor CLI, Codex; its documentation adds Gemini CLI and OpenCode</td><td>Claude Code, Codex, Cursor Agent, OpenCode and more</td></tr>
+<tr><td>How sessions start</td><td class="us">The agents' own sessions; anything started anywhere appears</td><td>Its own CLI wraps the agent (<code>happy claude</code>)</td><td>Its daemon manages the agents</td><td>Finds existing Claude Code sessions</td><td>Its own CLI wraps the agent (<code>hapi claude</code>); existing histories can be imported</td></tr>
+<tr><td>How the phone reaches your machine</td><td class="us">Directly, inside your Tailscale network</td><td>Through a relay server (end-to-end encrypted; can be self-hosted)</td><td>Optional end-to-end encrypted relay, or directly (TCP, Tailscale, a VPN)</td><td>Self-hosted server on your network, or its hosted cloud</td><td>Hub with an end-to-end encrypted relay, or Cloudflare Tunnel / Tailscale</td></tr>
+<tr><td>Account with the project</td><td class="us">None</td><td>—</td><td>No forced login</td><td>For the hosted cloud</td><td>None required</td></tr>
+<tr><td>On the phone</td><td class="us">Web page on the Home Screen, Web Push</td><td>iOS and Android apps, web</td><td>iOS and Android apps, web</td><td>Mobile browser (a native app is announced)</td><td>Web / PWA free; native apps paid; Telegram mini app</td></tr>
+<tr><td>Several machines in one view</td><td class="us">Yes, with machine health</td><td>Yes</td><td>Several hosts</td><td>Local and remote workspaces in its desktop app</td><td>Yes, sessions filtered by machine</td></tr>
+<tr><td>Several Claude accounts</td><td class="us">Yes, side by side</td><td>Yes</td><td>Through a community plug-in</td><td>—</td><td>—</td></tr>
 <tr><td>Extending it</td><td class="us">Plug-ins (server routes + page blocks)</td><td>—</td><td>Plug-ins</td><td>Plug-ins</td><td>—</td></tr>
-<tr><td>Size</td><td class="us">About 3,000 lines, no build step</td><td colspan="4">Larger projects with apps, servers and teams behind them</td></tr>
+<tr><td>Size</td><td class="us">About 4,000 lines, no build step</td><td colspan="4">More parts: apps for phone or desktop, and a relay, daemon or hosted service</td></tr>
 </table>
 </div>
-<p class="note">“—” means their README did not say, not that the feature is missing.</p>
+<p class="note">The other columns come from each project's README and, where it says more, its documentation. “—” means we did not find it stated, not that the feature is missing.</p>
 
 <h2>Choose Quarterdeck if…</h2>
 <ul class="plain">
-  <li>you already use Tailscale, or want nothing between your phone and your machine but your own network;</li>
-  <li>you want to keep starting Claude Code the way you do now and see <em>those</em> sessions, including the real terminal;</li>
+  <li>the work has to happen on your own machines, and you want nothing between your phone and them but your own network;</li>
+  <li>you want to keep starting Claude Code and Codex the way you do now and see <em>those</em> sessions, including the real terminal;</li>
   <li>you work across several machines, or with more than one Claude account;</li>
   <li>you want something small you can read and change.</li>
 </ul>
 <h2>Choose something else if…</h2>
 <ul class="plain">
-  <li>you want a chat view for Codex, OpenCode or other agents — Happy, Paseo, CloudCLI and HAPI support several; Quarterdeck gives those the terminal and notifications only;</li>
-  <li>you want a native app, voice, or a polished multi-agent workspace;</li>
-  <li>you don't want to run Tailscale, or you want a hosted service that works without setting anything up.</li>
+  <li>your work can run in the cloud, or Remote Control covers it — use Anthropic's own;</li>
+  <li>you want a conversation view for OpenCode, Cursor or other agents — Happy, Paseo, CloudCLI and HAPI support several; Quarterdeck has it for Claude Code and Codex, and gives the rest a terminal and notifications;</li>
+  <li>you want an app from the store, voice, or a workspace built around several agents;</li>
+  <li>you don't want to run Tailscale, or you want a hosted service.</li>
 </ul>
 
 <footer>MIT licence · not affiliated with Anthropic or with the projects named here · <a href="https://github.com/lagameon/quarterdeck">github.com/lagameon/quarterdeck</a></footer>

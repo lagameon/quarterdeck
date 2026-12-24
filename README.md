@@ -22,13 +22,13 @@ See every session, read it as a chat while the reply is being written, jump into
 Most remotes for coding agents wrap the agent in their own launcher and sync through a relay server. Quarterdeck does neither:
 
 - **No wrapper.** It is built on Claude Code's own background sessions (`claude --bg`, `claude attach`). Sessions you start anywhere — a terminal, a script, another tab — show up by themselves, and what you see in the Terminal view is the real TUI, not a re-implementation.
-- **No relay, no account, no cloud.** The server listens on loopback and your Tailscale address only, and admits one Tailscale login: yours. Nothing goes through a third-party server; there is no service of ours that could be down.
+- **No relay, no account, no cloud.** The server listens on loopback and your Tailscale address only, and admits one Tailscale login: yours. The connection is Tailscale's, encrypted between your devices; there is no server of this project in between, and no service of ours that could be down.
 - **No app to install.** A web page you add to the Home Screen, with real push notifications.
 - **Several machines, one page.** A desktop, a laptop and a GPU box side by side, with disk, load, GPU, Claude Code version and login expiry for each.
 - **Several Claude accounts side by side**, each with its own login and sessions.
-- **Small enough to read.** About three thousand lines, no build step, and a [security model](#security-model) written down. Private features go in [plug-ins](#plug-ins), not forks.
+- **Small enough to read.** About four thousand lines, no build step, and a [security model](#security-model) written down. Private features go in [plug-ins](#plug-ins), not forks.
 
-What it is not: the full experience (chat view, buttons, status) is for Claude Code; [other agents](#other-agents) get the terminal and notifications. And it has no native app. A longer comparison is on the [project page](https://lagameon.github.io/quarterdeck/compare.html).
+What it is not: a replacement for Claude Code's own [Remote Control](https://code.claude.com/docs/en/remote-control) and [cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web) — if your work can run in the cloud, or one machine under Remote Control is enough, use those. Quarterdeck is for work that has to stay on your own machines: hardware on a desk, a GPU box, several machines and accounts on one page, every background session without connecting each one, and no vendor's or project's server holding the conversation. The full experience (buttons for questions, live typing, changes) is for Claude Code; Codex gets its conversation and a terminal, [other agents](#other-agents) the terminal and notifications. And it has no native app. A longer comparison is on the [project page](https://lagameon.github.io/quarterdeck/compare.html).
 
 > Not affiliated with Anthropic. Quarterdeck reads Claude Code's local files and drives its CLI; those are not stable public interfaces (see [Limitations](#limitations)).
 

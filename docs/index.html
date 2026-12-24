@@ -42,7 +42,7 @@
   <div class="card"><h3><span class="no">No</span> app to install</h3><p>A web page you add to the Home Screen, with real push notifications when a session needs you or finishes.</p></div>
   <div class="card"><h3>Several machines, one page</h3><p>Desktop, laptop and GPU box side by side, with disk, load, GPU, Claude Code version and login expiry for each.</p></div>
   <div class="card"><h3>Several Claude accounts</h3><p>Keep more than one account signed in side by side and choose the account when you start or resume a session.</p></div>
-  <div class="card"><h3>Small enough to read</h3><p>About three thousand lines, no build step, a written security model. Private features go in plug-ins, not forks.</p></div>
+  <div class="card"><h3>Small enough to read</h3><p>About four thousand lines, no build step, a written security model. Private features go in plug-ins, not forks.</p></div>
 </div>
 
 <figure><img src="img/dashboard-desktop.png" alt="Dashboard with sessions on three machines, today's usage and machine health" loading="lazy"><figcaption>One page for every machine: what needs you, what is running, what finished.</figcaption></figure>
@@ -73,7 +73,7 @@ bun server.ts</pre>
 
 <h2>What it is not</h2>
 <ul class="plain">
-  <li>The chat view, buttons and status are for <b>Claude Code</b>. Codex, OpenCode and other agents running in tmux get the terminal and a push when their hook reports “finished” or “needs you” — not a chat view.</li>
+  <li>Buttons for questions, live typing and the changes view are for <b>Claude Code</b>. <b>Codex</b> sessions are listed with their conversation and run in a terminal; OpenCode and other agents in tmux get the terminal and a push when their hook reports “finished” or “needs you”.</li>
   <li>No native app, no voice, no hosted service.</li>
   <li>It depends on Claude Code's local files and command line, which are not stable public interfaces. When they change, Quarterdeck has to follow.</li>
 </ul>
