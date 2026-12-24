@@ -1,7 +1,7 @@
 // Is a session in the middle of a turn? Decided from how its transcript ends (lib/phase.ts). The shapes are those of
 // real Claude Code transcripts; the "no turn" cases kept the working bubble moving after everything had ended.
 import { expect, test } from "bun:test";
-import { phaseOfLines } from "../lib/phase";
+import { pendingQuestion, phaseOfLines } from "../lib/phase";
 import { codexState } from "../lib/codex";
 
 const L = (o: unknown) => JSON.stringify(o);
@@ -51,4 +51,13 @@ test("Codex: running between task_started and task_complete; a long turn still b
   expect(codexState(start + "\n…\n" + end)).toBe("done");
   expect(codexState("…only output…", 5_000)).toBe("working");
   expect(codexState("…only output…", 120_000)).toBe("done");
+});
+
+test("a question waiting for its answer: the transcript still reads 'working', the session's state is newer and says blocked", () => {
+  const t0 = Date.parse("2026-12-24T14:38:13.100Z");
+  expect(pendingQuestion("working", "blocked", "2026-12-24T14:38:14.597Z", t0)).toBe(true);    // asked 1.5 s after the last transcript line
+  expect(pendingQuestion("working", "blocked", "2026-12-24T14:38:14.597Z", t0 + 9000)).toBe(false); // answered: the transcript has moved on, the state lags
+  expect(pendingQuestion("working", "active", "2026-12-24T14:38:14.597Z", t0)).toBe(false);
+  expect(pendingQuestion("idle", "blocked", "2026-12-24T14:38:14.597Z", t0)).toBe(false);
+  expect(pendingQuestion("working", "blocked", undefined, t0)).toBe(false);
 });

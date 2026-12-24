@@ -263,6 +263,14 @@ If you run a collector that exposes JSON like below, set `quotaUrl` and the over
 
 **Tests.** `bun test` — recorded Claude Code screens and transcript lines replayed against the parsing code (see `test/README.md`); it also runs on every push and before a release.
 
+**Self-check.** Claude Code and Codex change their screens and files with every release, and what Quarterdeck reads off them can break without an error. `bun scripts/selfcheck.ts --cwd <an empty folder you have trusted in Claude Code>` walks the paths that have broken before against the running server — a question as buttons, answering it, a question in the middle of a session, sending a message, closing an open session, and with `--codex` a Codex session — using a throw-away Haiku session that it removes again (about 40 seconds). To have the server run it once a week and push when something fails, add to the config:
+
+```json
+"selfCheck": { "cwd": "~/qd-selfcheck", "day": 1, "hour": 4, "codex": false }
+```
+
+(`day` 0 = Sunday; a failure also shows on the dashboard; `POST /api/selfcheck` runs it now.) The steps for checking a change by hand are in `.claude/skills/verify/SKILL.md`, which Claude Code loads as the `verify` skill in this repository.
+
 **Screenshots and releases.** `python3 scripts/demo/shots.py` regenerates `docs/img/` (it starts a throw-away server and answers every request from fictional data in `scripts/demo/fixtures.py`, so no real session can end up in a picture). `scripts/release.sh` prints the notes for the next release from the commit subjects; `--publish` tags it and creates the GitHub release. The project page in `docs/` is plain HTML served by GitHub Pages.
 
 ## License

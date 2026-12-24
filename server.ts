@@ -9,7 +9,7 @@ import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
-import { phaseOfLines } from "./lib/phase";
+import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename, dirname } from "node:path";
@@ -98,7 +98,7 @@ const ZH: Record<string, string> = {
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   " (only a folder above it is trusted, which background sessions don't accept)": "（只有上级文件夹被信任，后台会话不认）",
   ". Open Claude in this folder once and accept the trust question, then start the session.": "。先在这个文件夹里打开一次 Claude 并同意信任，再启动会话。",
-  "⚠ {m}: disk almost full": "⚠ {m}：磁盘快满了", "{p}% free ({f} GB of {t} GB)": "剩 {p}%（{t} GB 中剩 {f} GB）",
+  "⚠ {m}: disk almost full": "⚠ {m}：磁盘快满了", "⚠ Quarterdeck self-check: {n} failed": "⚠ Quarterdeck 自检：{n} 项未通过", "{p}% free ({f} GB of {t} GB)": "剩 {p}%（{t} GB 中剩 {f} GB）",
   "⚠ {m}: Claude account {a} is logged out": "⚠ {m}：Claude 账号 {a} 已登出", "background sessions on this account can't run until you log in again": "重新登录之前，这个账号的后台会话无法运行",
   "⚠ {m}: Claude login expires today": "⚠ {m}：Claude 登录今天到期", "⚠ {m}: Claude login has expired": "⚠ {m}：Claude 登录已过期", "⚠ {m}: Claude login expires in {n} days": "⚠ {m}：Claude 登录 {n} 天后到期",
   "{a}: run `claude auth login` on {m}": "{a}：在 {m} 上运行 `claude auth login`",
@@ -269,7 +269,7 @@ function transcriptPhase(file: string, tempo: string, sidechain = false): { phas
   let st; try { st = statSync(file); } catch { return null; }
   const ck = sidechain ? file + "#side" : file;
   let c2 = phaseCache.get(ck);
-  if (!c2 || c2.mtime !== st.mtimeMs) { c2 = { mtime: st.mtimeMs, ...phaseOfLines(readTail(file, 256_000).split("\n"), sidechain) }; phaseCache.set(ck, c2); }
+  if (!c2 || c2.mtime !== st.mtimeMs) { c2 = { mtime: st.mtimeMs, ...phaseOfLines(readTail(file, 1_500_000).split("\n"), sidechain) }; phaseCache.set(ck, c2); }
   let phase = c2.phase;
   // Weak evidence (a compaction summary at the end) counts only while the file is still being written.
   if (phase === "working" && c2.soft && Date.now() - st.mtimeMs > 90_000) phase = "idle";
@@ -319,7 +319,7 @@ function scanJobs(): Job[] {
       pid: agents.get(id)?.pid, profile: prof.id,
     });
     const job = out[out.length - 1]; const tf = job.sessionId ? findSessionFile(job.sessionId) : null;
-    const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = ph.phase; job.activityAt = ph.at; }
+    const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; }
   }
   }
   return out.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
@@ -640,7 +640,7 @@ async function actCodexStart(body: any) {
   // startup warning: with `-c` it runs without its shared background server).
   let hooked = false; try { hooked = /^\s*notify\s*=.*qd-notify/m.test(readFileSync(join(HOME, ".codex", "config.toml"), "utf8")); } catch {}
   const cmd = ["tmux", "new-session", "-d", "-s", name, "-c", cwd, "-x", "120", "-y", "40", "env", `QUARTERDECK_PORT=${PORT}`, bin];
-  if (!hooked) cmd.push("-c", `notify=${JSON.stringify([QD_NOTIFY, "codex"])}`);
+  if (!hooked && !body.quiet) cmd.push("-c", `notify=${JSON.stringify([QD_NOTIFY, "codex"])}`);
   if (resume) cmd.push("resume", resume);
   if (prompt) cmd.push("--", prompt);                                         // "--": a message that starts with "-" is not an option
   const r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
@@ -1215,8 +1215,38 @@ async function proxyToNode(req: Request, server: any, url: URL, id: string, inne
 const health = startHealth(run, CLAUDE_BIN, HOME);
 // "diskWarnPct" in config.json (default 10): below this much free space the page warns and a daily push goes out.
 const DISK_WARN_PCT = Number(CONFIG.diskWarnPct ?? 10);
-const machineInfo = () => { const h = health(); return { node: FLEET.self, codex: codexInfo(), quarterdeck: { version: APP_VERSION, build: BUILD, protocol: PROTOCOL, startedAt: STARTED_AT },
+const machineInfo = () => { const h = health(); return { node: FLEET.self, codex: codexInfo(), ...(SELF?.cwd && selfLast ? { selfCheck: { at: selfLast.at, ok: selfLast.ok, failed: selfLast.failed } } : {}), quarterdeck: { version: APP_VERSION, build: BUILD, protocol: PROTOCOL, startedAt: STARTED_AT },
   health: h && h.disk ? { ...h, disk: { ...h.disk, low: h.disk.freePct < DISK_WARN_PCT } } : h }; };
+// ───────────────────────────── weekly self-check ─────────────────────────────
+// Claude Code and Codex change their screens and files with every release, and what Quarterdeck reads off them breaks
+// quietly. With "selfCheck": { "cwd": "<a trusted empty folder>", "day": 1, "hour": 4, "codex": false } in the config,
+// scripts/selfcheck.ts runs once a week against this server (a throw-away Haiku session: question → answer → message →
+// close), and a failure is pushed and shown on the dashboard. POST /api/selfcheck runs it now.
+const SELF_NAME = "qd self-check";
+const SELF: { cwd?: string; day?: number; hour?: number; codex?: boolean } | null = CONFIG.selfCheck && typeof CONFIG.selfCheck === "object" ? CONFIG.selfCheck : null;
+let selfLast: { at: string; ok: boolean; failed: string[]; version?: string; results?: unknown[]; error?: string } | null = confRead("selfcheck.json", null);
+let selfBusy = false;
+async function runSelfCheck(push: boolean) {
+  if (selfBusy) return selfLast; if (!SELF?.cwd) return null;
+  selfBusy = true;
+  try {
+    const cwd = SELF.cwd.replace(/^~/, HOME);
+    const r = await run([process.execPath, join(import.meta.dir, "scripts", "selfcheck.ts"), "--json", "--url", `http://127.0.0.1:${PORT}`, "--cwd", cwd, ...(SELF.codex ? ["--codex"] : [])], { timeoutMs: 15 * 60_000 });
+    let res: any = null; try { res = JSON.parse(r.out.trim().split("\n").pop() || ""); } catch {}
+    selfLast = res || { at: new Date().toISOString(), ok: false, failed: ["the check itself did not run"], error: (r.err || r.out).trim().slice(-300) };
+    confWrite("selfcheck.json", selfLast);
+    console.log(`[selfcheck] ${selfLast!.ok ? "ok" : "FAILED: " + selfLast!.failed.join("; ")}`);
+    if (push && !selfLast!.ok) sendAll({ title: tr("⚠ Quarterdeck self-check: {n} failed", { n: selfLast!.failed.length }), body: selfLast!.failed.join(" · ").slice(0, 200), url: "/", tag: "selfcheck" });
+    return selfLast;
+  } finally { selfBusy = false; }
+}
+if (SELF?.cwd) setInterval(() => {
+  const now = new Date(), day = SELF.day ?? 1, hour = SELF.hour ?? 4;
+  if (now.getDay() !== day || now.getHours() < hour) return;
+  if (selfLast && new Date(selfLast.at).toDateString() === now.toDateString()) return;
+  runSelfCheck(true).catch((e) => console.warn(`[selfcheck] ${e?.message || e}`));
+}, 10 * 60_000);
+
 // Push once a day per problem: disk almost full, an account logged out or its login about to expire.
 const alerted = new Map<string, number>();
 function healthAlerts() {
@@ -1338,6 +1368,7 @@ function watchJobs() {
     const st = now.get(key)!, prev = lastStates.get(key);
     const url = node ? `/#/job/${j.id}/${node.id}` : `/#/job/${j.id}`, at = node ? `[${node.label}] ` : "";
     if (st === prev) continue;
+    if (j.name === SELF_NAME) continue;                        // the self-check's throw-away session is nobody's news
     // A plug-in may take over the notification for its own sessions (e.g. a private Q&A answer: no text on the lock screen).
     if (!node && plugins.some((pl) => { try { return pl.onSessionChange?.(j, st, prev, { url, key }) === true; } catch (e: any) { console.warn(`[plugin] ${pl.name}: ${e?.message || e}`); return false; } })) continue;
     const hide = !!notifyConf().hideBody; // optional lock-screen privacy for all sessions
@@ -1580,6 +1611,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/stop") return actStop(body);
       if (path === "/api/claude-update") return actClaudeUpdate();
       if (path === "/api/codex/update") return actCodexUpdate();
+      if (path === "/api/selfcheck") { if (!SELF?.cwd) return json({ error: 'not set up: add "selfCheck": { "cwd": "<a trusted empty folder>" } to the config' }, 400); return json(await runSelfCheck(false)); }
       if (path === "/api/rm") return actRm(body);
     }
     const pm = path.match(/^\/api\/p\/([\w-]{1,32})(\/.*)?$/); // a plug-in's own API: /api/p/<name>/<sub-path>

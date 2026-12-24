@@ -526,6 +526,8 @@ function machinesBlock() {
       else if (left < 0) { bad.push("login"); warns.push(t("{m}: Claude login ({a}) has expired — sessions on it are refused.", { m, a: who }) + " " + t("On that machine, run {c}", { c: cmd })); }
       else if (left < 7) { bad.push("login"); warns.push((left < 1 ? t("{m}: Claude login ({a}) expires today.", { m, a: who }) : t("{m}: Claude login ({a}) expires in {n} days.", { m, a: who, n: Math.ceil(left) })) + " " + t("On that machine, run {c}", { c: cmd })); }
     }
+    const sc = x.m?.selfCheck;
+    if (sc && !sc.ok) warns.push(t("{m}: the self-check of {d} failed: {f}", { m: `<b>${esc(x.label)}</b>`, d: esc(new Date(sc.at).toLocaleDateString()), f: esc((sc.failed || []).join(" · ")) }));
     if (!h) { rows.push(`<div class="mrow"><b>${esc(x.label)}</b><span class="dim">${t("no machine data")}${qd ? "" : t(" (older version)")}</span></div>`); continue; }
     const login = x.accounts.filter((a) => a.loggedIn && a.loginExpiresAt).map((a) => a.loginExpiresAt.slice(5, 10)).sort()[0];
     const parts = [

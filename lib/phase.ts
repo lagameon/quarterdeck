@@ -50,3 +50,14 @@ export function phaseOfLines(lines: string[], sidechain = false): { phase: Phase
   }
   return { phase: "idle" };
 }
+
+// A question that is waiting for its answer. Claude Code (2.1.35x) writes the assistant's tool call to the transcript
+// only once the tool has finished — for a question, after the answer. Until then the transcript still ends with the
+// message that started the turn and reads "working", while the session's own state says "blocked". That state lags
+// the other way after an answer (still "blocked" while Claude is already going on), so the two are told apart by
+// time: while the question is pending nothing is written to the transcript, so the state is the newer of the two;
+// once it is answered the transcript moves on.
+export function pendingQuestion(phase: Phase, tempo: string | undefined, stateUpdatedAt: string | undefined, transcriptAt: number): boolean {
+  if (phase !== "working" || tempo !== "blocked") return false;
+  const at = Date.parse(stateUpdatedAt || ""); return Number.isFinite(at) && at >= transcriptAt - 1000;
+}
