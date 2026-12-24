@@ -93,6 +93,7 @@ Browsers only allow Web Push on HTTPS. Tailscale can provide a certificate:
 | Key | Default | Meaning |
 |---|---|---|
 | `owner` | **required** | The one Tailscale login allowed in. Quarterdeck refuses to start without it. |
+| `allowedDevices` | — | Tailscale IPs of the only devices let in, e.g. `["100.64.0.1"]`. Without it every untagged device of yours gets in, so set it (or tag your servers) if any of them faces the internet. |
 | `port` | `7690` | |
 | `bindTailscale` | `true` | Also listen on the Tailscale IP (otherwise loopback only, e.g. behind `tailscale serve`). |
 | `baseUrl` | — | Your HTTPS URL; used in notification links and as the Web Push (VAPID) subject. |
@@ -221,7 +222,7 @@ Features you want only for yourself (say, a private Q&A over your own notes) can
 **Anyone who gets past Quarterdeck's checks has the same power as you at this machine's terminal** — Claude sessions run with your permission modes, and the shell view is a shell. The checks are:
 
 - **Network:** listens on loopback and the Tailscale IP only.
-- **Identity:** every tailnet caller is resolved with `tailscale whois`; only `owner`'s own, **untagged** devices are allowed. Tagged devices (e.g. shared or managed machines on the same tailnet) are refused. Results are cached for 5 minutes, and every open WebSocket is re-checked every 5 minutes — so revoking or retagging a device takes effect within about 5 minutes, not instantly.
+- **Identity:** every tailnet caller is resolved with `tailscale whois`; only `owner`'s own, **untagged** devices are allowed — narrowed to `allowedDevices` when set. Tagged devices (e.g. shared or managed machines on the same tailnet) are refused. Results are cached for 5 minutes, and every open WebSocket is re-checked every 5 minutes — so revoking or retagging a device takes effect within about 5 minutes, not instantly.
 - **Through `tailscale serve`:** requests arrive on loopback with Tailscale's identity headers. A proxied request must carry `Tailscale-User-Login == owner` (tagged nodes arrive without it and are refused), and its `X-Forwarded-For` peer is re-checked with `whois`.
 - **Browser attacks:** the `Host` header must be one of Quarterdeck's own names (blocks DNS rebinding); API and WebSocket calls must be same-origin according to the browser's `Sec-Fetch-Site` header (this also covers cross-site GETs), and POSTs/WebSockets additionally check `Origin`; pages are served with `X-Frame-Options: DENY` / `frame-ancestors 'none'` (no clickjacking); external images in transcripts are not loaded.
 - **Plain loopback without proxy headers is trusted as "local".** On a shared multi-user machine, other local users could reach it — don't run it there.

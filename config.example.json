@@ -1,5 +1,6 @@
 {
   "owner": "you@example.com",
+  "allowedDevices": ["100.64.0.1"],
   "port": 7690,
   "bindTailscale": true,
   "baseUrl": "https://your-mac.your-tailnet.ts.net:8443",
