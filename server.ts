@@ -1346,6 +1346,21 @@ function heldDone(key: string): string {                       // "" = send it
   if (DONE_GAP_MS && Date.now() - (lastDonePush.get(key) || 0) < DONE_GAP_MS) return "too soon after the last one";
   return "";
 }
+// Marks on sessions, shared by every device: pinned (kept at the top) and handled (a finished session you have dealt
+// with — it leaves the "to look at" pile until it does something again). Keys: "<node>:<id>" for Claude Code sessions,
+// "<node>:cx:<id>" for Codex; the value of `handled` is the time it was marked.
+const marks: { pinned: Record<string, number>; handled: Record<string, number> } = { pinned: {}, handled: {}, ...(confRead("marks.json", {}) || {}) };
+function setMarks(b: any) {
+  const now = Date.now();
+  for (const it of Array.isArray(b?.items) ? b.items.slice(0, 500) : [b]) {
+    const key = String(it?.key || ""); if (!/^[\w.-]*:(cx:)?[0-9a-f-]{6,40}$/.test(key)) continue;
+    if (typeof it.pinned === "boolean") { if (it.pinned) marks.pinned[key] = now; else delete marks.pinned[key]; }
+    if (typeof it.handled === "boolean") { if (it.handled) marks.handled[key] = now; else delete marks.handled[key]; }
+  }
+  for (const m of [marks.pinned, marks.handled]) { const ks = Object.keys(m); if (ks.length > 2000) for (const k of ks.sort((a, c) => m[a] - m[c]).slice(0, ks.length - 2000)) delete m[k]; }
+  confWrite("marks.json", marks);
+  return json(marks);
+}
 function setNotifyPrefs(b: any) {
   if (typeof b?.key === "string" && /^[\w-]{0,24}:[0-9a-f]{6,12}$/.test(b.key) && ["all", "needs", "mute"].includes(b.mode)) {
     if (b.mode === "all") delete notifyPrefs.sessions[b.key]; else notifyPrefs.sessions[b.key] = b.mode;
@@ -1510,7 +1525,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const tmux = (await listTmux()).map((x) => ({ ...x, agent: agentOf(x.name) }));
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
       let codex: any[] = []; try { codex = listCodex(tmux.map((x) => x.name)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
-      return json({ jobs, transcripts, tmux, codex, cwds, ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
+      return json({ jobs, transcripts, tmux, codex, cwds, marks, ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }
     if (path === "/api/job") {
       const id = url.searchParams.get("id") || "";
@@ -1607,6 +1622,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/send") return actSend(body);
       if (path === "/api/codex/start") return actCodexStart(body);
       if (path === "/api/notify-prefs") return setNotifyPrefs(body);
+      if (path === "/api/marks") return setMarks(body);
       if (path === "/api/keys") return actKeys(body);
       if (path === "/api/stop") return actStop(body);
       if (path === "/api/claude-update") return actClaudeUpdate();

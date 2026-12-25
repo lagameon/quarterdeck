@@ -110,9 +110,10 @@ window.QD = {
   dashTop: (p) => plug.tops.push(p), page: (name, p) => (plug.pages[name] = p),
   jobButton: (fn) => plug.jobButtons.push(fn), onRefresh: (fn) => plug.refresh.push(fn),
   hideJob: (fn) => plug.hide.push(fn), jobs: () => data.jobs, jobState: (j) => jobState(j), current: () => cur,
-  rerender: () => { const v = route().view; if (v === "list") renderDash(); else if (plug.pages[v]) renderPage(v); else { if ($("#meta")) $("#meta")._sig = ""; refreshMeta(); } },
+  rerender: () => { const v = route().view; if (isHome(v)) renderDash(); else if (plug.pages[v]) renderPage(v); else { if ($("#meta")) $("#meta")._sig = ""; refreshMeta(); } },
 };
-const isDashView = (v) => v === "list" || !!plug.pages[v];
+const isDashView = (v) => v === "list" || v === "proj" || !!plug.pages[v];
+const isHome = (v) => v === "list" || v === "proj";          // the dashboard, whole or narrowed to one project
 const refreshPlugins = () => Promise.all(plug.refresh.map((f) => Promise.resolve().then(f).catch((e) => console.warn(e))));
 // Language: this device's own choice (the switch at the bottom of the dashboard), else the server's "lang" setting.
 const LANGS = [["en", "English"], ["zh", "中文"]];
@@ -202,7 +203,7 @@ async function pollPaint() {
   pollPaintDue = false;
   try {
     const v = route().view;
-    if (v === "list") { renderDash(); Promise.all([refreshPlugins(), loadStats()]).then(() => route().view === "list" && renderDash()); }
+    if (isHome(v)) { renderDash(); Promise.all([refreshPlugins(), loadStats()]).then(() => isHome(route().view) && renderDash()); }
     else if (plug.pages[v]) { await refreshPlugins(); renderPage(v); } else refreshMeta();
     renderSide();
     const blocked = listedJobs().filter(isBlocked).length + data.tmux.filter(tmuxNeeds).length;
@@ -284,14 +285,14 @@ function allItems() {
   const order = { blocked: 0, working: 1 };
   const jobs = [...listedJobs()].sort((a, b) => (order[jobState(a)] ?? 2) - (order[jobState(b)] ?? 2));
   const flat = [
-    ...jobs.map((j) => ({ agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
-    ...(data.codex || []).map((c) => { const st = cxState(c); return { agent: "codex", href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, group: st === "blocked" ? "Needs you" : st === "working" ? "Running" : "Finished", cls: st === "done" ? "" : st, name: c.title, sub: (st === "blocked" && cxTmux(c)?.agent?.message) || short(c.cwd), age: cxStamp(c), key: `codex ${c.title} ${c.cwd} ${hostLabel(c.node)}` }; }),
+    ...jobs.map((j) => ({ agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: isPinned(j) ? "Pinned" : jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : isHandled(j) ? "Handled" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
+    ...(data.codex || []).map((c) => { const st = cxState(c); return { agent: "codex", href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, group: isPinned(c) ? "Pinned" : st === "blocked" ? "Needs you" : st === "working" ? "Running" : isHandled(c) ? "Handled" : "Finished", cls: st === "done" ? "" : st, name: c.title, sub: (st === "blocked" && cxTmux(c)?.agent?.message) || short(c.cwd), age: cxStamp(c), key: `codex ${c.title} ${c.cwd} ${hostLabel(c.node)}` }; }),
     ...data.transcripts.map((t) => ({ href: hrefOf("t", t.sessionId, t.node), node: t.node, group: "Interactive", cls: "", name: t.title, sub: t.lastPrompt, age: t.mtime, key: `${t.title} ${t.lastPrompt} ${t.cwd} ${hostLabel(t.node)}` })),
     ...data.tmux.filter((s) => !cxLinked(s)).map((s) => ({ href: hrefOf("tmux", s.name, s.node), node: s.node, group: tmuxNeeds(s) ? "Needs you" : "tmux", cls: tmuxNeeds(s) ? "blocked" : "", name: `${s.agent ? s.agent.name + " · " : "tmux: "}${s.name}`, sub: s.agent?.message || `${s.command} · ${short(s.path)}`, age: s.agent?.at || s.activity, key: `tmux ${s.name} ${s.path} ${s.agent?.name || ""}` })),
     { href: "#/shell", group: "tmux", cls: "", name: "shell (tmux quarterdeck)", sub: t("persistent shell"), age: "", key: "shell Quarterdeck" },
     ...(fleet.nodes || []).filter((n) => n.online).map((n) => ({ href: `#/shell/main/${n.id}`, node: n.id, group: "tmux", cls: "", name: t("shell on {m}", { m: n.label }), sub: t("persistent shell (tmux)"), age: "", key: `shell ${n.label}` })),
   ];
-  const rank = { "Needs you": 0, Running: 1 };                 // keeps every group together, "Needs you" first
+  const rank = { Pinned: -1, "Needs you": 0, Running: 1, Handled: 9 };   // keeps every group together: pinned, then what needs you … handled last
   return flat.map((x, i) => [x, i]).sort((a, b) => (rank[a[0].group] ?? 2) - (rank[b[0].group] ?? 2) || a[1] - b[1]).map((x) => x[0]);
 }
 function itemHtml(it, extra = "") {
@@ -310,20 +311,45 @@ function groupByProject(list, timeOf) {
   }
   return [...m.values()].sort((a, b) => b.last - a.last);
 }
+// ───────────── marks: pinned, handled — kept on the server, the same on every device ─────────────
+const markKey = (x) => `${x.node || ""}:${x.kind === "codex" ? "cx:" : ""}${x.id}`;
+const stampOf = (x) => (x.kind === "codex" ? x.mtime : Math.max(Date.parse(x.updatedAt) || 0, x.activityAt || 0)) || 0;
+const isPinned = (x) => !!data.marks?.pinned?.[markKey(x)];
+// Handled holds until the session does something again: then it is back in the pile to look at.
+const isHandled = (x) => (data.marks?.handled?.[markKey(x)] || 0) >= stampOf(x) - 2000;
+async function setMark(items) { try { data.marks = await api("/api/marks", { items }); pollPaint(); } catch (e) { toast(e.message); } }
+// ───────────── a project = a folder on a machine; its page is the dashboard narrowed to that folder ─────────────
+const projHref = (cwd, node) => `#/proj/${encodeURIComponent(cwd || "")}${node ? "/" + node : ""}`;
+const projNow = () => { const r = route(); return r.view === "proj" ? { cwd: r.id || "", node: r.node || "" } : null; };
+const inProj = (p) => (x) => !p || ((x.node || "") === p.node && (x.cwd || x.path || "") === p.cwd);
+const projMem = { key: "", html: "" };
+async function loadProjMem(p) {
+  const key = `${p.node}|${p.cwd}`; if (projMem.key === key) return; projMem.key = key; projMem.html = "";
+  try {
+    const m = await api(`${nb(p.node)}/api/memory?profile=default&dir=${encodeURIComponent(p.cwd)}`);
+    const kb = (b) => (b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
+    projMem.html = m.layers.length ? `<details class="pmem"><summary>${t("Memory a session here loads")} · ${m.layers.length}</summary>` + m.layers.map((l) => `<div class="ml"><span class="mlk">${esc(t(l.label))}</span><span class="mlp">${pathHtml(l.path)}</span><span class="mls">${kb(l.bytes)}</span></div>`).join("") + `</details>` : "";
+  } catch { projMem.html = ""; }
+  if (projMem.key === key && projNow()) renderDash();
+}
 // Open/closed per group is remembered (shared by dashboard and sidebar); unset → the two most recent are open.
 const grpOpen = (k, i) => { const v = store.get(`grp:${k}`); return v === null ? i < 2 : v === "1"; };
 const rememberGroups = (root, sel, when = () => true) => root.querySelectorAll(sel).forEach((d) => d.addEventListener("toggle", () => { if (when()) store.set(`grp:${d.dataset.g}`, d.open ? "1" : "0"); }));
-function finishedSection(list) {
+function finishedSection(all) {
   const stamp = (x) => (x.kind === "codex" ? x.mtime : Date.parse(x.updatedAt)) || 0;
-  list = [...list].sort((a, b) => stamp(b) - stamp(a));
+  all = [...all].sort((a, b) => stamp(b) - stamp(a));
+  const list = all.filter((x) => !isHandled(x)), handled = all.filter(isHandled);
+  const hAll = showAll.handled, hShown = hAll ? handled : handled.slice(0, 8);
+  const handledHtml = handled.length ? `<details class="grp handled" data-g="handled" ${store.get("grp:handled") === "1" ? "open" : ""}><summary><span class="gname">${t("Handled")}</span><span class="gcount">${handled.length}</span></summary>` +
+    hShown.map((j) => anyCard(j, { stateChip: true, handled: true })).join("") + (!hAll && handled.length > 8 ? `<button class="more" data-more="handled">${t("show {n} more", { n: handled.length - 8 })}</button>` : "") + `</details>` : "";
   const groups = groupByProject(list, stamp);
   const body = groups.map((g, i) => {
     const all = showAll[`g:${g.k}`], shown = all ? g.items : g.items.slice(0, 5);
-    return `<details class="grp" data-g="${esc(g.k)}" ${grpOpen(g.k, i) ? "open" : ""}><summary><span class="gname">${esc(projName(g.cwd))}</span>${hostChip(g.node)}<span class="gpath">${esc(short(g.cwd))}</span><span class="gcount">${g.items.length}</span><span class="age">${ago(g.last)}</span></summary>` +
+    return `<details class="grp" data-g="${esc(g.k)}" ${grpOpen(g.k, i) ? "open" : ""}><summary><span class="gname">${esc(projName(g.cwd))}</span>${projNow() ? "" : `<a class="gopen" href="${projHref(g.cwd, g.node)}" title="${t("Open this project")}">↗</a>`}${hostChip(g.node)}<span class="gpath">${esc(short(g.cwd))}</span><span class="gcount">${g.items.length}</span><span class="age">${ago(g.last)}</span></summary>` +
       shown.map((j) => anyCard(j, { stateChip: true, inGroup: true })).join("") +
       (!all && g.items.length > 5 ? `<button class="more" data-more="g:${esc(g.k)}">${t("show {n} more", { n: g.items.length - 5 })}</button>` : "") + `</details>`;
-  }).join("") || `<div class="empty">${t("none")}</div>`;
-  return `<div><h2>${t(multiAgent() ? "Finished sessions" : "Finished background sessions")}<span class="count">${list.length}</span></h2>${body}</div>`;
+  }).join("") || `<div class="empty">${t(handled.length ? "nothing left to look at" : "none")}</div>`;
+  return `<div><h2>${t("Finished — to look at")}<span class="count">${list.length}</span>${list.length > 1 ? `<button class="mini h2btn" id="handleAll" title="${t("Mark every finished session here as handled")}">✓ ${t("all handled")}</button>` : ""}</h2>${body}${handledHtml}</div>`;
 }
 function renderSide() {
   const side = $("#side"); if (side.hidden) return;
@@ -335,8 +361,13 @@ function renderSide() {
       if (group === "Finished") continue; group = "Finished";
       fin.sort((a, b) => (Date.parse(b.age) || 0) - (Date.parse(a.age) || 0));
       html += `<div class="sg">${t("Finished")}<span class="sgc">${fin.length}</span></div>` + groupByProject(fin, (x) => Date.parse(x.age) || 0).map((g, i) =>
-        `<details class="sgrp" data-g="${esc(g.k)}" ${q || grpOpen(g.k, i) || g.items.some((x) => x.href === here) ? "open" : ""}><summary><span class="sgn">${esc(projName(g.cwd))}</span>${multiHost() ? `<span class="hn">${esc(hostLabel(g.node))}</span>` : ""}<span class="sgc">${g.items.length}</span></summary>` +
+        `<details class="sgrp" data-g="${esc(g.k)}" ${q || grpOpen(g.k, i) || g.items.some((x) => x.href === here) ? "open" : ""}><summary><span class="sgn">${esc(projName(g.cwd))}</span><a class="gopen" href="${projHref(g.cwd, g.node)}" title="${t("Open this project")}">↗</a>${multiHost() ? `<span class="hn">${esc(hostLabel(g.node))}</span>` : ""}<span class="sgc">${g.items.length}</span></summary>` +
         g.items.map((x) => itemHtml({ ...x, node: undefined }, x.href === here ? "on" : "")).join("") + `</details>`).join("");
+      continue;
+    }
+    if (it.group === "Handled") {
+      if (group === "Handled") continue; group = "Handled"; const hs = items.filter((i) => i.group === "Handled");
+      html += `<details class="sgrp" data-g="handled" ${q || store.get("grp:handled") === "1" || hs.some((x) => x.href === here) ? "open" : ""}><summary><span class="sgn">${t("Handled")}</span><span class="sgc">${hs.length}</span></summary>` + hs.slice(0, 40).map((x) => itemHtml(x, x.href === here ? "on" : "")).join("") + `</details>`;
       continue;
     }
     if (it.group !== group) { group = it.group; html += `<div class="sg">${esc(t(group))}</div>`; }
@@ -363,7 +394,7 @@ function jobCard(j, opt = {}) {
   // The section heading already says the state; only an unusual one (failed, stopped…) gets a chip.
   const chip = opt.stateChip && st !== "done" ? `<span class="chip ${st}">${esc(stLabel(st))}</span>` : "";
   return `<a class="card ${st}" href="${hrefOf("job", j.id, j.node)}">
-    <div class="l1"><span class="name">${esc(j.name)}</span><span class="age">${ago(j.updatedAt)}</span><button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
+    <div class="l1"><span class="name">${isPinned(j) ? "📌 " : ""}${esc(j.name)}</span><span class="age">${ago(j.updatedAt)}</span>${markBtn(j, st, opt)}<button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
     ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${acctBadge(j.profile, j.node)}${chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
 }
 // Which agent a session belongs to — shown like the machine chip, and only when there is more than one kind to tell apart.
@@ -376,9 +407,15 @@ const cxState = (c) => { const s = cxTmux(c); return s && tmuxNeeds(s) ? "blocke
 const cxStamp = (c) => new Date(c.mtime || 0).toISOString();
 const cxLinked = (s) => (data.codex || []).some((c) => c.tmux === s.name && (c.node || "") === (s.node || ""));   // that terminal is shown as its Codex session
 const codexCard = (c, opt = {}) => { const st = cxState(c), s = cxTmux(c);
-  return `<a class="card ${st === "done" ? "" : st}" href="${hrefOf("cx", c.id, c.node)}"><div class="l1"><span class="name">${esc(c.title)}</span><span class="age">${ago(c.mtime)}</span></div>
+  return `<a class="card ${st === "done" ? "" : st}" href="${hrefOf("cx", c.id, c.node)}"><div class="l1"><span class="name">${isPinned(c) ? "📌 " : ""}${esc(c.title)}</span><span class="age">${ago(c.mtime)}</span>${markBtn(c, st, opt)}</div>
     ${st === "blocked" && s?.agent?.message ? `<div class="needs">⚑ ${esc(s.agent.message)}</div>` : ""}<div class="l2 lm">${opt.inGroup ? "" : hostChip(c.node)}${agentTag(true)}${c.tmux ? `<span class="chip live">${t("open in a terminal")}</span>` : ""}${opt.inGroup ? "" : esc(short(c.cwd))}</div></a>`; };
 const anyCard = (x, opt) => (x.kind === "codex" ? codexCard(x, opt) : jobCard(x, opt));
+// ✓ on a finished session: handled, out of the pile to look at. ↩ in the handled list brings it back.
+function markBtn(x, st, opt = {}) {
+  if (st === "working" || st === "blocked") return "";
+  return opt.handled ? `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="0" title="${t("Back to the sessions to look at")}" aria-label="${t("Back to the sessions to look at")}">↩</button>`
+    : `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="1" title="${t("Handled — take it out of this list")}" aria-label="${t("Handled")}">✓</button>`;
+}
 const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}"><div class="l1"><span class="name">${esc(t.title)}</span><span class="age">${ago(t.mtime)}</span></div><div class="l2">${esc(t.lastPrompt)}</div><div class="l2 lm">${hostChip(t.node)}${esc(short(t.cwd))}</div></a>`;
 // A tmux session whose agent reported through its hook (scripts/qd-notify): "needs you" / "finished".
 const tmuxNeeds = (s) => s.agent?.event === "needs";
@@ -574,29 +611,47 @@ async function updateClaude(node, label, btn) {
 }
 function renderDash() {
   dashMode(false); renderPluginTops(); renderOverview();
-  const shown = listedJobs();
+  const pj = projNow(), mine = inProj(pj);
+  if (pj) { $("#pluginTop").hidden = true; $("#overview").hidden = true; loadProjMem(pj); }
+  const cxAll = (data.codex || []).filter(mine);
+  const pinned = pj ? [] : [...listedJobs(), ...cxAll].filter(isPinned);          // on the home page pinned sessions get their own place
+  const unp = (x) => pj || !isPinned(x);
+  const shown = listedJobs().filter(mine).filter(unp);
   const blocked = shown.filter(isBlocked);
   const working = shown.filter((j) => jobState(j) === "working");
   const rest = shown.filter((j) => !isBlocked(j) && jobState(j) !== "working");
   const el = $("#dashBody"); const y = $("#dash").scrollTop;
-  const hint = wide() && store.get("hintHidden") !== "1" ? `<div class="hint"><button class="hx" title="${t("Hide this hint")}" aria-label="${t("Hide hint")}">×</button>${t("Open any session to get <b>Chat</b> · <b>Terminal</b> · <b>Split</b> (both side by side) · <b>Changes</b> (this session's diffs).")}
+  const hint = !pj && wide() && store.get("hintHidden") !== "1" ? `<div class="hint"><button class="hx" title="${t("Hide this hint")}" aria-label="${t("Hide hint")}">×</button>${t("Open any session to get <b>Chat</b> · <b>Terminal</b> · <b>Split</b> (both side by side) · <b>Changes</b> (this session's diffs).")}
     <kbd>⌘K</kbd> ${t("switch session")} · <kbd>Alt+1–4</kbd> ${t("switch view")} · <kbd>Alt+N</kbd> ${t("new")} · <kbd>/</kbd> ${t("type a message")}</div>` : "";
   // What needs you and what is running: left column on wide screens, the very top on phones.
-  const cx = data.codex || [], tmuxShown = data.tmux.filter((s) => !cxLinked(s));
-  const top = section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
-    + section(t("Running"), [...working, ...cx.filter((c) => cxState(c) === "working")], anyCard);
+  const cx = cxAll.filter(unp), tmuxShown = data.tmux.filter((s) => !cxLinked(s)).filter(mine);
+  const running = [...working, ...cx.filter((c) => cxState(c) === "working")];
+  const projHead = pj ? `<div class="projhead"><a class="pback" href="#">‹ ${t("All projects")}</a><div class="prow"><h1>${esc(projName(pj.cwd))}</h1>${hostChip(pj.node)}<span class="ppath">${esc(short(pj.cwd))}</span><span class="spacer"></span>` +
+    `${working.length ? `<button id="projStop" class="danger">${t("Stop all ({n})", { n: working.length })}</button>` : ""}<button id="projNew" class="primary">＋ ${t("New session here")}</button></div>${projMem.key === `${pj.node}|${pj.cwd}` ? projMem.html : ""}</div>` : "";
+  const pinnedHtml = pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "";
+  const top = pinnedHtml + section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
+    + section(t("Running"), running, anyCard);
   const others = finishedSection([...rest, ...cx.filter((c) => cxState(c) === "done")]) +
-    section(t("Interactive sessions (resume)"), data.transcripts, trCard, { limit: 8, key: "tr" }) +
-    section("tmux", tmuxShown, tmuxCard, { empty: t("no tmux sessions") }) +
-    `<p><button id="shellBtn">${t("Open shell (tmux “quarterdeck”)")}</button></p>` +
+    section(t("Interactive sessions (resume)"), data.transcripts.filter(mine), trCard, { limit: 8, key: "tr" }) +
+    (pj && !tmuxShown.length ? "" : section("tmux", tmuxShown, tmuxCard, { empty: t("no tmux sessions") })) +
+    (pj ? "" : `<p><button id="shellBtn">${t("Open shell (tmux “quarterdeck”)")}</button></p>` +
     `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
-    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")}</p>`;
-  const off = (fleet.nodes || []).filter((n) => !n.online).map((n) => `<div class="hint warn">⚠ ${t("{m} is offline", { m: `<b>${esc(n.label)}</b>` })}${n.lastOk ? t(" (last seen {t} ago)", { t: ago(n.lastOk) }) : ""}${t(": its sessions are shown as they were, and actions on them wait until it is back.")}${n.error ? `<br><small>${esc(n.error)}</small>` : ""}</div>`).join("") + machinesBlock();
-  const dt = $("#dashTop"); dt.hidden = wide(); dt.innerHTML = wide() ? "" : off + top;
-  el.innerHTML = wide() ? off + hint + `<div class="cols"><div class="col">${top}</div><div class="col">${others}</div></div>` : others;
+    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")}</p>`);
+  const off = (fleet.nodes || []).filter((n) => !n.online).map((n) => `<div class="hint warn">⚠ ${t("{m} is offline", { m: `<b>${esc(n.label)}</b>` })}${n.lastOk ? t(" (last seen {t} ago)", { t: ago(n.lastOk) }) : ""}${t(": its sessions are shown as they were, and actions on them wait until it is back.")}${n.error ? `<br><small>${esc(n.error)}</small>` : ""}</div>`).join("") + (pj ? "" : machinesBlock());
+  const dt = $("#dashTop"); dt.hidden = wide(); dt.innerHTML = wide() ? "" : projHead + off + top;
+  el.innerHTML = wide() ? projHead + off + hint + `<div class="cols"><div class="col">${top}</div><div class="col">${others}</div></div>` : others;
   $("#dash").scrollTop = y;
   el.querySelectorAll("[data-more]").forEach((b) => (b.onclick = () => { showAll[b.dataset.more] = true; renderDash(); }));
-  $("#shellBtn").onclick = () => (location.hash = "#/shell");
+  if ($("#shellBtn")) $("#shellBtn").onclick = () => (location.hash = "#/shell");
+  $("#dash").querySelectorAll("[data-mark]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); setMark([{ key: b.dataset.mark, handled: b.dataset.h === "1" }]); }));
+  $("#dash").querySelectorAll(".gopen").forEach((a) => a.addEventListener("click", (e) => e.stopPropagation()));
+  if ($("#handleAll")) $("#handleAll").onclick = () => { const xs = [...rest, ...cx.filter((c) => cxState(c) === "done")].filter((x) => !isHandled(x)); if (confirm(t("Mark {n} finished sessions as handled?", { n: xs.length }))) setMark(xs.map((x) => ({ key: markKey(x), handled: true }))); };
+  if ($("#projNew")) $("#projNew").onclick = () => { openNew(); if (pj.node && [...$("#newHost").options].some((o) => o.value === pj.node)) $("#newHost").value = pj.node; else if (!pj.node) $("#newHost").value = ""; fillNewHost(true); $("#newCwd").value = pj.cwd; renderProjects(); loadMemory(); };
+  if ($("#projStop")) $("#projStop").onclick = async () => {
+    const xs = [...working]; if (!confirm(t("Stop {n} sessions in this project? (The conversations are kept.)", { n: xs.length }))) return;
+    for (const j of xs) { try { await api(nb(j.node) + "/api/stop", { id: j.id }); } catch (e) { toast(`${j.name}: ${e.message}`); } }
+    await poll();
+  };
   $("#dash").querySelectorAll("[data-cu]").forEach((b) => (b.onclick = () => updateClaude(b.dataset.cu, b.dataset.label, b)));
   $("#dash").querySelectorAll("[data-cxu]").forEach((b) => (b.onclick = () => updateCodex(b.dataset.cxu, b.dataset.label, b.dataset.how, b)));
   el.querySelectorAll("[data-quiet]").forEach((a) => (a.onclick = async (e) => { e.preventDefault(); try { data.notifyPrefs = await api("/api/notify-prefs", { quiet: a.dataset.quiet }); renderDash(); } catch (err) { toast(err.message); } }));
@@ -638,7 +693,7 @@ function go() {
   if (!inSession) {
     if (r.view !== lastDashView) { $("#dash").scrollTop = 0; lastDashView = r.view; } renderSide();
     if (plug.pages[r.view]) { renderPage(r.view); refreshPlugins().then(() => route().view === r.view && renderPage(r.view)); return; }
-    $("#subtitle").textContent = ""; renderDash(); Promise.all([loadStats(), refreshPlugins()]).then(() => route().view === "list" && renderDash()); return;
+    $("#subtitle").textContent = ""; renderDash(); Promise.all([loadStats(), refreshPlugins()]).then(() => isHome(route().view) && renderDash()); return;
   }
   if (r.view === "job") {
     const j = findJob(r.id, r.node);
@@ -680,7 +735,7 @@ function refreshMeta() {
     // One row: name · state · detail · Stop (only while it is doing something) · ⋯ (full detail, folder, id, Close).
     const canStop = st === "working" || st === "blocked";
     const extra = plug.jobButtons.flatMap((f) => { try { return f(j) || []; } catch { return []; } }); // plug-in buttons: [{ label, title?, onClick }]
-    const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b><span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}${acctBadge(j.profile, j.node)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span>
+    const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b><span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}<a class="chip proj" href="${projHref(j.cwd, j.node)}" title="${t("Open this project")}">${esc(projName(j.cwd))}</a>${acctBadge(j.profile, j.node)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span><button id="pinBtn" class="icon${isPinned(j) ? " on" : ""}" title="${t(isPinned(j) ? "Unpin" : "Pin to the top of the lists")}">📌</button>
       ${extra.map((b, i) => `<button data-pb="${i}" title="${esc(b.title || "")}">${esc(b.label)}</button>`).join("")}${canStop ? `<button id="stopBtn" class="danger">${t("Stop")}</button>` : ""}<button id="moreBtn" class="icon" title="${t("Details and actions")}" aria-expanded="${!!cur.metaOpen}">⋯</button></div>
       ${nt && nt !== j.detail ? `<div class="needs">⚑ ${esc(nt)}</div>` : ""}
       <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span><button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
@@ -688,6 +743,7 @@ function refreshMeta() {
     const toggle = () => { cur.metaOpen = !cur.metaOpen; m._sig = ""; refreshMeta(); };
     $("#moreBtn").onclick = toggle; m.querySelector(".meta-detail").onclick = toggle;
     $("#rmBtn").onclick = () => removeJob(j.id, j.node);
+    $("#pinBtn").onclick = () => setMark([{ key: markKey(j), pinned: !isPinned(j) }]);
     m.querySelectorAll("[data-nm]").forEach((b) => (b.onclick = async () => {
       try { const p = await api("/api/notify-prefs", { key: `${j.node || ""}:${j.id}`, mode: b.dataset.nm }); data.notifyPrefs = p; m._sig = ""; refreshMeta(); } catch (e) { toast(e.message); }
     }));
@@ -697,9 +753,10 @@ function refreshMeta() {
     const c = (data.codex || []).find((x) => x.id === cur.id && (x.node || "") === (cur.node || ""));
     if (c?.tmux && !cur.target) { go(); return; }                // it has been opened in a terminal meanwhile: show that too
     if (!c?.tmux && cur.target) { go(); return; }                // …or that terminal has closed
-    const html = `<b class="meta-name">${esc(cur.title)}</b><span class="chip agent codex">Codex</span>${c?.state === "working" ? `<span class="chip working">${t("running")}</span>` : ""}${hostChip(cur.node)}<span class="meta-detail">${esc(short(c?.cwd || ""))}</span><span class="spacer"></span>${cur.target ? "" : `<button id="cxResume" class="primary">${t("Open in a terminal")}</button>`}`;
+    const html = `<b class="meta-name">${esc(cur.title)}</b><span class="chip agent codex">Codex</span>${c?.state === "working" ? `<span class="chip working">${t("running")}</span>` : ""}${hostChip(cur.node)}${c ? `<a class="chip proj" href="${projHref(c.cwd, c.node)}" title="${t("Open this project")}">${esc(projName(c.cwd))}</a>` : ""}<span class="meta-detail">${esc(short(c?.cwd || ""))}</span><span class="spacer"></span>${c ? `<button id="pinBtn" class="icon${isPinned(c) ? " on" : ""}" title="${t(isPinned(c) ? "Unpin" : "Pin to the top of the lists")}">📌</button>` : ""}${cur.target ? "" : `<button id="cxResume" class="primary">${t("Open in a terminal")}</button>`}`;
     if (m._sig === html) return; m._sig = html; m.innerHTML = html;
     if ($("#cxResume")) $("#cxResume").onclick = () => codexResume("");
+    if ($("#pinBtn")) $("#pinBtn").onclick = () => setMark([{ key: markKey(c), pinned: !isPinned(c) }]);
   } else if (cur.kind === "transcript") {
     m._sig = "";
     const tr = data.transcripts.find((x) => x.sessionId === cur.id && (x.node || "") === (cur.node || ""));

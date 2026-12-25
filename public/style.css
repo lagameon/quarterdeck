@@ -500,3 +500,19 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 #turnNav i.pick::after { background: var(--accent2); opacity: 1; transform: scale(1.7); }
 #turnTip { position: fixed; z-index: 16; max-width: min(320px, 70vw); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 13px; color: var(--text); box-shadow: 0 4px 14px rgba(0,0,0,.45); pointer-events: none; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ev.user.flash, .ev.note.flash { outline: 2px solid var(--accent2); outline-offset: 2px; }
+
+/* marks: handled / pinned · project page */
+.card .x.mk:hover { color: var(--ok); }
+h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8px; vertical-align: 1px; }
+.grp.handled { opacity: .8; margin-top: 10px; }
+.gopen { color: var(--dim); text-decoration: none; padding: 0 6px; font-size: 13px; flex: none; }
+.gopen:hover { color: var(--accent2); }
+.chip.proj { background: var(--panel2); color: var(--text); text-decoration: none; }
+#pinBtn { opacity: .35; filter: grayscale(1); } #pinBtn.on { opacity: 1; filter: none; }
+.projhead { margin: 4px 0 12px; }
+.projhead .pback { color: var(--accent2); text-decoration: none; font-size: 13px; }
+.projhead .prow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.projhead h1 { font-size: 20px; margin: 0; }
+.projhead .ppath { color: var(--dim); font-size: 13px; font-family: var(--mono); overflow-wrap: anywhere; }
+.projhead .spacer { flex: 1; }
+.pmem { margin-top: 8px; font-size: 13px; color: var(--dim); } .pmem summary { cursor: pointer; }
