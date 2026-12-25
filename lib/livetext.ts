@@ -49,12 +49,26 @@ export function liveText(lines: string[], cols: number): { text: string; partial
   if (box < 0) return null;
   let end = box;                                                               // exclusive
   while (end > 0 && (!L[end - 1] || RIGHT_NOTE.test(L[end - 1]) || SPINNER.test(L[end - 1]))) end--;
+  // A tool that is running sits under the text as a block of its own, after a blank line:
+  //     ⏺ Running 1 shell command…            (the bullet blinks: "⏺ " / "  ")
+  //       ⎿  $ sleep 14 (7s)                   (appears a moment later)
+  //          (ctrl+b to run in background)
+  // Claude Code (2.1.35x) writes the text above it to the transcript only when the tool has finished, so the text is
+  // still the preview — and it must not depend on the blink or on whether the "⎿" line is there yet: read with those
+  // in mind, it vanished and came back several times a second for as long as the tool ran. Peel the tool block off;
+  // what is above it is complete ("settled").
+  let peeled = false;
+  { let k = end - 1; while (k > 0 && (/^\s+⎿/.test(L[k]) || /^ {4,}\S/.test(L[k]))) k--;
+    if (k > 0 && TOOL_LINE.test(L[k]) && !L[k - 1]) { end = k; while (end > 0 && !L[end - 1]) end--; peeled = true; } }
   // Start of the last block: a line beginning at column 0 ("⏺ reply", "⏺ Tool(…)", "❯ prompt", banner …).
   let start = -1;
-  for (let i = end - 1; i >= 0; i--) if (L[i] && !L[i].startsWith(" ")) { start = i; break; }
+  // The bullet in front of a running tool's line blinks ("⏺ Running 1 shell command…" / "  Running 1 shell command…").
+  // Directly under the text it belongs to (Claude Code 2.1.35x leaves no blank line there) it is not the start of a
+  // block of its own — read as one, the text above vanished from the preview on every blink and came back on the next.
+  const underText = (i: number) => i > 0 && !!L[i - 1] && L[i].startsWith("⏺ ") && TOOL_LINE.test(L[i]);
+  for (let i = end - 1; i >= 0; i--) if (L[i] && !L[i].startsWith(" ") && !underText(i)) { start = i; break; }
   // A tool line under the text (after a blank line, or as a block of its own): the text above is a finished message —
   // the transcript has it — and what runs now is a tool. Nothing to preview.
-  if (TOOL_LINE.test(L[end - 1] || "") && (end < 2 || !L[end - 2] || L[end - 1].startsWith("⏺ "))) return null;
   const partial = start < 0;                                                   // its first line has scrolled off the top
   const block = L.slice(partial ? 0 : start, end);
   if (!block.length) return null;
@@ -63,7 +77,8 @@ export function liveText(lines: string[], cols: number): { text: string; partial
   // still handed out, because the transcript gets it only once the tool call has been written too, a few seconds
   // later; the page shows it unless it already has that message.
   const toolAt = block.findIndex((l, k) => /^\s+⎿/.test(l) || (k > 0 && TOOL_LINE.test(l) && (k === block.length - 1 || /^\s+⎿/.test(block[k + 1] || ""))));
-  let settled = false;
+  let settled = peeled;
+  if (peeled && TOOL_LINE.test(block[0])) return null;                         // another tool call above it, not prose
   if (toolAt >= 0) {
     if (toolAt <= 1 && (partial || TOOL_LINE.test(block[0]) || /^\s+⎿/.test(block[toolAt]) && toolAt === 0)) return null;   // the block IS a tool call
     const cut = /^\s+⎿/.test(block[toolAt]) && toolAt > 0 && TOOL_LINE.test(block[toolAt - 1]) ? toolAt - 1 : toolAt;

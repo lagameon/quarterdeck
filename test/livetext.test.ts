@@ -158,3 +158,37 @@ describe("text, a running shell command, more text (recorded)", () => {
     expect(liveTool(frames[frames.length - 1])).toBeNull();
   });
 });
+
+// Claude Code 2.1.358: a running tool is a block of its own under the text; its bullet blinks and its "⎿" line comes late.
+{
+  const screen = (bullet: boolean, sub: string[], gap = true) => [
+    "❯ run three timed commands",
+    "",
+    "⏺ I'm about to run a short shell command that sleeps and then prints one, which confirms that the shell can run a",
+    "  delayed command. It doesn't touch any files, so no worktree is needed.",
+    ...(gap ? [""] : []),
+    `${bullet ? "⏺" : " "} Running 1 shell command…`,
+    ...sub,
+    "", "", "",
+    "✽ Seasoning… (2s · ↓ 233 tokens)",
+    "",
+    "─".repeat(120),
+    "❯ ",
+    "─".repeat(120),
+    "  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt",
+  ];
+  const subs = [[], ["  ⎿  $ sleep 14; echo one"], ["  ⎿  $ sleep 14; echo one (4s)", "     (ctrl+b to run in background)"]];
+  test("while a tool runs, the text above it stays — whatever the bullet and the '⎿' line are doing", () => {
+    const want = liveText(screen(true, subs[1]), 120);
+    expect(want?.text).toContain("no worktree is needed.");
+    expect(want?.text).not.toContain("Running 1 shell");
+    expect(want?.settled).toBe(true);
+    for (const gap of [true, false]) for (const sub of subs) for (const bullet of [true, false]) expect(liveText(screen(bullet, sub, gap), 120)).toEqual(want);
+  });
+  test("a tool running under another tool call, or under the prompt, previews nothing", () => {
+    const top = (above: string[]) => [...above, "", "⏺ Running 1 shell command…", "  ⎿  $ ls", "", "✽ Seasoning… (2s)", "", "─".repeat(120), "❯ ", "─".repeat(120), "  esc to interrupt"];
+    expect(liveText(top(["⏺ Read 2 files (ctrl+o to expand)"]), 120)).toBeNull();
+    expect(liveText(top(["❯ list the files"]), 120)).toBeNull();
+    expect(liveText(top(["⏺ Bash(ls)", "  ⎿  a.txt"]), 120)).toBeNull();
+  });
+}
