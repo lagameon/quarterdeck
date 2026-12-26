@@ -52,6 +52,7 @@ What it is not: a replacement for Claude Code's own [Remote Control](https://cod
 - **Plug-ins** — private features (your own routes, a dashboard block, pages, session buttons) live outside the repo and load from the config, so you never need a fork. See [Plug-ins](#plug-ins).
 - **Stays up** — every `claude` / `git` / `tailscale` call runs without blocking and with a timeout; if the server's main thread is ever stuck for 45 s it exits and the service manager starts a fresh one.
 - **Pictures and files** — attach a screenshot, a photo or a file to a message (📎, paste, or drop). It is uploaded to the session's machine, into `<project>/.quarterdeck/uploads/` (a folder that ignores itself for git), and Claude Code reads it from there without a permission question; a picture goes to the model as an image. Large photos are made smaller first, HEIC becomes JPEG. Up to 8 files of 25 MB (`uploadMaxMB`) per message; uploads older than 30 days are removed.
+- **A coordinator for a project** — one conversation that hands work to Claude Code and Codex threads on your machines, hears back when they stop, and brings you what needs you; you merge a thread's work with a button. See [Projects with a coordinator](#projects-with-a-coordinator).
 - **Projects, handled, pinned** — every project (a folder on a machine) has a page of its own with all its sessions, the memory they load, and *New session here*. A finished session you have dealt with is marked *handled* with one tap and leaves the pile to look at until it does something again; a session you keep coming back to can be pinned to the top. These marks are kept on the server, so every device shows the same.
 - **Codex** — your Codex sessions are listed and shown as a conversation; start or resume one from the page (it runs in tmux). See [Other agents](#other-agents).
 - **Other agents** — OpenCode, Antigravity CLI or anything else running in a tmux session: watch and drive it in the Terminal view, and get a push when it finishes or needs you, reported by the agent's own hook. See [Other agents](#other-agents).
@@ -209,6 +210,21 @@ It posts to the Quarterdeck on the same machine (loopback only, 2-second limit, 
 
   Reports *finished* after each turn. Antigravity has no hook for "waiting for your approval", so there is no *needs you* for it.
 - **Others** — anything that can run a command on "turn finished" or "permission asked" works with the two-argument form above.
+
+## Projects with a coordinator
+
+A project page (↗ next to a project's name) can be given a **coordinator**: an ordinary Claude Code session that does none of the work itself. You tell it what you want; it starts **threads** — separate Claude Code or Codex sessions, on this machine or on another one of yours — gives follow-up work to the thread it belongs to, is told when a thread stops, and comes back to you with a summary or with a paragraph that begins *NEEDS YOU:*. Everything runs on your own machines, and every thread is a normal session you can open, talk to and close.
+
+What Quarterdeck adds is the plumbing, not the judgement:
+
+- **`scripts/qd`** — the coordinator's only tool: `threads`, `start --agent claude|codex --name <n> [--on <machine>] "task"`, `send <n> "…"`, `read <n>`, `note "…"`. It talks to the Quarterdeck on the same machine.
+- **Reports** — when a thread stops, its last message is sent into the coordinator's conversation. The coordinator sees reports, not every step.
+- **Who answers what** — a thread's menu or permission prompt goes to you as always. A question a thread writes as text goes to the coordinator, which answers the obvious ones and brings real decisions to you.
+- **Merging is your click.** A Claude Code thread works on a branch of its own; the project page shows what it would merge and a *Merge* button (`git merge` in the folder; on a conflict the folder is left as it was). A Codex thread writes straight into the folder.
+- **Limits** — threads per project (default 4), and round trips per hour between coordinator and threads (`"projectTripsPerHour"`, default 40): over it the project pauses and you are told. *Pause* stops new starts, messages and reports at any time.
+- **Notifications** — a thread finishing is the coordinator's news, not yours; the coordinator's own turn ending is pushed only when it says *NEEDS YOU:*.
+
+The coordinator runs on the machine whose page you created it from (the hub); a project can list the same repository on other machines, and the coordinator chooses with `--on`. Known edges: Codex asks in its terminal before working in a folder it has not seen, so a Codex thread there waits until you have answered; and Claude Code refuses to close a session whose branch has commits that are on no remote.
 
 ## Plug-ins
 

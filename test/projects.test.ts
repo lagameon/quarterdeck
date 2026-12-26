@@ -1,0 +1,67 @@
+// Coordinated projects: the parts that need no server (lib/projects.ts).
+import { expect, test } from "bun:test";
+import { Limiter, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread } from "../lib/projects";
+
+const p: Project = { id: "ab12cd", name: "Word counter", instructions: "Python 3.11, no dependencies.", roots: [{ node: "", cwd: "/home/me/wc" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: ["tests use unittest"], created: 0 };
+const label = (n: string) => (n ? n.toUpperCase() : "Desk");
+
+test("qd arguments: flags anywhere, the rest is the text", () => {
+  expect(parseQd(["start", "--agent", "codex", "--name", "tests", "write", "the tests"])).toEqual({ cmd: "start", flags: { agent: "codex", name: "tests" }, rest: ["write", "the tests"] });
+  expect(parseQd(["start", "do it", "--name", "x", "--on", "gpu"]).flags).toEqual({ name: "x", on: "gpu" });
+  expect(parseQd(["send", "tests", "use --name in the message"]).rest).toEqual(["tests", "use --name in the message"]);
+  expect(parseQd([]).cmd).toBe("");
+});
+test("thread names are short and plain", () => {
+  expect(threadName("Fix Words!")).toBe("fix-words");
+  expect(threadName("  ../../etc ")).toBe("etc");
+  expect(threadName("x".repeat(60)).length).toBe(24);
+});
+test("a Claude thread's state follows its session", () => {
+  const t: Thread = { name: "a", agent: "claude", node: "", at: 1000, id: "abc123" };
+  expect(threadState(t, { phase: "working" }, undefined)).toBe("working");
+  expect(threadState(t, { phase: "waiting" }, undefined)).toBe("asking");
+  expect(threadState(t, { phase: "idle" }, undefined)).toBe("idle");
+  expect(threadState(t, undefined, undefined, 20_000)).toBe("starting");     // not listed yet
+  expect(threadState(t, undefined, undefined, 200_000)).toBe("gone");
+});
+test("a Codex thread is 'starting' until Codex has written its record", () => {
+  const t: Thread = { name: "b", agent: "codex", node: "", at: 0, tmux: "cx-1" };
+  expect(threadState(t, undefined, undefined, 60_000)).toBe("starting");
+  expect(threadState(t, undefined, { state: "working" })).toBe("working");
+  expect(threadState(t, undefined, { state: "done" })).toBe("idle");
+  expect(threadState(t, undefined, undefined, 20 * 60_000)).toBe("gone");
+});
+test("the limiter allows a number of round trips per hour and then refuses", () => {
+  const l = new Limiter(3, 1000);
+  expect([l.hit(0), l.hit(10), l.hit(20), l.hit(30)]).toEqual([true, true, true, false]);
+  expect(l.hit(2000)).toBe(true);                                             // the window has moved on
+});
+test("the coordinator is told its command, its limits and who answers what", () => {
+  const s = coordinatorPrompt(p, "QD -p ab12cd", label);
+  expect(s).toContain("QD -p ab12cd start --agent claude|codex --name <short-name> \"task\"");
+  expect(s).toContain("At most 4 threads");
+  expect(s).toContain("NEEDS YOU:");
+  expect(s).toContain("merged by the user");
+  expect(s).toContain("Python 3.11, no dependencies.");
+  expect(s).not.toContain("--on <machine>");                                  // one machine: nothing to choose
+  const two = coordinatorPrompt({ ...p, roots: [...p.roots, { node: "gpu", cwd: "/srv/wc" }] }, "QD", label);
+  expect(two).toContain("--on <machine>"); expect(two).toContain("Desk (/home/me/wc), GPU (/srv/wc)");
+});
+test("a thread gets the project's instructions, its notes and its task", () => {
+  const s = threadBrief(p, "tests", "Write tests for count_words.");
+  expect(s).toContain('worker thread "tests"'); expect(s).toContain("- tests use unittest"); expect(s).toContain("Your task:\nWrite tests for count_words.");
+  expect(s).toContain("do not use a question tool");
+});
+test("reports say what happened and, for a stopped thread, what it said last", () => {
+  const t: Thread = { name: "tests", agent: "codex", node: "", at: 0 };
+  expect(reportText(t, "idle", "All five pass.")).toBe("[report from thread tests (codex)] It has stopped. Its last message:\nAll five pass.");
+  expect(reportText(t, "asking", "", "Which runner?")).toContain("the user answers it");
+  expect(reportText(t, "gone", "")).toContain("has been closed");
+  expect(reportText(t, "idle", "x".repeat(5000)).length).toBeLessThan(1300);
+});
+test("only a message that asks for the user is worth a push", () => {
+  expect(needsUser("Both threads finished.\n\nNEEDS YOU: should top() be fixed?")).toBe(true);
+  expect(needsUser("**NEEDS YOU:** run the merge")).toBe(true);
+  expect(needsUser("Nothing needs you right now.")).toBe(false);
+  expect(needsUser("")).toBe(false);
+});

@@ -1,0 +1,96 @@
+// Coordinated projects: one ordinary agent session (the coordinator) that hands work to other sessions (threads)
+// through the `qd` command and is told when they stop. Quarterdeck supplies the plumbing — who belongs to which
+// project, starting and messaging sessions on any machine, the reports, the limits — and none of the judgement:
+// what becomes a thread and what goes where is the coordinator's own reasoning.
+//
+// This file holds what can be tested without a server: the record shapes, the texts given to the coordinator and
+// to threads, argument parsing for `qd`, thread states, and the round-trip limiter.
+
+export type Root = { node: string; cwd: string };                          // node "" = the hub itself
+export type Thread = {
+  name: string; agent: "claude" | "codex"; node: string; at: number;
+  id?: string;                                                               // Claude Code: background session id
+  tmux?: string; codexId?: string;                                           // Codex: its tmux session, then its record id
+  state?: ThreadState; landed?: string;                                      // last state reported · branch head that was merged
+};
+export type Project = {
+  id: string; name: string; instructions: string; roots: Root[];            // roots[0]: where the coordinator runs (on the hub)
+  maxThreads: number; mode: string; paused?: string;                         // permission mode of Claude threads · why it is paused
+  coordinator: { id: string; at: number } | null; threads: Thread[];
+  notes: string[]; created: number;
+};
+export type ThreadState = "starting" | "working" | "idle" | "asking" | "gone";
+
+export const MAX_THREADS_DEFAULT = 4;
+export const threadName = (s: string) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+
+/** What a thread is doing, from what its machine lists. `job`: the Claude Code session; `cx`: the Codex record. */
+export function threadState(t: Thread, job: { phase?: string; state?: string; tempo?: string } | undefined, cx: { state?: string } | undefined, now = Date.now()): ThreadState {
+  if (t.agent === "claude") {
+    if (!job) return now - t.at < 60_000 ? "starting" : "gone";
+    return job.phase === "working" ? "working" : job.phase === "waiting" ? "asking" : job.phase ? "idle" : job.tempo === "active" ? "working" : "idle";
+  }
+  if (!cx) return now - t.at < 15 * 60_000 ? "starting" : "gone";           // Codex writes its record with the first turn; a trust question delays that
+  return cx.state === "working" ? "working" : "idle";
+}
+
+/** Too many round trips (reports in, instructions out) within an hour means the project is spinning: it gets paused. */
+export class Limiter {
+  private at: number[] = [];
+  constructor(private max: number, private windowMs = 3600_000) {}
+  hit(now = Date.now()): boolean { this.at = this.at.filter((x) => now - x < this.windowMs); this.at.push(now); return this.at.length <= this.max; }
+  count(now = Date.now()) { return this.at.filter((x) => now - x < this.windowMs).length; }
+}
+
+/** `qd` arguments after the project: flags may come anywhere; the rest is the text. */
+export function parseQd(argv: string[]): { cmd: string; flags: Record<string, string>; rest: string[] } {
+  const flags: Record<string, string> = {}; const rest: string[] = []; const [cmd = "", ...a] = argv;
+  for (let i = 0; i < a.length; i++) { const m = /^--(agent|name|on)$/.exec(a[i]); if (m && i + 1 < a.length) flags[m[1]] = a[++i]; else rest.push(a[i]); }
+  return { cmd, flags, rest };
+}
+
+const machineList = (p: Project, label: (node: string) => string) => p.roots.map((r) => `${label(r.node)} (${r.cwd})`).join(", ");
+
+/** The coordinator's standing instructions: its first message. `qd` is the full command prefix it has to use. */
+export function coordinatorPrompt(p: Project, qd: string, label: (node: string) => string): string {
+  const many = p.roots.length > 1;
+  return `You are the coordinator of the project "${p.name}". You do not do the work yourself and you do not edit files. You hand work to worker threads — separate agent sessions with their own context — and keep track of them with this command (run it with Bash, exactly as written):
+
+  ${qd} threads                                            this project's threads and what each is doing
+  ${qd} start --agent claude|codex --name <short-name>${many ? " --on <machine>" : ""} "task"
+                                                           start a new thread
+  ${qd} send <name> "message"                              more instructions for an existing thread
+  ${qd} read <name>                                        a thread's latest messages
+  ${qd} note "text"                                        add a line to the project notes (every new thread is given them)
+
+${many ? `The project is on these machines: ${machineList(p, label)}. A thread runs on one of them; choose with --on (default: ${label(p.roots[0].node)}).\n\n` : ""}Rules:
+- A new, separate piece of work gets a new thread. Work that belongs to what an existing thread is doing goes to that thread with "send" — look at "threads" first.
+- At most ${p.maxThreads} threads. Threads cannot start threads.
+- Write each task so that it can be understood without this conversation.
+- You see what threads report, not every step. When a thread stops, a message beginning with "[report from thread …]" arrives here by itself. Do not poll in a loop while you wait: end your turn.
+- Claude threads work on a branch of their own and cannot write into the project folder; their work is merged by the user with a button in Quarterdeck, never by you and never by a thread. When a thread's work is ready, say that it is ready to merge. Codex threads write straight into the folder.
+- When a thread asks a question: if the way forward is obvious or a matter of ordinary good practice, answer it yourself with "send" and mention it in your next summary. If it is a real decision — it changes what the user asked for, deletes or overwrites something, costs something, or is a matter of taste the user would care about — do not answer it: tell the user here, in a paragraph that begins with "NEEDS YOU:".
+- A report that says a thread is waiting at a question in its own view is for your information: the user answers those.
+- After acting on a report, tell the user in one or two sentences what finished, what is still running, and what needs them. Begin a paragraph with "NEEDS YOU:" only when something really does.
+${p.instructions.trim() ? `\nAbout this project (from the user):\n${p.instructions.trim()}\n` : ""}
+Acknowledge in one sentence and wait for the user's first request.`;
+}
+
+/** What every thread is told before its task. */
+export function threadBrief(p: Project, name: string, task: string): string {
+  return `You are the worker thread "${name}" in the project "${p.name}". A coordinator gave you the task below and reads only your final message, so end with a short, complete report: what you did, what you checked, what is left open. Stay inside your task — other threads work on other parts. Do not start sub-agents or background sessions. If you need a decision, do not use a question tool: write the question with its options as plain text and stop; the coordinator will answer.
+${p.instructions.trim() ? `\nAbout this project:\n${p.instructions.trim()}\n` : ""}${p.notes.length ? `\nProject notes so far:\n${p.notes.slice(-30).map((n) => "- " + n).join("\n")}\n` : ""}
+Your task:
+${task.trim()}`;
+}
+
+/** The message that tells the coordinator a thread changed state. */
+export function reportText(t: Thread, state: ThreadState, last: string, needs = ""): string {
+  const who = `[report from thread ${t.name} (${t.agent})]`;
+  if (state === "asking") return `${who} It is waiting for the user at a question in its own view${needs ? `: ${needs.slice(0, 300)}` : ""}. This is for your information — the user answers it.`;
+  if (state === "gone") return `${who} Its session has been closed.`;
+  return `${who} It has stopped. Its last message:\n${(last || "(it wrote nothing)").slice(0, 1200)}`;
+}
+
+/** Does the coordinator's latest message ask for the user? Only then is its "finished" worth a push. */
+export const needsUser = (text: string) => /(^|\n)\s*\**NEEDS YOU:/.test(text || "");

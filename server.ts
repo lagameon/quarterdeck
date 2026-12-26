@@ -10,6 +10,7 @@ import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
+import { Limiter, MAX_THREADS_DEFAULT, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename, dirname } from "node:path";
@@ -259,6 +260,7 @@ type Job = {
   detail: string; needs: unknown; output: unknown; intent: string; cwd: string;
   createdAt: string; updatedAt: string; pid?: number; profile: string;
   phase?: "working" | "idle" | "waiting"; activityAt?: number;
+  wt?: { path: string; branch: string; origin: string };       // the git worktree a session works in, and the folder it came from
 };
 
 // state.json lags in both directions (seen: "working" 80 s after the turn ended; "blocked" while Claude was
@@ -317,6 +319,7 @@ function scanJobs(): Job[] {
       state: s.state || "?", tempo: s.tempo || "", detail: s.detail || "", needs: s.needs ?? null, output: s.output ?? null,
       intent: s.intent || "", cwd: s.cwd || s.originCwd || HOME, createdAt: s.createdAt || "", updatedAt: s.updatedAt || "",
       pid: agents.get(id)?.pid, profile: prof.id,
+      ...(s.worktreePath && s.worktreeBranch ? { wt: { path: String(s.worktreePath), branch: String(s.worktreeBranch), origin: String(s.originCwd || s.cwd || "") } } : {}),
     });
     const job = out[out.length - 1]; const tf = job.sessionId ? findSessionFile(job.sessionId) : null;
     const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; }
@@ -1384,6 +1387,7 @@ function watchJobs() {
     const url = node ? `/#/job/${j.id}/${node.id}` : `/#/job/${j.id}`, at = node ? `[${node.label}] ` : "";
     if (st === prev) continue;
     if (j.name === SELF_NAME) continue;                        // the self-check's throw-away session is nobody's news
+    if (st === "done" && pj.projects.some((p) => (!node && p.coordinator?.id === j.id) || p.threads.some((t) => t.agent === "claude" && t.id === j.id && t.node === (node?.id || "")))) continue;
     // A plug-in may take over the notification for its own sessions (e.g. a private Q&A answer: no text on the lock screen).
     if (!node && plugins.some((pl) => { try { return pl.onSessionChange?.(j, st, prev, { url, key }) === true; } catch (e: any) { console.warn(`[plugin] ${pl.name}: ${e?.message || e}`); return false; } })) continue;
     const hide = !!notifyConf().hideBody; // optional lock-screen privacy for all sessions
@@ -1435,6 +1439,201 @@ function staticFile(path: string): Response | null {
   const f = join(PUBLIC, name);
   if (!existsSync(f)) return null;
   return new Response(Bun.file(f), { headers: { "cache-control": "no-cache", ...SEC_HEADERS } });
+}
+
+// ───────────────────────────── coordinated projects ─────────────────────────────
+// A project with a coordinator: an ordinary Claude Code session on this machine that hands work to threads — Claude
+// Code or Codex sessions on any machine of the fleet — with `scripts/qd`, and is told when they stop. Records live
+// here on the hub (projects.json). See lib/projects.ts for the rules given to the coordinator and to threads.
+//   limits      threads per project; round trips per hour (reports in + instructions out) — over it, the project pauses
+//   questions   a thread's menu or permission prompt goes to the user as always; the coordinator is only told
+//   landing     a Claude thread works on a branch of its own; merging it into the folder is the user's click (/api/land)
+const pj: { projects: Project[] } = { projects: [], ...(confRead("projects.json", {}) || {}) };
+const pjSave = () => confWrite("projects.json", pj);
+const PJ_TRIPS_PER_HOUR = Number(CONFIG.projectTripsPerHour ?? 40);
+const pjLimiter = new Map<string, Limiter>(), pjPending = new Map<string, number>(), pjLandCache = new Map<string, { key: string; info: any }>();
+const pjCoord = new Map<string, { stamp: string; text: string; state: string }>();
+let pjCodexLocal: any[] = [];
+const limiterOf = (id: string) => pjLimiter.get(id) || (pjLimiter.set(id, new Limiter(PJ_TRIPS_PER_HOUR)), pjLimiter.get(id)!);
+const nodeLabel = (n: string) => (n ? FLEET.nodes.find((x) => x.id === n)?.label || n : FLEET.self.label);
+const nodeByName = (s: string) => { const k = String(s || "").toLowerCase(); if (!k || k === FLEET.self.label.toLowerCase() || k === FLEET.self.id?.toLowerCase?.()) return ""; return FLEET.nodes.find((n) => n.id.toLowerCase() === k || n.label.toLowerCase() === k)?.id ?? null; };
+// One way to reach a machine's own API, this one included (loopback).
+async function machine(node: string, path: string, body?: unknown): Promise<any> {
+  const base = node ? FLEET.nodes.find((n) => n.id === node)?.url : `http://127.0.0.1:${PORT}`;
+  if (!base) throw new Error(`unknown machine: ${node}`);
+  const r = await fetch(base + path, body !== undefined ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(90_000) } : { signal: AbortSignal.timeout(20_000) });
+  const d: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || d.out || `${nodeLabel(node)} answered ${r.status}`);
+  return d;
+}
+function pjSnapshot() {
+  const jobs: any[] = listJobs().map((j) => ({ ...j, node: "" })), codex: any[] = pjCodexLocal.map((c) => ({ ...c, node: "" }));
+  for (const n of FLEET.nodes) { const d = nodeState.get(n.id)?.data; if (!d) continue; for (const j of d.jobs || []) jobs.push({ ...j, node: n.id }); for (const c of d.codex || []) codex.push({ ...c, node: n.id }); }
+  return { jobs, codex };
+}
+const jobOfThread = (t: Thread, snap: { jobs: any[] }) => (t.agent === "claude" ? snap.jobs.find((j) => j.node === t.node && j.id === t.id) : undefined);
+const cxOfThread = (t: Thread, snap: { codex: any[] }) => (t.agent === "codex" ? snap.codex.find((c) => c.node === t.node && (c.tmux === t.tmux || (t.codexId && c.id === t.codexId))) : undefined);
+// The last things an agent said in a session, read from its record on this machine.
+function lastTexts(file: string, parse: (l: string) => Ev[], n = 2): string[] {
+  const out: string[] = [];
+  for (const l of readTail(file, 800_000).split("\n")) { if (!l.startsWith("{")) continue; try { for (const e of parse(l) as any[]) if (e.k === "assistant" && e.text) out.push(String(e.text)); } catch {} }
+  return out.slice(-n);
+}
+async function threadLast(t: Thread, snap: { jobs: any[]; codex: any[] }): Promise<string[]> {
+  const j = jobOfThread(t, snap), c = cxOfThread(t, snap);
+  const q = t.agent === "claude" ? (j?.sessionId ? `session=${j.sessionId}` : "") : c?.id ? `codex=${c.id}` : "";
+  if (!q) return [];
+  try { return (await machine(t.node, `/api/last?${q}`)).texts || []; } catch { return []; }
+}
+function pjView() {
+  const snap = pjSnapshot();
+  return pj.projects.map((p) => {
+    const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
+    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p.id).count(), tripsMax: PJ_TRIPS_PER_HOUR,
+      coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
+      threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap);
+        return { name: t.name, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: threadState(t, j, c), note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+          land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
+  });
+}
+// Every 3 s: tell coordinators about threads that stopped, keep merge information fresh, notice a coordinator that asks for the user.
+let pjBusy = false;
+async function pjTick() {
+  if (pjBusy || !pj.projects.length) return; pjBusy = true;
+  try {
+    if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { pjCodexLocal = listCodex((await listTmux()).map((x) => x.name)); } catch {} }
+    const snap = pjSnapshot(); let dirty = false;
+    for (const p of pj.projects) {
+      const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
+      // the coordinator's latest words (shown on the project page; a "NEEDS YOU:" in them is the only reason to push)
+      if (cj) {
+        const stamp = `${cj.updatedAt}|${cj.activityAt}`, had = pjCoord.get(p.id);
+        if (cj.phase !== "working" && had?.stamp !== stamp) {
+          const f = findSessionFile(cj.sessionId); const text = f ? lastTexts(f, parseLine, 1)[0] || "" : "";
+          pjCoord.set(p.id, { stamp, text, state: jobStateOf(cj) });
+          if (had && text && text !== had.text && needsUser(text)) sendAll({ title: `⚑ ${p.name}`, body: (text.split(/NEEDS YOU:\**/)[1] || text).trim().slice(0, 180), url: `/#/job/${cj.id}`, tag: `pj:${p.id}` });
+        }
+      } else if (p.coordinator && Date.now() - p.coordinator.at > 90_000 && !p.paused) { p.paused = "the coordinator's session was closed"; dirty = true; }
+      for (const t of p.threads) {
+        const key = `${p.id}/${t.name}`, j = jobOfThread(t, snap), c = cxOfThread(t, snap);
+        if (c && !t.codexId) { t.codexId = c.id; dirty = true; }
+        const st = threadState(t, j, c), was = t.state;
+        // merge information for a Claude thread that has a branch, refreshed when the session moves
+        if (j?.wt && st !== "working") { const lk = `${j.updatedAt}|${j.activityAt}|${t.landed || ""}`; if (pjLandCache.get(key)?.key !== lk) { pjLandCache.set(key, { key: lk, info: pjLandCache.get(key)?.info || null }); machine(t.node, `/api/land?id=${t.id}`).then((info) => pjLandCache.set(key, { key: lk, info })).catch(() => {}); } }
+        if (st === was) { pjPending.delete(key); continue; }
+        const worth = (st === "idle" || st === "asking" || st === "gone") && was !== undefined && !(was === "starting" && st === "gone");
+        if (!worth) { t.state = st; dirty = true; pjPending.delete(key); continue; }
+        if (p.paused || !cj) continue;                          // delivered when the project runs again
+        if (!pjPending.has(key)) { pjPending.set(key, Date.now()); continue; }
+        if (Date.now() - pjPending.get(key)! < 2500) continue; // give the record a moment to get the last message
+        pjPending.delete(key); t.state = st; dirty = true;
+        if (!limiterOf(p.id).hit()) { p.paused = `more than ${PJ_TRIPS_PER_HOUR} round trips in an hour`; console.warn(`[project] ${p.name} paused: ${p.paused}`); sendAll({ title: `⚠ ${p.name}`, body: tr("Paused: too many round trips between the coordinator and its threads. Look at it, then resume."), url: "/", tag: `pj:${p.id}` }); continue; }
+        const last = st === "idle" ? (await threadLast(t, snap)).pop() || "" : "";
+        try { await machine("", "/api/send", { target: `job:${p.coordinator!.id}`, text: reportText(t, st, last, j ? textOf(j.needs) : "") }); console.log(`[project] ${p.name}: report ${t.name} (${st})`); }
+        catch (e: any) { console.warn(`[project] ${p.name}: report ${t.name} not delivered: ${e?.message || e}`); t.state = was; }
+      }
+    }
+    if (dirty) pjSave();
+  } catch (e: any) { console.warn(`[project] ${e?.message || e}`); } finally { pjBusy = false; }
+}
+setInterval(pjTick, 3000);
+const qdPrefix = (id: string) => `"${process.execPath}" "${join(import.meta.dir, "scripts", "qd")}" --port ${PORT} -p ${id}`;
+// `qd` from the coordinator. Answers are plain text: they are read by a model.
+async function pjCommand(pid: string, argv: string[]): Promise<string> {
+  const p = pj.projects.find((x) => x.id === pid); if (!p) return "unknown project";
+  const { cmd, flags, rest } = parseQd(argv); const snap = pjSnapshot();
+  const find = (n: string) => p.threads.find((t) => t.name === threadName(n));
+  if (cmd === "threads") {
+    if (!p.threads.length) return "(no threads yet)";
+    return p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap), st = threadState(t, j, c); const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
+      return `${t.name}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
+  }
+  if (cmd === "note") { const text = rest.join(" ").trim().slice(0, 500); if (!text) return "usage: note \"text\""; p.notes.push(text); if (p.notes.length > 200) p.notes.shift(); pjSave(); return "noted"; }
+  if (cmd === "read") { const t = find(rest[0] || ""); if (!t) return "no such thread — see: threads"; const tx = await threadLast(t, snap); return tx.length ? tx.map((x) => x.slice(0, 2000)).join("\n---\n") : "(nothing written yet)"; }
+  if (cmd !== "start" && cmd !== "send") return 'commands: threads | start --agent claude|codex --name <short-name> [--on <machine>] "task" | send <name> "message" | read <name> | note "text"';
+  if (p.paused) return `The project is paused (${p.paused}). Nothing was sent. Tell the user; they resume it in Quarterdeck.`;
+  if (!limiterOf(p.id).hit()) { p.paused = `more than ${PJ_TRIPS_PER_HOUR} round trips in an hour`; pjSave(); return `Limit reached: the project is now paused (${p.paused}). Tell the user.`; }
+  if (cmd === "send") {
+    const t = find(rest[0] || ""); const text = rest.slice(1).join(" ").trim(); if (!t || !text) return "usage: send <name> \"message\" — see: threads";
+    const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "gone") return `${t.name} is closed; start a new thread instead`;
+    const r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text });
+    if (r.stuck) return `NOT delivered to ${t.name}: the text stayed in its input box`;
+    t.state = "working"; pjSave(); return `sent to ${t.name}`;
+  }
+  const name = threadName(flags.name || ""), task = rest.join(" ").trim(), agent = flags.agent === "codex" ? "codex" : "claude";
+  if (!name || !task) return 'usage: start --agent claude|codex --name <short-name> "task"';
+  if (find(name)) return `a thread named ${name} exists already — use: send ${name} "…"`;
+  if (p.threads.filter((t) => threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)) !== "gone").length >= p.maxThreads) return `limit reached: ${p.maxThreads} threads in this project. Give the work to an existing thread, or ask the user to close one.`;
+  const node = flags.on ? nodeByName(flags.on) : p.roots[0].node; if (node === null) return `unknown machine "${flags.on}". This project is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
+  const root = p.roots.find((r) => r.node === node); if (!root) return `this project has no folder on ${nodeLabel(node)}. It is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
+  const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting" };
+  try {
+    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: p.mode || "auto", prompt }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; }
+    else { const r = await machine(node, "/api/codex/start", { cwd: root.cwd, prompt, quiet: true }); t.tmux = r.tmux; }
+  } catch (e: any) { return `could not start ${name}: ${e?.message || e}`; }
+  p.threads.push(t); pjSave(); console.log(`[project] ${p.name}: started ${name} [${agent}] on ${nodeLabel(node)}`);
+  return `started ${name} [${agent}${p.roots.length > 1 ? " on " + nodeLabel(node) : ""}]. A report arrives here when it stops.${agent === "codex" ? " (If Codex has not seen this folder before, it first asks the user to trust it in its terminal.)" : ""}`;
+}
+// The page's part: create, change, pause, resume, remove a project; merge a thread's branch.
+async function pjAct(b: any) {
+  const p = pj.projects.find((x) => x.id === String(b.id || ""));
+  const cleanRoots = (v: any): { node: string; cwd: string }[] => (Array.isArray(v) ? v : []).map((r: any) => ({ node: String(r?.node || ""), cwd: String(r?.cwd || "").replace(/\/+$/, "") })).filter((r) => r.cwd.startsWith("/") && (r.node === "" || FLEET.nodes.some((n) => n.id === r.node))).slice(0, 6);
+  if (b.op === "create") {
+    const cwd = String(b.cwd || "").replace(/\/+$/, ""); if (!cwd || !existsSync(cwd)) return json({ error: `folder not found on ${FLEET.self.label}: ${cwd}` }, 400);
+    if (pj.projects.some((x) => x.roots[0].node === "" && x.roots[0].cwd === cwd)) return json({ error: "this folder has a coordinator already" }, 409);
+    const np: Project = { id: Math.random().toString(16).slice(2, 8), name: String(b.name || basename(cwd)).slice(0, 60), instructions: String(b.instructions || "").slice(0, 16000), roots: [{ node: "", cwd }, ...cleanRoots(b.roots).filter((r) => r.node !== "")],
+      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: "auto", coordinator: null, threads: [], notes: [], created: Date.now() };
+    let r: any; try { r = await machine("", "/api/new", { cwd, name: `${np.name} · coordinator`, permissionMode: "auto", ...(b.model ? { model: String(b.model) } : {}), prompt: coordinatorPrompt(np, qdPrefix(np.id), nodeLabel) }); } catch (e: any) { return json({ error: e?.message || String(e) }, 400); }
+    if (!r.id) return json({ error: String(r.out || "the coordinator did not start").slice(0, 300) }, 500);
+    np.coordinator = { id: r.id, at: Date.now() }; pj.projects.push(np); pjSave(); console.log(`[project] created ${np.name} (${np.id}), coordinator ${r.id}`);
+    return json({ ok: true, id: np.id, coordinator: r.id });
+  }
+  if (!p) return json({ error: "unknown project" }, 404);
+  if (b.op === "update") {
+    if (typeof b.name === "string" && b.name.trim()) p.name = b.name.trim().slice(0, 60);
+    if (typeof b.instructions === "string") p.instructions = b.instructions.slice(0, 16000);
+    if (b.maxThreads) p.maxThreads = Math.max(1, Math.min(12, Number(b.maxThreads) || p.maxThreads));
+    if (Array.isArray(b.roots)) p.roots = [p.roots[0], ...cleanRoots(b.roots).filter((r) => r.node !== "")];
+    pjSave(); return json({ ok: true });                       // new threads get the new instructions; the coordinator is not told by itself
+  }
+  if (b.op === "pause") { p.paused = "paused by you"; pjSave(); return json({ ok: true }); }
+  if (b.op === "resume") {
+    delete p.paused; pjLimiter.delete(p.id); pjSave();
+    if (p.coordinator && !listJobs().some((j) => j.id === p.coordinator!.id)) return json({ error: "the coordinator's session is gone — remove the project and create it again" }, 409);
+    return json({ ok: true });
+  }
+  if (b.op === "remove") { pj.projects = pj.projects.filter((x) => x !== p); pjSave(); return json({ ok: true }); }   // the sessions stay; they are ordinary sessions
+  if (b.op === "land") {
+    const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t || t.agent !== "claude" || !t.id) return json({ error: "no such Claude thread" }, 404);
+    let r: any; try { r = await machine(t.node, "/api/land", { id: t.id }); } catch (e: any) { return json({ error: e?.message || String(e) }, 409); }
+    if (r.ok) {
+      t.landed = r.head || "merged"; pjLandCache.delete(`${p.id}/${t.name}`); pjSave(); console.log(`[project] ${p.name}: merged ${t.name} (${r.branch})`);
+      if (p.coordinator && !p.paused) machine("", "/api/send", { target: `job:${p.coordinator.id}`, text: `[from Quarterdeck] The user merged thread ${t.name}'s branch (${r.branch}, ${r.head}) into the project folder.` }).catch(() => {});
+    }
+    return json(r, r.ok ? 200 : 409);
+  }
+  return json({ error: "bad op" }, 400);
+}
+// Merging a session's branch into the folder it came from — on the machine that has them. Read: what would be merged.
+async function landInfo(id: string) {
+  if (!/^[0-9a-f]{6,12}$/.test(id)) return null;
+  const j = listJobs().find((x) => x.id === id); if (!j?.wt?.origin || !j.wt.branch) return null;
+  const g = (args: string[], cwd = j.wt!.origin) => run(["git", "-C", cwd, ...args], { timeoutMs: 15000 });
+  const ahead = await g(["rev-list", "--count", `HEAD..${j.wt.branch}`]); if (ahead.code !== 0) return null;
+  const stat = await g(["diff", "--shortstat", `HEAD...${j.wt.branch}`]); const dirty = await g(["status", "--porcelain"], j.wt.path);
+  const head = await g(["rev-parse", "--short", j.wt.branch]);
+  return { branch: j.wt.branch, root: j.wt.origin, ahead: Number(ahead.out.trim()) || 0, stat: stat.out.trim(), uncommitted: dirty.code === 0 ? dirty.out.split("\n").filter(Boolean).length : 0, head: head.out.trim() };
+}
+async function actLand(b: any) {
+  const info = await landInfo(String(b.id || "")); if (!info) return json({ error: "this session has no branch of its own to merge" }, 400);
+  if (!info.ahead) return json({ ok: false, error: "nothing to merge: the folder already has this branch's commits", ...info }, 409);
+  const m = await run(["git", "-C", info.root, "merge", "--no-edit", info.branch], { timeoutMs: 60000 });
+  if (m.code !== 0) {                                           // conflicts or local changes in the way: leave the folder as it was
+    await run(["git", "-C", info.root, "merge", "--abort"], { timeoutMs: 15000 });
+    return json({ ok: false, error: `git could not merge ${info.branch}: ${(m.out + m.err).trim().split("\n").slice(0, 4).join(" · ").slice(0, 400)}`, ...info }, 409);
+  }
+  console.log(`[land] merged ${info.branch} into ${info.root}`);
+  return json({ ok: true, ...info, out: (m.out + m.err).trim().split("\n").slice(-2).join(" · ").slice(0, 300) });
 }
 
 // ───────────────────────────── server ─────────────────────────────
@@ -1501,6 +1700,11 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
     if (req.method !== "GET" && !sameOrigin(req)) return json({ error: "bad origin" }, 403);
     if (path === "/api/fleet") return json(fleetStatus());
     if (path === "/api/hello") return json(machineInfo());
+    if (path === "/api/last") {                              // the last things said in a session, for a coordinator's "read" and its reports
+      const cx = url.searchParams.get("codex"); const f = cx ? codexFile(cx) : findSessionFile(url.searchParams.get("session") || "");
+      return f ? json({ texts: lastTexts(f, cx ? (codexEvents as unknown as (l: string) => Ev[]) : parseLine, 2) }) : json({ error: "no such session" }, 404);
+    }
+    if (path === "/api/land" && req.method === "GET") { const info = await landInfo(url.searchParams.get("id") || ""); return info ? json(info) : json({ error: "no branch" }, 404); }
     if (path === "/api/screen") { // what a terminal currently shows, as text (same content the Terminal view streams) — for diagnosing menu / live-text parsing
       const key = normKey(url.searchParams.get("target") || ""); const p = targetCommand(key) ? getPty(key) : null;
       return p ? json({ cols: p.cols, rows: p.rows, lines: p.lines() }) : json({ error: "bad target" }, 400);
@@ -1525,7 +1729,8 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const tmux = (await listTmux()).map((x) => ({ ...x, agent: agentOf(x.name) }));
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
       let codex: any[] = []; try { codex = listCodex(tmux.map((x) => x.name)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
-      return json({ jobs, transcripts, tmux, codex, cwds, marks, ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
+      pjCodexLocal = codex;
+      return json({ jobs, transcripts, tmux, codex, cwds, marks, projects: pjView(), ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }
     if (path === "/api/job") {
       const id = url.searchParams.get("id") || "";
@@ -1623,6 +1828,12 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/codex/start") return actCodexStart(body);
       if (path === "/api/notify-prefs") return setNotifyPrefs(body);
       if (path === "/api/marks") return setMarks(body);
+      if (path === "/api/land") return actLand(body);
+      if (path === "/api/project") return pjAct(body);
+      if (path === "/api/pj") {                              // scripts/qd, from a coordinator on this machine only
+        if (auth.who !== "local") return json({ error: "only from this machine" }, 403);
+        try { return json({ text: await pjCommand(String(body.project || ""), Array.isArray(body.argv) ? body.argv.map(String).slice(0, 12) : []) }); } catch (e: any) { return json({ text: `error: ${e?.message || e}` }); }
+      }
       if (path === "/api/keys") return actKeys(body);
       if (path === "/api/stop") return actStop(body);
       if (path === "/api/claude-update") return actClaudeUpdate();

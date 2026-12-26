@@ -332,6 +332,43 @@ async function loadProjMem(p) {
   } catch { projMem.html = ""; }
   if (projMem.key === key && projNow()) renderDash();
 }
+// ───────────── a project's coordinator: one conversation that hands work to threads (Claude Code and Codex, on any machine) ─────────────
+const pjRec = (p) => (data.projects || []).find((x) => (x.roots[0].node || "") === (p.node || "") && x.roots[0].cwd === p.cwd);
+const TSTATE = { starting: "starting", working: "working", idle: "stopped", asking: "asks you", gone: "closed" };
+const threadHref = (t) => (t.agent === "claude" ? hrefOf("job", t.id, t.node) : t.codexId ? hrefOf("cx", t.codexId, t.node) : hrefOf("tmux", t.tmux, t.node));
+function coordBlock(pj) {
+  const r = pjRec(pj);
+  if (!r) return pj.node ? "" : `<div class="coord none"><button id="pjCreate">＋ ${t("Add a coordinator")}</button><span class="dim">${t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.")}</span></div>`;
+  const c = r.coordinator, st = !c ? "gone" : c.state, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || "");
+  const rows = r.threads.map((x) => {
+    const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
+    return `<div class="trow ${x.state}"><a class="tname" href="${threadHref(x)}">${esc(x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}</span>` +
+      `<span class="tnote">${stuck ? `<a href="${hrefOf("tmux", x.tmux, x.node)}">${t("may be waiting in its terminal (a folder Codex has not seen asks to be trusted)")}</a>` : esc(x.note || "")}</span>` +
+      (land && land.ahead > 0 ? `<span class="tland">${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</span><button class="mini primary" data-land="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") + `</div>`;
+  }).join("");
+  return `<div class="coord" data-id="${esc(r.id)}">
+    <div class="chead"><b>${t("Coordinator")}</b><span class="chip ${st === "blocked" || asks ? "blocked" : st}">${t(st === "gone" ? "closed" : asks && st !== "working" ? "needs you" : stLabel(st))}</span><span class="dim">${t("{n} of {m} threads", { n: r.threads.filter((x) => x.state !== "gone").length, m: r.maxThreads })} · ${t("{n}/{m} round trips this hour", { n: r.trips, m: r.tripsMax })}</span><span class="spacer"></span>
+      ${c ? `<a class="mini-link" href="${hrefOf("job", c.id, "")}">${t("Full conversation")}</a>` : ""}<button class="mini" id="pjEdit">${t("Settings")}</button>${r.paused ? `<button class="mini primary" id="pjResume">${t("Resume")}</button>` : `<button class="mini" id="pjPause">${t("Pause")}</button>`}<button class="mini" id="pjRemove" title="${t("Forget the coordinator set-up; the sessions stay")}">×</button></div>
+    ${r.paused ? `<div class="hint warn">⏸ ${t("Paused")}: ${esc(t(r.paused))}. ${t("Nothing is started or sent, and reports wait, until you resume.")}</div>` : ""}
+    ${c?.last ? `<div class="clast ev assistant">${md(c.last)}</div>` : `<div class="empty">${t("the coordinator has not said anything yet")}</div>`}
+    <form id="coordForm"><textarea id="coordIn" rows="2" placeholder="${t("Tell the project what you want…")}" ${st === "gone" ? "disabled" : ""}></textarea><button class="primary" ${st === "gone" ? "disabled" : ""}>${t("Send")}</button></form>
+    ${rows ? `<div class="threads"><div class="th">${t("Threads")}</div>${rows}</div>` : ""}</div>`;
+}
+function openPjDlg(pj, rec) {
+  const nodes = (fleet.nodes || []);
+  $("#pjDlgTitle").textContent = t(rec ? "Project settings" : "Add a coordinator"); $("#pjOk").textContent = t(rec ? "Save" : "Start the coordinator");
+  $("#pjName").value = rec?.name || projName(pj.cwd); $("#pjInstr").value = rec?.instructions || ""; $("#pjMax").value = rec?.maxThreads || 4;
+  $("#pjRootsRow").hidden = !nodes.length; $("#pjRootsLabel").textContent = t("The same project on other machines, one per line as machine:folder ({m})", { m: nodes.map((n) => n.id).join(", ") });
+  $("#pjRoots").value = (rec?.roots || []).slice(1).map((r) => `${r.node}:${r.cwd}`).join("\n");
+  $("#pjDlg").dataset.cwd = pj.cwd; $("#pjDlg").dataset.id = rec?.id || ""; $("#pjDlg").showModal();
+}
+$("#pjDlg").addEventListener("close", async () => {
+  const d = $("#pjDlg"); if (d.returnValue !== "ok") return;
+  const roots = $("#pjRoots").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(":"); return { node: l.slice(0, i).trim(), cwd: l.slice(i + 1).trim() }; });
+  const body = { name: $("#pjName").value, instructions: $("#pjInstr").value, maxThreads: Number($("#pjMax").value) || 4, roots };
+  try { await api("/api/project", d.dataset.id ? { op: "update", id: d.dataset.id, ...body } : { op: "create", cwd: d.dataset.cwd, ...body }); toast(t(d.dataset.id ? "saved" : "The coordinator is starting")); await poll(); }
+  catch (e) { toast(e.message, 8000); }
+});
 // Open/closed per group is remembered (shared by dashboard and sidebar); unset → the two most recent are open.
 const grpOpen = (k, i) => { const v = store.get(`grp:${k}`); return v === null ? i < 2 : v === "1"; };
 const rememberGroups = (root, sel, when = () => true) => root.querySelectorAll(sel).forEach((d) => d.addEventListener("toggle", () => { if (when()) store.set(`grp:${d.dataset.g}`, d.open ? "1" : "0"); }));
@@ -626,9 +663,12 @@ function renderDash() {
   // What needs you and what is running: left column on wide screens, the very top on phones.
   const cx = cxAll.filter(unp), tmuxShown = data.tmux.filter((s) => !cxLinked(s)).filter(mine);
   const running = [...working, ...cx.filter((c) => cxState(c) === "working")];
-  const projHead = pj ? `<div class="projhead"><a class="pback" href="#">‹ ${t("All projects")}</a><div class="prow"><h1>${esc(projName(pj.cwd))}</h1>${hostChip(pj.node)}<span class="ppath">${esc(short(pj.cwd))}</span><span class="spacer"></span>` +
-    `${working.length ? `<button id="projStop" class="danger">${t("Stop all ({n})", { n: working.length })}</button>` : ""}<button id="projNew" class="primary">＋ ${t("New session here")}</button></div>${projMem.key === `${pj.node}|${pj.cwd}` ? projMem.html : ""}</div>` : "";
-  const pinnedHtml = pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "";
+  const projHead = pj ? `<div class="projhead"><a class="pback" href="#">‹ ${t("All projects")}</a><div class="prow"><h1>${esc(pjRec(pj)?.name || projName(pj.cwd))}</h1>${hostChip(pj.node)}<span class="ppath">${esc(short(pj.cwd))}</span><span class="spacer"></span>` +
+    `${working.length ? `<button id="projStop" class="danger">${t("Stop all ({n})", { n: working.length })}</button>` : ""}<button id="projNew" class="primary">＋ ${t("New session here")}</button></div>${projMem.key === `${pj.node}|${pj.cwd}` ? projMem.html : ""}${coordBlock(pj)}</div>` : "";
+  const pinnedHtml = (pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "") + (!pj && (data.projects || []).length ? section(t("Projects with a coordinator"), data.projects, (r) => {
+    const c = r.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), run = r.threads.filter((x) => x.state === "working").length, merge = r.threads.filter((x) => x.land?.ahead > 0).length;
+    return `<a class="card ${asks || c?.state === "blocked" ? "blocked" : c?.state === "working" || run ? "working" : ""}" href="${projHref(r.roots[0].cwd, r.roots[0].node)}"><div class="l1"><span class="name">${esc(r.name)}</span><span class="age">${t("{n} threads", { n: r.threads.filter((x) => x.state !== "gone").length })}</span></div>
+      <div class="l2">${esc((c?.last || "").replace(/[*`#]/g, "").slice(0, 160))}</div><div class="l2 lm">${r.paused ? `<span class="chip blocked">${t("Paused")}</span>` : ""}${run ? `<span class="chip working">${t("{n} working", { n: run })}</span>` : ""}${merge ? `<span class="chip">${t("{n} to merge", { n: merge })}</span>` : ""}${asks ? `<span class="chip blocked">${t("needs you")}</span>` : ""}${esc(short(r.roots[0].cwd))}</div></a>`; }) : "");
   const top = pinnedHtml + section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
     + section(t("Running"), running, anyCard);
   const others = finishedSection([...rest, ...cx.filter((c) => cxState(c) === "done")]) +
@@ -638,6 +678,7 @@ function renderDash() {
     `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
     `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")}</p>`);
   const off = (fleet.nodes || []).filter((n) => !n.online).map((n) => `<div class="hint warn">⚠ ${t("{m} is offline", { m: `<b>${esc(n.label)}</b>` })}${n.lastOk ? t(" (last seen {t} ago)", { t: ago(n.lastOk) }) : ""}${t(": its sessions are shown as they were, and actions on them wait until it is back.")}${n.error ? `<br><small>${esc(n.error)}</small>` : ""}</div>`).join("") + (pj ? "" : machinesBlock());
+  const typed = $("#coordIn") ? { v: $("#coordIn").value, f: document.activeElement === $("#coordIn"), a: $("#coordIn").selectionStart } : null;
   const dt = $("#dashTop"); dt.hidden = wide(); dt.innerHTML = wide() ? "" : projHead + off + top;
   el.innerHTML = wide() ? projHead + off + hint + `<div class="cols"><div class="col">${top}</div><div class="col">${others}</div></div>` : others;
   $("#dash").scrollTop = y;
@@ -646,6 +687,22 @@ function renderDash() {
   $("#dash").querySelectorAll("[data-mark]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); setMark([{ key: b.dataset.mark, handled: b.dataset.h === "1" }]); }));
   $("#dash").querySelectorAll(".gopen").forEach((a) => a.addEventListener("click", (e) => e.stopPropagation()));
   if ($("#handleAll")) $("#handleAll").onclick = () => { const xs = [...rest, ...cx.filter((c) => cxState(c) === "done")].filter((x) => !isHandled(x)); if (confirm(t("Mark {n} finished sessions as handled?", { n: xs.length }))) setMark(xs.map((x) => ({ key: markKey(x), handled: true }))); };
+  if (typed && $("#coordIn")) { const ci = $("#coordIn"); ci.value = typed.v; if (typed.f) { ci.focus(); try { ci.setSelectionRange(typed.a, typed.a); } catch {} } }
+  const rec = pj ? pjRec(pj) : null, pjOp = async (op, extra = {}) => { try { const r = await api("/api/project", { op, id: rec.id, ...extra }); await poll(); return r; } catch (e) { toast(e.message, 9000); return null; } };
+  if ($("#pjCreate")) $("#pjCreate").onclick = () => openPjDlg(pj, null);
+  if ($("#pjEdit")) $("#pjEdit").onclick = () => openPjDlg(pj, rec);
+  if ($("#pjPause")) $("#pjPause").onclick = () => pjOp("pause");
+  if ($("#pjResume")) $("#pjResume").onclick = () => pjOp("resume");
+  if ($("#pjRemove")) $("#pjRemove").onclick = () => { if (confirm(t("Remove the coordinator set-up of this project?\nIts sessions stay as ordinary sessions; nothing is deleted."))) pjOp("remove"); };
+  $("#dash").querySelectorAll("[data-land]").forEach((b) => (b.onclick = async () => {
+    if (!confirm(t("Merge the work of thread {n} into the project folder?", { n: b.dataset.land }))) return;
+    b.disabled = true; const r = await pjOp("land", { thread: b.dataset.land }); if (r?.ok) toast(t("merged") + (r.out ? `: ${r.out}` : ""), 6000);
+  }));
+  if ($("#coordForm")) $("#coordForm").onsubmit = async (e) => {
+    e.preventDefault(); const ci = $("#coordIn"), text = ci.value.trim(); if (!text || !rec?.coordinator) return;
+    try { const r = await api("/api/send", { target: `job:${rec.coordinator.id}`, text }); if (r.stuck) toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")); else { ci.value = ""; toast(t("sent")); } await poll(); } catch (err) { toast(err.message, 6000); }
+  };
+  if ($("#coordIn")) $("#coordIn").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && ((wide() && !e.shiftKey) || e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#coordForm").requestSubmit(); } };
   if ($("#projNew")) $("#projNew").onclick = () => { openNew(); if (pj.node && [...$("#newHost").options].some((o) => o.value === pj.node)) $("#newHost").value = pj.node; else if (!pj.node) $("#newHost").value = ""; fillNewHost(true); $("#newCwd").value = pj.cwd; renderProjects(); loadMemory(); };
   if ($("#projStop")) $("#projStop").onclick = async () => {
     const xs = [...working]; if (!confirm(t("Stop {n} sessions in this project? (The conversations are kept.)", { n: xs.length }))) return;

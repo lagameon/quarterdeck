@@ -1,0 +1,11 @@
+#!/usr/bin/env bun
+// qd — a project coordinator's handle on its threads (see README, "Projects with a coordinator").
+// It only passes its arguments to the Quarterdeck on this machine and prints the answer.
+//   qd --port 7690 -p <project> threads | start --agent claude|codex --name <n> [--on <machine>] "task" | send <n> "msg" | read <n> | note "text"
+const a = process.argv.slice(2); let port = process.env.QUARTERDECK_PORT || "7690", project = "";
+while (a.length && (a[0] === "--port" || a[0] === "-p")) { const k = a.shift(), v = a.shift() || ""; if (k === "--port") port = v; else project = v; }
+try {
+  const r = await fetch(`http://127.0.0.1:${port}/api/pj`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project, argv: a }), signal: AbortSignal.timeout(120_000) });
+  const d: any = await r.json().catch(() => ({}));
+  console.log(d.text ?? d.error ?? `Quarterdeck answered ${r.status}`);
+} catch (e: any) { console.log(`Quarterdeck is not reachable on port ${port}: ${e?.message || e}`); process.exit(1); }
