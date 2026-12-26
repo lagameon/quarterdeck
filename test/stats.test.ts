@@ -10,8 +10,10 @@ const SID = "11111111-2222-3333-4444-555555555555";
 let dir = "", a = "", b = "";
 const msgs = (from: number, to: number) => Array.from({ length: to - from }, (_, k) => JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(),
   message: { id: `m${from + k}`, model: "claude-x", content: [], usage: { output_tokens: 100, input_tokens: 10 } } })).join("\n") + "\n";
+// The child gets this process's time zone: `bun test` runs in UTC whatever the machine's zone is, and a child left on
+// the machine's zone put "today" on another day for the hour after local midnight — these tests then failed.
 function run(dirs = [join(a, "projects")]) {
-  const r = Bun.spawnSync(["bun", STATS], { env: { ...process.env, QUARTERDECK_DATA_DIR: dir, QUARTERDECK_PROJECT_DIRS: dirs.join(":") }, stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync(["bun", STATS], { env: { ...process.env, TZ: Intl.DateTimeFormat().resolvedOptions().timeZone, QUARTERDECK_DATA_DIR: dir, QUARTERDECK_PROJECT_DIRS: dirs.join(":") }, stdout: "pipe", stderr: "pipe" });
   expect(r.exitCode).toBe(0);
   const c = JSON.parse(readFileSync(join(dir, "stats_cache.json"), "utf8"));
   const day = c.days[new Date().toLocaleDateString("sv")] || { out: 0, turns: 0, sessions: {} };

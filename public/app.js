@@ -332,6 +332,22 @@ async function loadProjMem(p) {
   } catch { projMem.html = ""; }
   if (projMem.key === key && projNow()) renderDash();
 }
+// ───────────── thread bar: in the coordinator's conversation or in one of its threads, the others are one tap away ─────────────
+function threadBarHtml() {
+  if (!cur) return "";
+  const mine = (x) => (x.node || "") === (cur.node || "") && ((cur.kind === "job" && x.agent !== "codex" && x.id === cur.id) || (cur.kind === "codex" && x.codexId === cur.id) || (cur.kind === "tmux" && x.tmux === cur.id));
+  const p = (data.projects || []).find((r) => (cur.kind === "job" && !cur.node && r.coordinator?.id === cur.id) || r.threads.some(mine)); if (!p) return "";
+  const c = p.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), onCoord = cur.kind === "job" && !cur.node && c?.id === cur.id;
+  const tab = (href, label, cls, on, mark) => `<a class="tb ${cls} ${on ? "on" : ""}" href="${href}"><i></i>${esc(label)}${mark}</a>`;
+  return `<a class="tbp" href="${projHref(p.roots[0].cwd, p.roots[0].node)}" title="${t("Open this project")}">${esc(p.name)}</a>` +
+    (c ? tab(hrefOf("job", c.id, ""), "◆ " + (data.jobs.find((j) => !j.node && j.id === c.id)?.name || t("Coordinator")), asks || c.state === "blocked" ? "asking" : c.state === "working" ? "working" : "idle", onCoord, "") : "") +
+    p.threads.filter((x) => x.state !== "gone" || mine(x)).map((x) => tab(threadHref(x), x.name, x.state, mine(x), x.land?.ahead > 0 ? `<b title="${t("to merge")}">↑</b>` : "")).join("");
+}
+function renderThreadBar() {
+  const el = $("#threadBar"); if (!el) return; const html = threadBarHtml();
+  if (el._html !== html) { el._html = html; el.innerHTML = html; el.querySelector(".tb.on")?.scrollIntoView({ block: "nearest", inline: "center" }); }
+  el.hidden = !html;
+}
 // ───────────── a project's coordinator: one conversation that hands work to threads (Claude Code and Codex, on any machine) ─────────────
 const pjRec = (p) => (data.projects || []).find((x) => (x.roots[0].node || "") === (p.node || "") && x.roots[0].cwd === p.cwd);
 const TSTATE = { starting: "starting", working: "working", idle: "stopped", asking: "asks you", gone: "closed" };
@@ -360,12 +376,22 @@ function openPjDlg(pj, rec) {
   $("#pjName").value = rec?.name || projName(pj.cwd); $("#pjInstr").value = rec?.instructions || ""; $("#pjMax").value = rec?.maxThreads || 4;
   $("#pjRootsRow").hidden = !nodes.length; $("#pjRootsLabel").textContent = t("The same project on other machines, one per line as machine:folder ({m})", { m: nodes.map((n) => n.id).join(", ") });
   $("#pjRoots").value = (rec?.roots || []).slice(1).map((r) => `${r.node}:${r.cwd}`).join("\n");
+  // A new project can be built around sessions that exist: one as the coordinator, others as its threads.
+  $("#pjAdopt").hidden = !!rec;
+  if (!rec) {
+    const taken = new Set((data.projects || []).flatMap((x) => [x.coordinator?.id, ...x.threads.map((y) => y.id)]));
+    const cand = data.jobs.filter((j) => !j.node && j.cwd === pj.cwd && !taken.has(j.id));
+    $("#pjCoordPick").innerHTML = `<option value="">${t("Start a new session")}</option>` + cand.map((j) => `<option value="${esc(j.id)}">${esc(j.name)}</option>`).join("");
+    const picks = () => { const c = $("#pjCoordPick").value; $("#pjThreadPick").innerHTML = cand.filter((j) => j.id !== c).map((j) => `<label class="tp"><input type="checkbox" data-tid="${esc(j.id)}"><span class="tpn">${esc(j.name)}</span><input class="tpname" data-tname="${esc(j.id)}" value="${esc(j.name.replace(/\s+/g, "-").slice(0, 24))}" title="${t("the short name the coordinator uses for it")}"></label>`).join("") || `<div class="empty">${t("no other sessions in this folder")}</div>`; $("#pjThreadsLabel").hidden = !cand.length; };
+    $("#pjCoordPick").onchange = picks; picks();
+  }
   $("#pjDlg").dataset.cwd = pj.cwd; $("#pjDlg").dataset.id = rec?.id || ""; $("#pjDlg").showModal();
 }
 $("#pjDlg").addEventListener("close", async () => {
   const d = $("#pjDlg"); if (d.returnValue !== "ok") return;
   const roots = $("#pjRoots").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(":"); return { node: l.slice(0, i).trim(), cwd: l.slice(i + 1).trim() }; });
   const body = { name: $("#pjName").value, instructions: $("#pjInstr").value, maxThreads: Number($("#pjMax").value) || 4, roots };
+  if (!d.dataset.id) { body.coordinatorId = $("#pjCoordPick").value; body.threads = [...$("#pjThreadPick").querySelectorAll("[data-tid]:checked")].map((c) => ({ id: c.dataset.tid, name: $("#pjThreadPick").querySelector(`[data-tname="${c.dataset.tid}"]`).value })); body.maxThreads = Math.max(body.maxThreads, body.threads.length); }
   try { await api("/api/project", d.dataset.id ? { op: "update", id: d.dataset.id, ...body } : { op: "create", cwd: d.dataset.cwd, ...body }); toast(t(d.dataset.id ? "saved" : "The coordinator is starting")); await poll(); }
   catch (e) { toast(e.message, 8000); }
 });
@@ -782,6 +808,7 @@ addEventListener("resize", () => {
 });
 
 function refreshMeta() {
+  renderThreadBar();
   if (!cur) return;
   const m = $("#meta");
   if (cur.kind === "job") {

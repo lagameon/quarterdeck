@@ -532,3 +532,19 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 .trow .tnote { color: var(--dim); flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .trow .tnote a { color: var(--warn); }
 .trow .tland { color: var(--ok); font-size: 12.5px; } .trow .tland.done { color: var(--dim); }
 #pjDlg textarea, #pjDlg input { width: 100%; }
+
+/* thread bar: coordinator and threads of a project, across the top of a session */
+#threadBar { display: flex; gap: 6px; align-items: center; padding: 6px 12px; overflow-x: auto; white-space: nowrap; border-bottom: 1px solid var(--line); scrollbar-width: none; flex: none; }
+#threadBar::-webkit-scrollbar { display: none; }
+#threadBar .tbp { color: var(--dim); font-size: 12.5px; text-decoration: none; margin-right: 2px; flex: none; }
+#threadBar .tb { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 14px; font-size: 13px; color: var(--text); text-decoration: none; background: var(--panel); flex: none; }
+#threadBar .tb.on { background: var(--panel2); border-color: var(--accent2); }
+#threadBar .tb i { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); opacity: .5; flex: none; }
+#threadBar .tb.working i { background: var(--accent2); opacity: 1; animation: af-pulse2 1.2s ease-in-out infinite; }
+#threadBar .tb.asking i { background: var(--warn); opacity: 1; }
+#threadBar .tb.gone { opacity: .5; }
+#threadBar .tb b { color: var(--ok); font-weight: 700; }
+@keyframes af-pulse2 { 50% { opacity: .35; } }
+#pjThreadPick .tp { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+#pjThreadPick .tp input[type=checkbox] { width: auto; flex: none; } #pjThreadPick .tpn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+#pjThreadPick .tpname { width: 9.5em; flex: none; font-size: 13px; }

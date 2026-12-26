@@ -1,6 +1,6 @@
 // Coordinated projects: the parts that need no server (lib/projects.ts).
 import { expect, test } from "bun:test";
-import { Limiter, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread } from "../lib/projects";
+import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread } from "../lib/projects";
 
 const p: Project = { id: "ab12cd", name: "Word counter", instructions: "Python 3.11, no dependencies.", roots: [{ node: "", cwd: "/home/me/wc" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: ["tests use unittest"], created: 0 };
 const label = (n: string) => (n ? n.toUpperCase() : "Desk");
@@ -15,6 +15,7 @@ test("thread names are short and plain", () => {
   expect(threadName("Fix Words!")).toBe("fix-words");
   expect(threadName("  ../../etc ")).toBe("etc");
   expect(threadName("x".repeat(60)).length).toBe(24);
+  expect(threadName("盒子 1 固件")).toBe("盒子-1-固件");                          // any script, not only Latin
 });
 test("a Claude thread's state follows its session", () => {
   const t: Thread = { name: "a", agent: "claude", node: "", at: 1000, id: "abc123" };
@@ -64,4 +65,12 @@ test("only a message that asks for the user is worth a push", () => {
   expect(needsUser("**NEEDS YOU:** run the merge")).toBe(true);
   expect(needsUser("Nothing needs you right now.")).toBe(false);
   expect(needsUser("")).toBe(false);
+});
+
+test("an existing conversation that is made the coordinator is told its threads and not to start anything", () => {
+  const s = adoptPrompt({ ...p, threads: [{ name: "固件", agent: "claude", node: "", at: 0, id: "a1b2c3" }, { name: "server", agent: "claude", node: "", at: 0, id: "d4e5f6" }] }, "QD -p ab12cd", label);
+  expect(s.startsWith("[from Quarterdeck]")).toBe(true);
+  expect(s).toContain("These existing sessions are its threads: 固件, server.");
+  expect(s).toContain("QD -p ab12cd send <name>"); expect(s).toContain("NEEDS YOU:");
+  expect(s).toContain("do not start anything because of this message");
 });

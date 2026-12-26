@@ -22,7 +22,8 @@ export type Project = {
 export type ThreadState = "starting" | "working" | "idle" | "asking" | "gone";
 
 export const MAX_THREADS_DEFAULT = 4;
-export const threadName = (s: string) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+// Short and plain, in any script: letters and digits, the rest becomes "-".
+export const threadName = (s: string) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 24);
 
 /** What a thread is doing, from what its machine lists. `job`: the Claude Code session; `cx`: the Codex record. */
 export function threadState(t: Thread, job: { phase?: string; state?: string; tempo?: string } | undefined, cx: { state?: string } | undefined, now = Date.now()): ThreadState {
@@ -74,6 +75,29 @@ ${many ? `The project is on these machines: ${machineList(p, label)}. A thread r
 - After acting on a report, tell the user in one or two sentences what finished, what is still running, and what needs them. Begin a paragraph with "NEEDS YOU:" only when something really does.
 ${p.instructions.trim() ? `\nAbout this project (from the user):\n${p.instructions.trim()}\n` : ""}
 Acknowledge in one sentence and wait for the user's first request.`;
+}
+
+/** The same rules for a conversation that already exists and is made the coordinator of sessions that already exist. */
+export function adoptPrompt(p: Project, qd: string, label: (node: string) => string): string {
+  const names = p.threads.map((t) => t.name).join(", ");
+  return `[from Quarterdeck] This conversation is now the coordinator of the project "${p.name}". ${p.threads.length ? `These existing sessions are its threads: ${names}.` : "It has no threads yet."} Nothing else about your work changes; you gain a way to see and direct them (run with Bash, exactly as written):
+
+  ${qd} threads                                            the threads and what each is doing
+  ${qd} send <name> "message"                              instructions for a thread
+  ${qd} read <name>                                        a thread's latest messages
+  ${qd} start --agent claude|codex --name <short-name>${p.roots.length > 1 ? " --on <machine>" : ""} "task"
+                                                           start a new thread (at most ${p.maxThreads} in all)
+  ${qd} note "text"                                        add a line to the project notes (new threads are given them)
+
+From now on:
+- When a thread stops, a message beginning with "[report from thread …]" arrives here by itself with its last words. Do not poll for it.
+- Give work to the thread it belongs to with "send"; start a new thread only for a new, separate piece of work. Write tasks so they can be understood without this conversation.
+- A thread that works on a branch of its own has its work merged by the user with a button in Quarterdeck, not by you.
+- When a thread asks a question: answer it yourself with "send" if the way forward is obvious or ordinary good practice, and mention it in your next summary. If it is a real decision — it changes what the user asked for, deletes or overwrites something, costs something, or is a matter of taste the user would care about — do not answer: tell the user here, in a paragraph that begins with "NEEDS YOU:".
+- A report that says a thread is waiting at a question in its own view is for your information: the user answers those.
+- After acting on a report, tell the user in one or two sentences what finished, what is running, and what needs them. Begin a paragraph with "NEEDS YOU:" only when something really does.
+${p.instructions.trim() ? `\nAbout this project (from the user):\n${p.instructions.trim()}\n` : ""}
+Acknowledge in one sentence; do not start anything because of this message.`;
 }
 
 /** What every thread is told before its task. */

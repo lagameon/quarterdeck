@@ -10,7 +10,7 @@ import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
-import { Limiter, MAX_THREADS_DEFAULT, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
+import { Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename, dirname } from "node:path";
@@ -1583,6 +1583,23 @@ async function pjAct(b: any) {
     if (pj.projects.some((x) => x.roots[0].node === "" && x.roots[0].cwd === cwd)) return json({ error: "this folder has a coordinator already" }, 409);
     const np: Project = { id: Math.random().toString(16).slice(2, 8), name: String(b.name || basename(cwd)).slice(0, 60), instructions: String(b.instructions || "").slice(0, 16000), roots: [{ node: "", cwd }, ...cleanRoots(b.roots).filter((r) => r.node !== "")],
       maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: "auto", coordinator: null, threads: [], notes: [], created: Date.now() };
+    // Sessions that exist already can be taken in: one becomes the coordinator, others its threads. They keep running as
+    // they are; the coordinator is sent the rules as a message, the threads are not sent anything.
+    const jobsNow = listJobs(), adoptId = String(b.coordinatorId || "");
+    for (const x of Array.isArray(b.threads) ? b.threads.slice(0, np.maxThreads) : []) {
+      const j = jobsNow.find((y) => y.id === String(x?.id || "")), name = threadName(x?.name || j?.name || "");
+      if (!j || !name || j.id === adoptId || np.threads.some((t) => t.name === name || t.id === j.id)) continue;
+      const t: Thread = { name, agent: "claude", node: "", at: Date.now(), id: j.id }; t.state = threadState(t, j, undefined); np.threads.push(t);
+    }
+    if (adoptId) {
+      if (!jobsNow.some((j) => j.id === adoptId)) return json({ error: "that session is not on this machine any more" }, 404);
+      if (pj.projects.some((x) => x.coordinator?.id === adoptId)) return json({ error: "that session is a coordinator already" }, 409);
+      np.coordinator = { id: adoptId, at: Date.now() }; pj.projects.push(np); pjSave();
+      try { const s = await machine("", "/api/send", { target: `job:${adoptId}`, text: adoptPrompt(np, qdPrefix(np.id), nodeLabel) }); if (s.stuck) throw new Error("the instructions stayed in its input box"); }
+      catch (e: any) { pj.projects = pj.projects.filter((x) => x !== np); pjSave(); return json({ error: `the coordinator could not be told: ${e?.message || e}` }, 502); }
+      console.log(`[project] created ${np.name} (${np.id}) around session ${adoptId} with ${np.threads.length} threads`);
+      return json({ ok: true, id: np.id, coordinator: adoptId, adopted: np.threads.map((t) => t.name) });
+    }
     let r: any; try { r = await machine("", "/api/new", { cwd, name: `${np.name} · coordinator`, permissionMode: "auto", ...(b.model ? { model: String(b.model) } : {}), prompt: coordinatorPrompt(np, qdPrefix(np.id), nodeLabel) }); } catch (e: any) { return json({ error: e?.message || String(e) }, 400); }
     if (!r.id) return json({ error: String(r.out || "the coordinator did not start").slice(0, 300) }, 500);
     np.coordinator = { id: r.id, at: Date.now() }; pj.projects.push(np); pjSave(); console.log(`[project] created ${np.name} (${np.id}), coordinator ${r.id}`);

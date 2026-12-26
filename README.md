@@ -215,6 +215,8 @@ It posts to the Quarterdeck on the same machine (loopback only, 2-second limit, 
 
 A project page (↗ next to a project's name) can be given a **coordinator**: an ordinary Claude Code session that does none of the work itself. You tell it what you want; it starts **threads** — separate Claude Code or Codex sessions, on this machine or on another one of yours — gives follow-up work to the thread it belongs to, is told when a thread stops, and comes back to you with a summary or with a paragraph that begins *NEEDS YOU:*. Everything runs on your own machines, and every thread is a normal session you can open, talk to and close.
 
+A project can also be built around sessions that already exist: in *Add a coordinator*, pick one as the coordinator and tick the ones that become its threads. They keep running as they are; the coordinator is sent the rules as a message. And wherever you are — in the coordinator's conversation or in one of its threads — a bar across the top lists the others with their state, one tap away.
+
 What Quarterdeck adds is the plumbing, not the judgement:
 
 - **`scripts/qd`** — the coordinator's only tool: `threads`, `start --agent claude|codex --name <n> [--on <machine>] "task"`, `send <n> "…"`, `read <n>`, `note "…"`. It talks to the Quarterdeck on the same machine.
