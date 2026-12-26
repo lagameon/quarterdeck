@@ -548,3 +548,7 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 #pjThreadPick .tp { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 #pjThreadPick .tp input[type=checkbox] { width: auto; flex: none; } #pjThreadPick .tpn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
 #pjThreadPick .tpname { width: 9.5em; flex: none; font-size: 13px; }
+
+/* context use */
+.chip.ctx { background: var(--panel2); color: var(--dim); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.chip.ctx.hot { background: #3a2a14; color: var(--warn); }

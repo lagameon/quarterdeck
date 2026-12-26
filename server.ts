@@ -10,6 +10,7 @@ import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
+import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
@@ -261,23 +262,38 @@ type Job = {
   createdAt: string; updatedAt: string; pid?: number; profile: string;
   phase?: "working" | "idle" | "waiting"; activityAt?: number;
   wt?: { path: string; branch: string; origin: string };       // the git worktree a session works in, and the folder it came from
+  ctx?: { used: number; limit?: number; compactions?: number }; // how full its context is; where it compacted last time; how often it has
 };
 
 // state.json lags in both directions (seen: "working" 80 s after the turn ended; "blocked" while Claude was
 // already answering the user's reply). The transcript is the truth: its last main-chain entry says whether
 // a turn is in progress. Cached per file by mtime, so polling stays cheap.
-const phaseCache = new Map<string, { mtime: number; phase: "working" | "idle" | "waiting"; soft?: boolean }>();
-function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; at: number } | null {
+const phaseCache = new Map<string, { mtime: number; phase: "working" | "idle" | "waiting"; soft?: boolean; used?: number; pre?: number }>();
+// How often a session has compacted, and how full it was the last time: counted over the whole transcript (they are
+// large — a search program does it, off the server's thread), refreshed now and then.
+const compCache = new Map<string, { at: number; count: number; pre: number; busy?: boolean }>();
+function compactionsOf(file: string): { count: number; pre: number } | null {
+  const c = compCache.get(file);
+  if (!c || (!c.busy && Date.now() - c.at > 10 * 60_000)) {
+    compCache.set(file, { at: c?.at || 0, count: c?.count || 0, pre: c?.pre || 0, busy: true });
+    run(["sh", "-c", 'grep -a \'"subtype":"compact_boundary"\' "$1" | awk \'{ l = $0 } END { print NR; print l }\'', "sh", file], { timeoutMs: 60_000 }).then((r) => {
+      const [n, ...rest] = r.out.split("\n"); const lc = lastCompaction(rest.join("\n"));
+      compCache.set(file, { at: Date.now(), count: Number(n) || 0, pre: lc?.pre || 0 });
+    }).catch(() => compCache.set(file, { at: Date.now(), count: c?.count || 0, pre: c?.pre || 0 }));
+  }
+  return c && c.at ? { count: c.count, pre: c.pre } : null;
+}
+function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; at: number; used?: number; pre?: number } | null {
   let st; try { st = statSync(file); } catch { return null; }
   const ck = sidechain ? file + "#side" : file;
   let c2 = phaseCache.get(ck);
-  if (!c2 || c2.mtime !== st.mtimeMs) { c2 = { mtime: st.mtimeMs, ...phaseOfLines(readTail(file, 1_500_000).split("\n"), sidechain) }; phaseCache.set(ck, c2); }
+  if (!c2 || c2.mtime !== st.mtimeMs) { const tail = readTail(file, 1_500_000), lines = tail.split("\n"); c2 = { mtime: st.mtimeMs, ...phaseOfLines(lines, sidechain), ...(sidechain ? {} : { used: usageOfLines(lines)?.used, pre: lastCompaction(tail)?.pre }) }; phaseCache.set(ck, c2); }
   let phase = c2.phase;
   // Weak evidence (a compaction summary at the end) counts only while the file is still being written.
   if (phase === "working" && c2.soft && Date.now() - st.mtimeMs > 90_000) phase = "idle";
   // A crashed/abandoned turn must not look busy forever: no writes for 20 min and not active → idle.
   if (phase === "working" && Date.now() - st.mtimeMs > 20 * 60_000 && tempo !== "active") phase = "idle";
-  return { phase, at: st.mtimeMs };
+  return { phase, at: st.mtimeMs, used: c2.used, pre: c2.pre };
 }
 // `claude agents` only adds process ids, so it is refreshed in the background and never holds up a listing.
 const agentsCache = swr(15_000, async () => {
@@ -323,6 +339,7 @@ function scanJobs(): Job[] {
     });
     const job = out[out.length - 1]; const tf = job.sessionId ? findSessionFile(job.sessionId) : null;
     const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; }
+    if (ph?.used && tf) { const cm = compactionsOf(tf); const limit = ctxLimit(ph.used, ph.pre || cm?.pre); job.ctx = { used: ph.used, ...(limit ? { limit } : {}), ...(cm ? { compactions: cm.count } : {}) }; }
   }
   }
   return out.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
@@ -1441,6 +1458,48 @@ function staticFile(path: string): Response | null {
   return new Response(Bun.file(f), { headers: { "cache-control": "no-cache", ...SEC_HEADERS } });
 }
 
+// ───────────────────────────── handing a session over to a fresh one ─────────────────────────────
+// A session that has grown long is asked for a handoff note (lib/context.ts); when it has written it, a new session
+// starts from that note in the same folder, with the same name, model and permission mode. In a coordinated project
+// the new session takes the old one's place. The old session is left as it is, marked handled.
+type Handoff = { state: "asking" | "starting" | "done" | "failed"; at: number; name: string; newId?: string; error?: string; stamp?: number };
+const handoffs = new Map<string, Handoff>();
+async function actHandoff(b: any) {
+  const id = String(b.id || ""); const j = listJobs().find((x) => x.id === id); if (!j) return json({ error: "no such session on this machine" }, 404);
+  const h = handoffs.get(id); if (h && (h.state === "asking" || h.state === "starting")) return json({ error: "a handover of this session is under way" }, 409);
+  if (j.phase === "waiting") return json({ error: "it is waiting at a question — answer that first" }, 409);
+  try { const r = await machine("", "/api/send", { target: `job:${id}`, text: HANDOFF_ASK }); if (r.stuck) return json({ error: "the request stayed in its input box" }, 502); } catch (e: any) { return json({ error: e?.message || String(e) }, 502); }
+  handoffs.set(id, { state: "asking", at: Date.now(), name: j.name, stamp: j.activityAt || 0 }); console.log(`[handoff] ${id} (${j.name}): asked for its note`);
+  return json({ ok: true });
+}
+async function handoffTick() {
+  for (const [id, h] of handoffs) {
+    if (h.state !== "asking") { if (Date.now() - h.at > 3600_000) handoffs.delete(id); continue; }
+    const j = listJobs().find((x) => x.id === id);
+    const fail = (why: string) => { h.state = "failed"; h.error = why; console.warn(`[handoff] ${id}: ${why}`); };
+    if (!j) { fail("the session was closed before it wrote its note"); continue; }
+    if (Date.now() - h.at > 30 * 60_000) { fail("no note after 30 minutes"); continue; }
+    if (j.phase !== "idle" || (j.activityAt || 0) <= (h.stamp || 0) || Date.now() - (j.activityAt || 0) < 2500) continue;   // still writing, or has not begun
+    const f = findSessionFile(j.sessionId); const note = f ? lastTexts(f, parseLine, 1)[0] || "" : "";
+    if (!looksLikeNote(note)) { fail("its reply does not look like a handoff note — open it and see"); continue; }
+    h.state = "starting";
+    try {
+      const prof = PROFILES.find((p) => p.id === j.profile) || PROFILES[0];
+      const flags: string[] = (readJson(join(prof.dir, "jobs", id, "state.json")) || {}).respawnFlags || []; const flag = (k: string) => { const i = flags.indexOf(k); return i >= 0 ? String(flags[i + 1] || "") : ""; };
+      const p = pj.projects.find((x) => x.coordinator?.id === id || x.threads.some((t) => t.agent === "claude" && t.node === "" && t.id === id));
+      const extra = [j.wt ? `The earlier session worked in the git worktree ${j.wt.path} on branch ${j.wt.branch}. Work that is not merged or not committed is there, not in the folder you start in.` : "",
+        p && p.coordinator?.id === id ? adoptPrompt(p, qdPrefix(p.id), nodeLabel) : p ? threadBrief(p, p.threads.find((t) => t.id === id)!.name, "Carry on from the handoff note below.").split("\nYour task:")[0] : ""].filter(Boolean).join("\n\n");
+      const r = await machine("", "/api/new", { cwd: j.wt?.origin || j.cwd, name: j.name, profile: j.profile, ...(flag("--model") ? { model: flag("--model") } : {}), ...(flag("--permission-mode") ? { permissionMode: flag("--permission-mode") } : {}), prompt: handoffPrompt(j.name, note, extra) });
+      if (!r.id) throw new Error(String(r.out || "the new session did not start").slice(0, 300));
+      h.newId = r.id; h.state = "done"; h.at = Date.now();
+      if (p) { if (p.coordinator?.id === id) p.coordinator = { id: r.id, at: Date.now() }; const t = p.threads.find((x) => x.id === id); if (t) { t.id = r.id; t.at = Date.now(); t.state = "starting"; delete t.landed; } pjSave(); }
+      const ok = `:${id}`, nk = `:${r.id}`; if (marks.pinned[ok]) { marks.pinned[nk] = Date.now(); delete marks.pinned[ok]; } marks.handled[ok] = Date.now() + 5000; confWrite("marks.json", marks);
+      console.log(`[handoff] ${id} → ${r.id} (${j.name})${p ? ` in project ${p.name}` : ""}`);
+    } catch (e: any) { fail(e?.message || String(e)); }
+  }
+}
+setInterval(() => handoffTick().catch((e) => console.warn(`[handoff] ${e?.message || e}`)), 3000);
+
 // ───────────────────────────── coordinated projects ─────────────────────────────
 // A project with a coordinator: an ordinary Claude Code session on this machine that hands work to threads — Claude
 // Code or Codex sessions on any machine of the fleet — with `scripts/qd`, and is told when they stop. Records live
@@ -1747,7 +1806,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
       let codex: any[] = []; try { codex = listCodex(tmux.map((x) => x.name)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
       pjCodexLocal = codex;
-      return json({ jobs, transcripts, tmux, codex, cwds, marks, projects: pjView(), ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
+      return json({ jobs, transcripts, tmux, codex, cwds, marks, projects: pjView(), handoffs: Object.fromEntries(handoffs), ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }
     if (path === "/api/job") {
       const id = url.searchParams.get("id") || "";
@@ -1846,6 +1905,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/notify-prefs") return setNotifyPrefs(body);
       if (path === "/api/marks") return setMarks(body);
       if (path === "/api/land") return actLand(body);
+      if (path === "/api/handoff") return actHandoff(body);
       if (path === "/api/project") return pjAct(body);
       if (path === "/api/pj") {                              // scripts/qd, from a coordinator on this machine only
         if (auth.who !== "local") return json({ error: "only from this machine" }, 403);

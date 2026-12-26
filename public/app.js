@@ -311,6 +311,20 @@ function groupByProject(list, timeOf) {
   }
   return [...m.values()].sort((a, b) => b.last - a.last);
 }
+// ───────────── context: how full a session is ─────────────
+// Shown in a session's header always, on its card once it is getting full. The limit is where this session compacted
+// the last time; before its first compaction only the size is known.
+const kTok = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0));
+function ctxChip(j, always) {
+  const c = j.ctx; if (!c?.used) return "";
+  const pct = c.limit ? Math.min(99, Math.round((c.used / c.limit) * 100)) : null, hot = pct !== null && pct >= 80;
+  if (!always && !(pct !== null ? pct >= 60 : c.used >= 250_000)) return "";
+  return `<span class="chip ctx ${hot ? "hot" : ""}" title="${t("Context in use. It compacts by itself near the limit; a fresh session with a handoff note keeps more than a compaction does.")}">${t("context")} ${kTok(c.used)}${c.limit ? "/" + kTok(c.limit) : ""}${c.compactions ? ` · ⟲${c.compactions}` : ""}</span>`;
+}
+async function handoff(j) {
+  if (!confirm(t("Continue \"{name}\" in a fresh session?\nThis session is asked to write a handoff note; a new session then starts from it in the same folder with the same name. This one stays, marked handled.", { name: j.name }))) return;
+  try { await api(nb(j.node) + "/api/handoff", { id: j.id }); toast(t("Asked for the handoff note — the new session starts when it is written"), 6000); cur.handoffWatch = j.id; await poll(); } catch (e) { toast(e.message, 8000); }
+}
 // ───────────── marks: pinned, handled — kept on the server, the same on every device ─────────────
 const markKey = (x) => `${x.node || ""}:${x.kind === "codex" ? "cx:" : ""}${x.id}`;
 const stampOf = (x) => (x.kind === "codex" ? x.mtime : Math.max(Date.parse(x.updatedAt) || 0, x.activityAt || 0)) || 0;
@@ -458,7 +472,7 @@ function jobCard(j, opt = {}) {
   const chip = opt.stateChip && st !== "done" ? `<span class="chip ${st}">${esc(stLabel(st))}</span>` : "";
   return `<a class="card ${st}" href="${hrefOf("job", j.id, j.node)}">
     <div class="l1"><span class="name">${isPinned(j) ? "📌 " : ""}${esc(j.name)}</span><span class="age">${ago(j.updatedAt)}</span>${markBtn(j, st, opt)}<button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
-    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${acctBadge(j.profile, j.node)}${chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
+    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${ctxChip(j, false)}${acctBadge(j.profile, j.node)}${chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
 }
 // Which agent a session belongs to — shown like the machine chip, and only when there is more than one kind to tell apart.
 const multiAgent = () => (data.codex || []).length > 0;
@@ -819,14 +833,18 @@ function refreshMeta() {
     // One row: name · state · detail · Stop (only while it is doing something) · ⋯ (full detail, folder, id, Close).
     const canStop = st === "working" || st === "blocked";
     const extra = plug.jobButtons.flatMap((f) => { try { return f(j) || []; } catch { return []; } }); // plug-in buttons: [{ label, title?, onClick }]
-    const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b><span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}<a class="chip proj" href="${projHref(j.cwd, j.node)}" title="${t("Open this project")}">${esc(projName(j.cwd))}</a>${acctBadge(j.profile, j.node)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span><button id="pinBtn" class="icon${isPinned(j) ? " on" : ""}" title="${t(isPinned(j) ? "Unpin" : "Pin to the top of the lists")}">📌</button>
+    const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b><span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}<a class="chip proj" href="${projHref(j.cwd, j.node)}" title="${t("Open this project")}">${esc(projName(j.cwd))}</a>${acctBadge(j.profile, j.node)}${ctxChip(j, true)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span><button id="pinBtn" class="icon${isPinned(j) ? " on" : ""}" title="${t(isPinned(j) ? "Unpin" : "Pin to the top of the lists")}">📌</button>
       ${extra.map((b, i) => `<button data-pb="${i}" title="${esc(b.title || "")}">${esc(b.label)}</button>`).join("")}${canStop ? `<button id="stopBtn" class="danger">${t("Stop")}</button>` : ""}<button id="moreBtn" class="icon" title="${t("Details and actions")}" aria-expanded="${!!cur.metaOpen}">⋯</button></div>
       ${nt && nt !== j.detail ? `<div class="needs">⚑ ${esc(nt)}</div>` : ""}
-      <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span><button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
+      <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span>${(() => { const h = (nodeOf(j.node)?.data?.handoffs || (j.node ? {} : data.handoffs) || {})[j.id]; return h && (h.state === "asking" || h.state === "starting") ? `<span class="chip working">${t(h.state === "asking" ? "writing its handoff note…" : "starting the new session…")}</span>` : h?.state === "failed" ? `<span class="chip blocked" title="${esc(h.error || "")}">${t("handover failed")}: ${esc((h.error || "").slice(0, 60))}</span><button id="hoBtn">${t("Try again")}</button>` : h?.state === "done" ? `<a class="chip live" href="${hrefOf("job", h.newId, j.node)}">${t("continued in a new session")} →</a>` : `<button id="hoBtn" title="${t("Ask it for a handoff note and start a new session from that")}">${t("Continue in a fresh session")}</button>`; })()}<button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
     if (m._sig === html) return; m._sig = html; m.innerHTML = html; // unchanged → keep the DOM (no flicker, no lost taps)
     const toggle = () => { cur.metaOpen = !cur.metaOpen; m._sig = ""; refreshMeta(); };
     $("#moreBtn").onclick = toggle; m.querySelector(".meta-detail").onclick = toggle;
     $("#rmBtn").onclick = () => removeJob(j.id, j.node);
+    if ($("#hoBtn")) $("#hoBtn").onclick = () => handoff(j);
+    { const h = (nodeOf(j.node)?.data?.handoffs || (j.node ? {} : data.handoffs) || {})[j.id];        // the handover you started from here has finished: go to the new session
+      if (cur.handoffWatch === j.id && h?.state === "done" && h.newId) { cur.handoffWatch = ""; toast(t("continued in a new session")); location.hash = hrefOf("job", h.newId, j.node); return; }
+      if (cur.handoffWatch === j.id && h?.state === "failed") { cur.handoffWatch = ""; toast(`${t("handover failed")}: ${h.error || ""}`, 9000); } }
     $("#pinBtn").onclick = () => setMark([{ key: markKey(j), pinned: !isPinned(j) }]);
     m.querySelectorAll("[data-nm]").forEach((b) => (b.onclick = async () => {
       try { const p = await api("/api/notify-prefs", { key: `${j.node || ""}:${j.id}`, mode: b.dataset.nm }); data.notifyPrefs = p; m._sig = ""; refreshMeta(); } catch (e) { toast(e.message); }
