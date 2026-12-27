@@ -31,19 +31,28 @@ function words(s) {
   if (cur || any) out.push(cur);
   return [out, i];
 }
-/** The `qd` calls in a shell command: [{cmd, name?, agent?, on?, text?}] in order. Other commands around them are ignored. */
+/** The `qd` calls in a shell command: [{cmd, name?, agent?, on?, text?}] in order. Other commands around them are ignored.
+ *  Coordinators write the call in several ways, all seen in real sessions:
+ *    "/path/bun" "/path/scripts/qd" --port 7690 -p ID send NAME "…"          the tool by its path
+ *    Q='… scripts/qd …'; $Q send NAME "…"                                     through a variable
+ *    Q(){ … scripts/qd … "$@"; }; Q send NAME "$M …"                          through a shell function, the text partly in a variable */
 export function parseQdOps(input) {
   let s = String(input || ""); const ops = [];
   // The page gets a tool's input as JSON text ({"command": "…", "description": "…"}), possibly cut short.
   if (/^\s*\{/.test(s)) { try { const j = JSON.parse(s); if (typeof j?.command === "string") s = j.command; } catch { s = s.replace(/^\s*\{\s*"command"\s*:\s*"/, "").replace(/\\(["\\])/g, "$1").replace(/\\n/g, "\n"); } }
-  // the tool by its path, or through a variable it was put in ($Q, ${QD} …), followed by its options and a command
-  const re = /(?:scripts\/qd"?|\$\{?[A-Za-z_]\w*\}?)((?:\s+(?:--port\s+\d+|-p\s+\w+))*)\s+(threads|start|send|read|note)\b/g; let m;
+  if (!/scripts\/qd/.test(s)) return ops;
+  // names that stand for the tool: shell functions and variables whose definition mentions it
+  const fns = [...s.matchAll(/(?:^|[;\n]\s*)(?:function\s+)?([A-Za-z_]\w*)\s*\(\)\s*\{[^}]*scripts\/qd[^}]*\}/g)].map((m) => m[1]);
+  const vars = {}; for (const m of s.matchAll(/(?:^|[;\n]\s*)(?:export\s+)?([A-Za-z_]\w*)=(?:'([^']*)'|"((?:[^"\\]|\\.)*)")/g)) vars[m[1]] = m[2] ?? m[3].replace(/\\(.)/g, "$1");
+  const toolVars = Object.keys(vars).filter((k) => /scripts\/qd/.test(vars[k]));
+  const callers = ['scripts\\/qd"?', ...toolVars.map((v) => `\\$\\{?${v}\\}?`), ...fns.map((f) => `(?:^|[;&|\\n])\\s*${f}`)];   // a function is called at the start of a statement (no look-behind: older Safari has none)
+  const re = new RegExp(`(?:${callers.join("|")})((?:\\s+(?:--port\\s+\\d+|-p\\s+\\w+))*)\\s+(threads|start|send|read|note)\\b`, "gm"); let m;
+  const expand = (t) => t.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, k) => (k in vars && !toolVars.includes(k) ? vars[k] : all));
   while ((m = re.exec(s))) {
-    if (!/scripts\/qd/.test(m[0]) && !/scripts\/qd/.test(s)) continue;        // a variable only counts when the command mentions the tool at all
     const [w] = words(s.slice(m.index + m[0].length)); const op = { cmd: m[2] }; const rest = [];
     for (let i = 0; i < w.length; i++) { const f = /^--(agent|name|on)$/.exec(w[i]); if (f && i + 1 < w.length) op[f[1]] = w[++i]; else rest.push(w[i]); }
     if (op.cmd === "send" || op.cmd === "read") { op.name = rest.shift() || ""; }
-    if (rest.length) op.text = rest.join(" ");
+    if (rest.length) op.text = expand(rest.join(" "));
     ops.push(op);
   }
   return ops;

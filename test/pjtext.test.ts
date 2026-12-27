@@ -35,3 +35,19 @@ test("the tool input as the page receives it: JSON, whole or cut short", () => {
   expect(parseQdOps(whole)).toEqual([{ cmd: "send", name: "固件", text: "Reply with exactly: passed, 39 recordings complete." }]);
   expect(parseQdOps(whole.slice(0, whole.indexOf("description") - 4))).toMatchObject([{ cmd: "send", name: "固件" }]);
 });
+test("qd through a shell function, with the text partly in a variable — as a real coordinator writes it", () => {
+  const cmd = `cd ~/proj; Q(){ ~/.bun/bin/bun ~/tools/quarterdeck/scripts/qd --port 7690 -p 39a538 "$@"; }
+M='转告（来自固件）：新缺陷，一次只发一条命令。'
+Q send 后台 "$M 请只读检查有没有会连发命令的地方。"
+Q send 伙伴 "$M 请写进现场步骤。"
+python3 - <<'E'
+print("not a qd call: Q send x")
+E`;
+  expect(parseQdOps(cmd)).toEqual([
+    { cmd: "send", name: "后台", text: "转告（来自固件）：新缺陷，一次只发一条命令。 请只读检查有没有会连发命令的地方。" },
+    { cmd: "send", name: "伙伴", text: "转告（来自固件）：新缺陷，一次只发一条命令。 请写进现场步骤。" }]);
+  expect(parseQdOps(`cd x; Q(){ bun scripts/qd -p a1 "$@"; }\ndate -u; Q send 后台 "决定：搁置。"`)).toEqual([{ cmd: "send", name: "后台", text: "决定：搁置。" }]);
+});
+test("a word that merely equals the function's name inside other text is not a call", () => {
+  expect(parseQdOps(`Q(){ bun scripts/qd -p a1 "$@"; }; echo "ask Q send nothing"`)).toEqual([]);
+});
