@@ -461,13 +461,63 @@ function threadBarHtml() {
   const tab = (href, label, cls, on, mark, tn = "") => `<a class="tb ${cls} ${on ? "on" : ""} ${tn && tn === sel ? "sel" : ""}" href="${href}" ${tn ? `data-tn="${esc(tn)}"` : ""}><i></i>${esc(label)}${mark}</a>`;
   return `<a class="tbp" href="${projHref(p.roots[0].cwd, p.roots[0].node)}" title="${t("Open this project")}">${esc(p.name)}</a>` +
     (c ? tab(hrefOf("job", c.id, p.home), "◆ " + (findJob(c.id, p.home)?.name || t("Coordinator")), asks || c.state === "blocked" ? "asking" : c.state === "working" ? "working" : "idle", onCoord, "") : "") +
-    p.threads.filter((x) => x.state !== "gone" || mine(x)).map((x) => tab(threadHref(x), x.title || x.name, x.state, mine(x), x.land?.ahead > 0 ? `<b title="${t("to merge")}">↑</b>` : "", x.name)).join("");
+    p.threads.filter((x) => x.state !== "gone" || mine(x)).sort((a, b) => (b.state === "asking") - (a.state === "asking"))
+      .map((x) => tab(threadHref(x), (x.state === "asking" ? "⚑ " : "") + (x.title || x.name), x.state + (sel === x.name && peerCollapsed() ? " folded" : ""), mine(x), x.land?.ahead > 0 ? `<b title="${t("to merge")}">↑</b>` : "", x.name)).join("");
 }
+// A tap on a thread's name, on a wide screen in the coordinator's conversation: show that thread beside the coordinator;
+// a tap on the one that is showing folds its pane away, another tap brings it back. (Its own page: "Open" in the pane.)
+function threadBarTap(name) {
+  const p = pjOfCur(); if (!p) return;
+  if (cur.tab !== "pj") { store.set(`peer:${p.id}`, name); store.set("peerCol", "0"); setTab("pj", true); return; }
+  if (peerThread()?.name === name) { store.set("peerCol", peerCollapsed() ? "0" : "1"); $("#threadBar")._html = ""; renderThreadBar(); return; }
+  peerSelect(name);
+}
+// ── Threads that wait at a question: the question comes to where the user is ──
+// In any conversation of a project, the threads stopped at a choice are listed above the message box with their
+// choices as buttons. A plain choice is answered right there; anything richer (several answers, steps, typing) opens the thread.
+const tAsk = { menus: new Map(), busy: false, sent: new Map() };
+const simpleMenu = (m) => !!m && !m.multiSelect && !m.hasTabs && Array.isArray(m.options) && m.options.length > 0 && m.options.every((o) => o.checked === null || o.checked === undefined);
+async function threadAsksTick() {
+  const el = $("#threadAsks"); if (!el) return;
+  const p = cur && !$("#session").hidden ? pjOfCur() : null;
+  const asking = p ? p.threads.filter((x) => x.state === "asking" && !threadIsCur(x)) : [];
+  if (!asking.length) { tAsk.menus.clear(); if (!el.hidden) { el.hidden = true; el.innerHTML = ""; el._html = ""; fitTerm(); } return; }
+  if (!tAsk.busy) {
+    tAsk.busy = true;
+    try { await Promise.all(asking.filter((x) => x.agent === "claude" && x.id).map(async (x) => { try { const d = await api(nb(x.node) + "/api/prompt", { target: `job:${x.id}` }); tAsk.menus.set(x.name, d.menu || null); } catch {} })); } finally { tAsk.busy = false; }
+  }
+  for (const k of [...tAsk.menus.keys()]) if (!asking.some((x) => x.name === k)) tAsk.menus.delete(k);
+  const html = asking.map((x) => {
+    const m = tAsk.menus.get(x.name), ok = simpleMenu(m), sent = tAsk.sent.get(x.name) > Date.now() - 6000;
+    const opts = ok ? m.options.filter((o) => o.n !== m.input).map((o) => `<button type="button" class="ta-opt" data-tn="${esc(x.name)}" data-n="${o.n}" ${sent ? "disabled" : ""}><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("") : "";
+    const what = m?.title || x.note || t("waits for your answer");
+    return `<div class="ta"><div class="ta-h"><span class="chip blocked">⚑ ${esc(x.title || x.name)}</span><span class="ta-q">${esc(String(what).slice(0, 400))}</span><a class="ta-open" href="${threadHref(x)}" data-open="${esc(x.name)}">${t(ok ? "Open" : "Open to answer")}</a></div>${opts ? `<div class="ta-opts">${opts}</div>` : ""}</div>`;
+  }).join("");
+  if (el._html !== html) { el._html = html; el.innerHTML = html; }
+  if (el.hidden) { el.hidden = false; fitTerm(); }
+  if (!el._wired) {
+    el._wired = true;
+    el.addEventListener("click", async (e) => {
+      const b = e.target.closest("button.ta-opt"), o = e.target.closest("a[data-open]"); const p = pjOfCur(); if (!p) return;
+      if (o && wide() && curIsCoord()) { e.preventDefault(); store.set(`peer:${p.id}`, o.dataset.open); store.set("peerCol", "0"); if (cur.tab !== "pj") setTab("pj", true); else peerSelect(o.dataset.open); return; }
+      if (!b) return; const x = p.threads.find((y) => y.name === b.dataset.tn); if (!x) return;
+      // the question may have changed since it was drawn: answer only if the thread still shows the same one
+      try {
+        const now = (await api(nb(x.node) + "/api/prompt", { target: `job:${x.id}` })).menu, was = tAsk.menus.get(x.name);
+        if (!simpleMenu(now) || now.title !== was?.title || now.options.length !== was.options.length) { tAsk.menus.set(x.name, now || null); el._html = ""; toast(t("The question changed — look again")); threadAsksTick(); return; }
+        tAsk.sent.set(x.name, Date.now()); el.querySelectorAll(`button.ta-opt[data-tn="${CSS.escape(x.name)}"]`).forEach((y) => (y.disabled = true)); b.classList.add("sending");
+        await api(nb(x.node) + "/api/keys", { target: `job:${x.id}`, data: String(b.dataset.n) });
+        setTimeout(threadAsksTick, 900); setTimeout(() => { poll(); }, 1500);
+      } catch (err) { tAsk.sent.delete(x.name); toast(err.message); el._html = ""; threadAsksTick(); }
+    });
+  }
+}
+setInterval(() => { if (!document.hidden) threadAsksTick(); }, 3000);
 function renderThreadBar() {
   const el = $("#threadBar"); if (!el) return; const html = threadBarHtml();
   if (el._html !== html) { el._html = html; el.innerHTML = html; el.querySelector(".tb.on")?.scrollIntoView({ block: "nearest", inline: "center" }); }
   el.hidden = !html;
-  if (!el._wired) { el._wired = true; el.addEventListener("click", (e) => { const a = e.target.closest("a[data-tn]"); if (a && cur?.tab === "pj") { e.preventDefault(); peerSelect(a.dataset.tn); } }); }
+  if (!el._wired) { el._wired = true; el.addEventListener("click", (e) => { const a = e.target.closest("a[data-tn]"); if (a && wide() && curIsCoord() && !e.metaKey && !e.ctrlKey) { e.preventDefault(); threadBarTap(a.dataset.tn); } }); }
   renderPeer();
 }
 // On a phone the thread bar's tabs are small. A horizontal swipe that STARTS AT THE EDGE of the screen goes to the
