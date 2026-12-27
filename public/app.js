@@ -442,6 +442,19 @@ function renderThreadBar() {
 const pjRec = (p) => (data.projects || []).find((x) => (x.roots[0].node || "") === (p.node || "") && x.roots[0].cwd === p.cwd);
 const TSTATE = { starting: "starting", working: "working", idle: "stopped", asking: "asks you", gone: "closed" };
 const threadHref = (t) => (t.agent === "claude" ? hrefOf("job", t.id, t.node) : t.codexId ? hrefOf("cx", t.codexId, t.node) : hrefOf("tmux", t.tmux, t.node));
+// The first thing on the home page: every coordinated project in one glance — what its coordinator said last (or what
+// it needs from you), how many threads run, how many wait to be merged. A card opens the project.
+function renderPjStrip(show) {
+  const el = $("#pjStrip"); if (!el) return; const ps = show ? data.projects || [] : [];
+  const html = ps.map((r) => {
+    const c = r.coordinator, last = c?.last || "", need = (last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || "", asks = !!need || c?.state === "blocked";
+    const live = r.threads.filter((x) => x.state !== "gone"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length, ask = live.filter((x) => x.state === "asking").length;
+    const line = (need || last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 150);
+    return `<a class="pjc ${asks || ask ? "blocked" : run || c?.state === "working" ? "working" : ""}" href="${projHref(r.roots[0].cwd, r.roots[0].node)}"><div class="pjc1"><b>${esc(r.name)}</b>${r.paused ? `<span class="chip blocked">⏸</span>` : ""}${asks || ask ? `<span class="chip blocked">${t("needs you")}</span>` : ""}${run ? `<span class="chip working">${run} ▶</span>` : ""}${merge ? `<span class="chip tomerge">${merge} ↑</span>` : ""}<span class="pjn">${live.length}</span></div><div class="pjc2 ${need ? "need" : ""}">${esc(line) || `<i>${t("the coordinator has not said anything yet")}</i>`}</div></a>`;
+  }).join("");
+  if (el._html !== html) { el._html = html; el.innerHTML = html; }
+  el.hidden = !html;
+}
 function coordBlock(pj) {
   const r = pjRec(pj);
   if (!r) return pj.node ? "" : `<div class="coord none"><button id="pjCreate">＋ ${t("Add a coordinator")}</button><span class="dim">${t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.")}</span></div>`;
@@ -602,12 +615,13 @@ let stats = null;
 async function loadStats() { try { stats = await api("/api/stats?days=14"); } catch (e) { console.warn(e); } }
 function dashSkeleton() {
   if ($("#overview")) return;
-  $("#dash").innerHTML = `<div id="dashTop" hidden></div><div id="pluginTop"></div><div id="overview"></div><div id="dashBody"></div><div id="pluginPage" hidden></div>`;
+  $("#dash").innerHTML = `<div id="pjStrip" hidden></div><div id="dashTop" hidden></div><div id="pluginTop"></div><div id="overview"></div><div id="dashBody"></div><div id="pluginPage" hidden></div>`;
 }
 // Dashboard vs. a plug-in's own page share #dash: show one set of blocks, hide the other.
 function dashMode(page) {
   dashSkeleton();
   for (const id of ["#pluginTop", "#overview", "#dashBody"]) $(id).hidden = !!page;
+  if (page) $("#pjStrip").hidden = true;
   if (page) $("#dashTop").hidden = true;
   $("#pluginPage").hidden = !page;
 }
@@ -783,6 +797,7 @@ function renderDash() {
   dashMode(false); renderPluginTops(); renderOverview();
   const pj = projNow(), mine = inProj(pj);
   if (pj) { $("#pluginTop").hidden = true; $("#overview").hidden = true; loadProjMem(pj); }
+  renderPjStrip(!pj);
   const cxAll = (data.codex || []).filter(mine);
   const pinned = pj ? [] : [...listedJobs(), ...cxAll].filter(isPinned);          // on the home page pinned sessions get their own place
   const unp = (x) => pj || !isPinned(x);
@@ -798,10 +813,7 @@ function renderDash() {
   const running = [...working, ...cx.filter((c) => cxState(c) === "working")];
   const projHead = pj ? `<div class="projhead"><a class="pback" href="#">‹ ${t("All projects")}</a><div class="prow"><h1>${esc(pjRec(pj)?.name || projName(pj.cwd))}</h1>${hostChip(pj.node)}<span class="ppath">${esc(short(pj.cwd))}</span><span class="spacer"></span>` +
     `${working.length ? `<button id="projStop" class="danger">${t("Stop all ({n})", { n: working.length })}</button>` : ""}<button id="projNew" class="primary">＋ ${t("New session here")}</button></div>${projMem.key === `${pj.node}|${pj.cwd}` ? projMem.html : ""}${coordBlock(pj)}</div>` : "";
-  const pinnedHtml = (pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "") + (!pj && (data.projects || []).length ? section(t("Projects with a coordinator"), data.projects, (r) => {
-    const c = r.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), run = r.threads.filter((x) => x.state === "working").length, merge = r.threads.filter((x) => x.land?.ahead > 0).length;
-    return `<a class="card ${asks || c?.state === "blocked" ? "blocked" : c?.state === "working" || run ? "working" : ""}" href="${projHref(r.roots[0].cwd, r.roots[0].node)}"><div class="l1"><span class="name">${esc(r.name)}</span><span class="age">${t("{n} threads", { n: r.threads.filter((x) => x.state !== "gone").length })}</span></div>
-      <div class="l2">${esc((c?.last || "").replace(/[*`#]/g, "").slice(0, 160))}</div><div class="l2 lm">${r.paused ? `<span class="chip blocked">${t("Paused")}</span>` : ""}${run ? `<span class="chip working">${t("{n} working", { n: run })}</span>` : ""}${merge ? `<span class="chip">${t("{n} to merge", { n: merge })}</span>` : ""}${asks ? `<span class="chip blocked">${t("needs you")}</span>` : ""}${esc(short(r.roots[0].cwd))}</div></a>`; }) : "");
+  const pinnedHtml = (pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "");
   const top = pinnedHtml + section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
     + section(t("Running"), running, anyCard);
   const others = finishedSection([...rest, ...cx.filter((c) => cxState(c) === "done")]) +
