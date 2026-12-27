@@ -283,7 +283,7 @@ If you run a collector that exposes JSON like below, set `quotaUrl` and the over
 - Menus are recognised by parsing the terminal screen (`menu.ts`); unusual menus may not be detected — the Terminal view always works.
 - Single user by design (one `owner`).
 - Several machines: the hub forwards to nodes over plain HTTP inside the tailnet (WireGuard-encrypted); don't point `nodes` at addresses outside your tailnet.
-- Background sessions need the folder itself to be trusted by Claude Code (a trusted parent folder is not enough). Quarterdeck refuses early and says so; *Open Claude here* in the New-session dialog lets you answer the trust question from a phone.
+- Background sessions need the folder itself to be trusted by Claude Code (a trusted parent folder is not enough). A project whose folder lies below a trusted one is the exception: its coordinator and threads are started in the trusted folder above and told which folder is theirs. Quarterdeck refuses early and says so; *Open Claude here* in the New-session dialog lets you answer the trust question from a phone.
 - After an update, a device shows the previous version of the page once and then offers "A new version is ready — tap to reload" (the page's files are kept on the device for fast opening).
 
 ## Development

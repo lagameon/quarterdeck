@@ -99,6 +99,7 @@ const ZH: Record<string, string> = {
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   " (only a folder above it is trusted, which background sessions don't accept)": "（只有上级文件夹被信任，后台会话不认）",
+  ". It will not ask in this folder, because {above} is trusted already: start the session in {above}.": "。在这个文件夹里打开也不会再询问，因为 {above} 已被信任：请在 {above} 里开会话。",
   ". Open Claude in this folder once and accept the trust question, then start the session.": "。先在这个文件夹里打开一次 Claude 并同意信任，再启动会话。",
   "⚠ {m}: disk almost full": "⚠ {m}：磁盘快满了", "⚠ Quarterdeck self-check: {n} failed": "⚠ Quarterdeck 自检：{n} 项未通过", "{p}% free ({f} GB of {t} GB)": "剩 {p}%（{t} GB 中剩 {f} GB）",
   "⚠ {m}: Claude account {a} is logged out": "⚠ {m}：Claude 账号 {a} 已登出", "background sessions on this account can't run until you log in again": "重新登录之前，这个账号的后台会话无法运行",
@@ -842,7 +843,16 @@ function bgTrustError(cwd: string, prof: Profile): string | null {
   const t = trustedDirs(prof); let real = cwd; try { real = realpathSync(cwd); } catch {}
   if (trustOf(cwd, t) === "yes" || trustOf(real, t) === "yes") return null;
   if (cwd === HOME || real === HOME) return tr("Background sessions can't start in your home folder: pick a project folder.");
-  return tr("Claude Code has not trusted {dir} itself yet", { dir: cwd.replace(HOME, "~") }) + (trustOf(cwd, t) === "parent" ? tr(" (only a folder above it is trusted, which background sessions don't accept)") : "") + tr(". Open Claude in this folder once and accept the trust question, then start the session.");
+  // Below a trusted folder Claude Code does not ask again when opened there, so "open it once and accept" cannot work: say where a session can start instead.
+  const above = trustedAbove(cwd, prof);
+  if (above) return tr("Claude Code has not trusted {dir} itself yet", { dir: cwd.replace(HOME, "~") }) + tr(" (only a folder above it is trusted, which background sessions don't accept)") + tr(". It will not ask in this folder, because {above} is trusted already: start the session in {above}.", { above: above.replace(HOME, "~") });
+  return tr("Claude Code has not trusted {dir} itself yet", { dir: cwd.replace(HOME, "~") }) + tr(". Open Claude in this folder once and accept the trust question, then start the session.");
+}
+/** The nearest trusted folder above an untrusted one (never the home folder), or "". */
+function trustedAbove(cwd: string, prof: Profile): string {
+  const t = trustedDirs(prof); let real = cwd; try { real = realpathSync(cwd); } catch {}
+  for (const d of [cwd, real]) { const hit = t.filter((x) => x !== HOME && d.startsWith(x + "/")).sort((a, b) => b.length - a.length)[0]; if (hit) return hit; }
+  return "";
 }
 function parseBgId(code: number, text: string, prof: Profile | null = profileById()): string | null {
   if (code !== 0) return null;
@@ -855,15 +865,22 @@ async function actNew(body: any) {
   const cwd = String(body.cwd || HOME); if (!existsSync(cwd)) return json({ error: `cwd not found: ${cwd}` }, 400);
   const prompt = String(body.prompt || "").trim(); if (!prompt) return json({ error: "prompt required" }, 400);
   const prof = profileById(body.profile); if (!prof) return json({ error: "unknown account" }, 400);
-  const untrusted = bgTrustError(cwd, prof); if (untrusted) return json({ error: untrusted, trust: "no" }, 409);
+  let runIn = cwd, lead = "";
+  const untrusted = bgTrustError(cwd, prof);
+  if (untrusted) {
+    // A project's sessions (coordinator, threads) may start in the trusted folder above the project's own: they are told which folder is theirs.
+    const above = body.trustFallback ? trustedAbove(cwd, prof) : "";
+    if (!above) return json({ error: untrusted, trust: "no" }, 409);
+    runIn = above; lead = `Your folder for this work is ${cwd} — you were started in ${above}, the folder above it that Claude Code trusts. Work in your folder.\n\n`;
+  }
   const cmd = [CLAUDE_BIN, "--bg"];
   if (body.name) cmd.push("-n", String(body.name).slice(0, 80));
   if (body.permissionMode) cmd.push("--permission-mode", String(body.permissionMode));
   if (body.model) cmd.push("--model", String(body.model));
-  cmd.push("--", prompt);
-  const r = await run(cmd, { cwd, timeoutMs: 60000, env: profileEnv(prof) });
+  cmd.push("--", lead + prompt);
+  const r = await run(cmd, { cwd: runIn, timeoutMs: 60000, env: profileEnv(prof) });
   agentsCache.invalidate(); jobsSnap.at = 0;
-  return json({ ok: r.code === 0, id: parseBgId(r.code, r.out + r.err, prof), out: (r.out + r.err).trim().slice(0, 2000) }, r.code === 0 ? 200 : 500);
+  return json({ ok: r.code === 0, id: parseBgId(r.code, r.out + r.err, prof), startedIn: runIn === cwd ? "" : runIn, out: (r.out + r.err).trim().slice(0, 2000) }, r.code === 0 ? 200 : 500);
 }
 async function actResume(body: any) {
   const sid = String(body.sessionId || ""); const file = findSessionFile(sid);
@@ -1650,13 +1667,13 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   if (p.threads.filter((t) => threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)) !== "gone").length >= p.maxThreads) return `limit reached: ${p.maxThreads} threads in this project. Give the work to an existing thread, or ask the user to close one.`;
   const node = flags.on ? nodeByName(flags.on) : p.roots[0].node; if (node === null) return `unknown machine "${flags.on}". This project is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const root = p.roots.find((r) => r.node === node); if (!root) return `this project has no folder on ${nodeLabel(node)}. It is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
-  const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting" };
+  const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting" }; let startedIn = "";
   try {
-    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: p.mode || "auto", prompt }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; }
+    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: p.mode || "auto", prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
     else { const r = await machine(node, "/api/codex/start", { cwd: root.cwd, prompt, quiet: true }); t.tmux = r.tmux; }
   } catch (e: any) { return `could not start ${name}: ${e?.message || e}`; }
   p.threads.push(t); pjSave(); console.log(`[project] ${p.name}: started ${name} [${agent}] on ${nodeLabel(node)}`);
-  return `started ${name} [${agent}${p.roots.length > 1 ? " on " + nodeLabel(node) : ""}]. A report arrives here when it stops.${agent === "codex" ? " (If Codex has not seen this folder before, it first asks the user to trust it in its terminal.)" : ""}`;
+  return `started ${name} [${agent}${p.roots.length > 1 ? " on " + nodeLabel(node) : ""}]. A report arrives here when it stops.${startedIn ? ` (It was started in ${startedIn}, the trusted folder above the project's, and told that ${root.cwd} is its folder.)` : ""}${agent === "codex" ? " (If Codex has not seen this folder before, it first asks the user to trust it in its terminal.)" : ""}`;
 }
 // The page's part: create, change, pause, resume, remove a project; merge a thread's branch.
 async function pjAct(b: any) {
@@ -1684,7 +1701,7 @@ async function pjAct(b: any) {
       console.log(`[project] created ${np.name} (${np.id}) around session ${adoptId} with ${np.threads.length} threads`);
       return json({ ok: true, id: np.id, coordinator: adoptId, adopted: np.threads.map((t) => t.name) });
     }
-    let r: any; try { r = await machine("", "/api/new", { cwd, name: `${np.name} · coordinator`, permissionMode: "auto", ...(b.model ? { model: String(b.model) } : {}), prompt: coordinatorPrompt(np, qdPrefix(np.id), nodeLabel) }); } catch (e: any) { return json({ error: e?.message || String(e) }, 400); }
+    let r: any; try { r = await machine("", "/api/new", { cwd, name: `${np.name} · coordinator`, permissionMode: "auto", trustFallback: true, ...(b.model ? { model: String(b.model) } : {}), prompt: coordinatorPrompt(np, qdPrefix(np.id), nodeLabel) }); } catch (e: any) { return json({ error: e?.message || String(e) }, 400); }
     if (!r.id) return json({ error: String(r.out || "the coordinator did not start").slice(0, 300) }, 500);
     np.coordinator = { id: r.id, at: Date.now() }; pj.projects.push(np); pjSave(); console.log(`[project] created ${np.name} (${np.id}), coordinator ${r.id}`);
     return json({ ok: true, id: np.id, coordinator: r.id });
