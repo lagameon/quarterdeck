@@ -25,6 +25,7 @@
     <button data-tab="term" class="tab" title="Alt+2" data-i18n>Terminal</button>
     <button data-tab="split" class="tab wide-only" title="Alt+3" data-i18n>Split</button>
     <button data-tab="changes" class="tab" title="Alt+4" data-i18n>Changes</button>
+    <button data-tab="pj" class="tab wide-only" title="Alt+5" data-i18n>Threads</button>
   </div>
   <div class="spacer"></div>
   <button id="findBtn" title="Switch session (⌘K)" data-i18n-title>⌘K</button>
@@ -48,6 +49,7 @@
         <div id="events"></div>
         <button id="jump" data-i18n hidden>↓ latest</button>
       </div>
+      <div id="peer" class="pane" hidden><div id="peerHead"></div><div id="peerBody"></div></div>
       <div id="term" class="pane" hidden><div id="xterm"></div></div>
       <div id="changes" class="pane" hidden></div>
     </div>

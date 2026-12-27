@@ -218,6 +218,8 @@ A project page (↗ next to a project's name) can be given a **coordinator**: an
 
 A project can also be built around sessions that already exist: in *Add a coordinator*, pick one as the coordinator and tick the ones that become its threads. They keep running as they are; the coordinator is sent the rules as a message. And wherever you are — in the coordinator's conversation or in one of its threads — a bar across the top lists the others with their state, one tap away.
 
+The page follows the project: in the coordinator's conversation a thread's report is a card (its name, what happened, its last words; *Look inside* opens that thread's conversation right there, with a box to answer it), an instruction it gives is one line (*→ thread: …*), and a paragraph that begins *NEEDS YOU:* stands out. On a wide screen the *Threads* view puts one thread beside the coordinator — the bar across the top chooses which. The sidebar lists each coordinated project as a group of its own: coordinator, then threads, with what is running and what waits to be merged.
+
 What Quarterdeck adds is the plumbing, not the judgement:
 
 - **`scripts/qd`** — the coordinator's only tool: `threads`, `start --agent claude|codex --name <n> [--on <machine>] "task"`, `send <n> "…"`, `read <n>`, `note "…"`. It talks to the Quarterdeck on the same machine.
