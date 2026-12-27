@@ -632,3 +632,5 @@ a.btnlink { display: inline-block; padding: 4px 12px; border-radius: 8px; font-s
 #threadBar .tb.asking { border-color: var(--warn); }
 #threadBar .tb.sel.folded { border-style: dashed; }
 #session.pjmode #threadAsks { width: var(--coordw, 100%); }
+
+.pjmodehint { font-size: 12px; margin: -4px 0 8px; }

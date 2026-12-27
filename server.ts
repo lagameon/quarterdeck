@@ -1508,7 +1508,7 @@ async function handoffTick() {
       const p = pj.projects.find((x) => x.coordinator?.id === id || x.threads.some((t) => t.agent === "claude" && t.node === "" && t.id === id));
       const extra = [j.wt ? `The earlier session worked in the git worktree ${j.wt.path} on branch ${j.wt.branch}. Work that is not merged or not committed is there, not in the folder you start in.` : "",
         p && p.coordinator?.id === id ? adoptPrompt(p, qdPrefix(p.id), nodeLabel) : p ? threadBrief(p, p.threads.find((t) => t.id === id)!.name, "Carry on from the handoff note below.").split("\nYour task:")[0] : ""].filter(Boolean).join("\n\n");
-      const r = await machine("", "/api/new", { cwd: j.wt?.origin || j.cwd, name: j.name, profile: j.profile, ...(flag("--model") ? { model: flag("--model") } : {}), ...(flag("--permission-mode") ? { permissionMode: flag("--permission-mode") } : {}), prompt: handoffPrompt(j.name, note, extra) });
+      const r = await machine("", "/api/new", { cwd: j.wt?.origin || j.cwd, name: j.name, profile: j.profile, ...(flag("--model") ? { model: flag("--model") } : {}), ...(p && p.coordinator?.id !== id ? { permissionMode: pjMode(p.mode), trustFallback: true } : flag("--permission-mode") ? { permissionMode: flag("--permission-mode") } : {}), prompt: handoffPrompt(j.name, note, extra) });
       if (!r.id) throw new Error(String(r.out || "the new session did not start").slice(0, 300));
       h.newId = r.id; h.state = "done"; h.at = Date.now();
       if (p) { if (p.coordinator?.id === id) p.coordinator = { id: r.id, at: Date.now() }; const t = p.threads.find((x) => x.id === id); if (t) { t.id = r.id; t.at = Date.now(); t.state = "starting"; delete t.landed; } pjSave(); }
@@ -1567,7 +1567,7 @@ function pjView() {
   const snap = pjSnapshot();
   return pj.projects.map((p) => {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
-    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p.id).count(), tripsMax: PJ_TRIPS_PER_HOUR,
+    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p.id).count(), tripsMax: PJ_TRIPS_PER_HOUR,
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap);
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
@@ -1669,12 +1669,14 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   const root = p.roots.find((r) => r.node === node); if (!root) return `this project has no folder on ${nodeLabel(node)}. It is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting" }; let startedIn = "";
   try {
-    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: p.mode || "auto", prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
+    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: pjMode(p.mode), prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
     else { const r = await machine(node, "/api/codex/start", { cwd: root.cwd, prompt, quiet: true }); t.tmux = r.tmux; }
   } catch (e: any) { return `could not start ${name}: ${e?.message || e}`; }
   p.threads.push(t); pjSave(); console.log(`[project] ${p.name}: started ${name} [${agent}] on ${nodeLabel(node)}`);
   return `started ${name} [${agent}${p.roots.length > 1 ? " on " + nodeLabel(node) : ""}]. A report arrives here when it stops.${startedIn ? ` (It was started in ${startedIn}, the trusted folder above the project's, and told that ${root.cwd} is its folder.)` : ""}${agent === "codex" ? " (If Codex has not seen this folder before, it first asks the user to trust it in its terminal.)" : ""}`;
 }
+// How a project's Claude threads are started: "auto" (asks before risky steps) or "bypassPermissions" (never asks) — the user's choice per project.
+const pjMode = (m: unknown) => (m === "bypassPermissions" ? "bypassPermissions" : "auto");
 // The page's part: create, change, pause, resume, remove a project; merge a thread's branch.
 async function pjAct(b: any) {
   const p = pj.projects.find((x) => x.id === String(b.id || ""));
@@ -1683,7 +1685,7 @@ async function pjAct(b: any) {
     const cwd = String(b.cwd || "").replace(/\/+$/, ""); if (!cwd || !existsSync(cwd)) return json({ error: `folder not found on ${FLEET.self.label}: ${cwd}` }, 400);
     if (pj.projects.some((x) => x.roots[0].node === "" && x.roots[0].cwd === cwd)) return json({ error: "this folder has a coordinator already" }, 409);
     const np: Project = { id: Math.random().toString(16).slice(2, 8), name: String(b.name || basename(cwd)).slice(0, 60), instructions: String(b.instructions || "").slice(0, 16000), roots: [{ node: "", cwd }, ...cleanRoots(b.roots).filter((r) => r.node !== "")],
-      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: "auto", coordinator: null, threads: [], notes: [], created: Date.now() };
+      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: pjMode(b.mode), coordinator: null, threads: [], notes: [], created: Date.now() };
     // Sessions that exist already can be taken in: one becomes the coordinator, others its threads. They keep running as
     // they are; the coordinator is sent the rules as a message, the threads are not sent anything.
     const jobsNow = listJobs(), adoptId = String(b.coordinatorId || "");
@@ -1701,7 +1703,7 @@ async function pjAct(b: any) {
       console.log(`[project] created ${np.name} (${np.id}) around session ${adoptId} with ${np.threads.length} threads`);
       return json({ ok: true, id: np.id, coordinator: adoptId, adopted: np.threads.map((t) => t.name) });
     }
-    let r: any; try { r = await machine("", "/api/new", { cwd, name: `${np.name} · coordinator`, permissionMode: "auto", trustFallback: true, ...(b.model ? { model: String(b.model) } : {}), prompt: coordinatorPrompt(np, qdPrefix(np.id), nodeLabel) }); } catch (e: any) { return json({ error: e?.message || String(e) }, 400); }
+    let r: any; try { r = await machine("", "/api/new", { cwd, name: `${np.name} · coordinator`, permissionMode: np.mode, trustFallback: true, ...(b.model ? { model: String(b.model) } : {}), prompt: coordinatorPrompt(np, qdPrefix(np.id), nodeLabel) }); } catch (e: any) { return json({ error: e?.message || String(e) }, 400); }
     if (!r.id) return json({ error: String(r.out || "the coordinator did not start").slice(0, 300) }, 500);
     np.coordinator = { id: r.id, at: Date.now() }; pj.projects.push(np); pjSave(); console.log(`[project] created ${np.name} (${np.id}), coordinator ${r.id}`);
     return json({ ok: true, id: np.id, coordinator: r.id });
@@ -1711,6 +1713,7 @@ async function pjAct(b: any) {
     if (typeof b.name === "string" && b.name.trim()) p.name = b.name.trim().slice(0, 60);
     if (typeof b.instructions === "string") p.instructions = b.instructions.slice(0, 16000);
     if (b.maxThreads) p.maxThreads = Math.max(1, Math.min(12, Number(b.maxThreads) || p.maxThreads));
+    if (typeof b.mode === "string") { const was = pjMode(p.mode); p.mode = pjMode(b.mode); if (was !== p.mode) console.log(`[project] ${p.name}: threads now start in ${p.mode}`); }
     if (Array.isArray(b.roots)) p.roots = [p.roots[0], ...cleanRoots(b.roots).filter((r) => r.node !== "")];
     pjSave(); return json({ ok: true });                       // new threads get the new instructions; the coordinator is not told by itself
   }

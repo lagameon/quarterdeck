@@ -94,6 +94,8 @@
     <label><span data-i18n>Name</span><input id="pjName" maxlength="60"></label>
     <label><span data-i18n>About this project (given to the coordinator and to every thread)</span><textarea id="pjInstr" rows="6" maxlength="16000"></textarea></label>
     <label><span data-i18n>Threads at most</span><input id="pjMax" type="number" min="1" max="12" value="4"></label>
+    <label><span data-i18n>Permissions of its Claude threads</span><select id="pjMode"><option value="auto" data-i18n>auto — works on its own, asks before risky steps and new websites</option><option value="bypassPermissions" data-i18n>bypass — never asks</option></select></label>
+    <div class="dim pjmodehint" data-i18n>Applies to threads started from now on. A thread that is running keeps the mode it started with; “Continue in a new session” moves it to this one.</div>
     <div id="pjAdopt"><label><span data-i18n>Coordinator</span><select id="pjCoordPick"></select></label><div class="flabel" id="pjThreadsLabel" data-i18n>Sessions that become its threads</div><div id="pjThreadPick"></div></div>
     <label id="pjRootsRow"><span id="pjRootsLabel"></span><textarea id="pjRoots" rows="2" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea></label>
     <div class="row"><button value="cancel" formnovalidate data-i18n>Cancel</button><button value="ok" class="primary" id="pjOk"></button></div>

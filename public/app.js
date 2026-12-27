@@ -574,7 +574,7 @@ function coordBlock(pj) {
 function openPjDlg(pj, rec) {
   const nodes = (fleet.nodes || []);
   $("#pjDlgTitle").textContent = t(rec ? "Project settings" : "Add a coordinator"); $("#pjOk").textContent = t(rec ? "Save" : "Start the coordinator");
-  $("#pjName").value = rec?.name || projName(pj.cwd); $("#pjInstr").value = rec?.instructions || ""; $("#pjMax").value = rec?.maxThreads || 4;
+  $("#pjName").value = rec?.name || projName(pj.cwd); $("#pjInstr").value = rec?.instructions || ""; $("#pjMax").value = rec?.maxThreads || 4; $("#pjMode").value = rec?.mode === "bypassPermissions" ? "bypassPermissions" : "auto";
   $("#pjRootsRow").hidden = !nodes.length; $("#pjRootsLabel").textContent = t("The same project on other machines, one per line as machine:folder ({m})", { m: nodes.map((n) => n.id).join(", ") });
   $("#pjRoots").value = (rec?.roots || []).slice(1).map((r) => `${r.node}:${r.cwd}`).join("\n");
   // A new project can be built around sessions that exist: one as the coordinator, others as its threads.
@@ -592,7 +592,7 @@ function openPjDlg(pj, rec) {
 $("#pjDlg").addEventListener("close", async () => {
   const d = $("#pjDlg"); if (d.returnValue !== "ok") return;
   const roots = $("#pjRoots").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(":"); return { node: l.slice(0, i).trim(), cwd: l.slice(i + 1).trim() }; });
-  const body = { name: $("#pjName").value, instructions: $("#pjInstr").value, maxThreads: Number($("#pjMax").value) || 4, roots };
+  const body = { name: $("#pjName").value, instructions: $("#pjInstr").value, maxThreads: Number($("#pjMax").value) || 4, mode: $("#pjMode").value, roots };
   if (!d.dataset.id) { body.coordinatorId = $("#pjCoordPick").value; body.threads = [...$("#pjThreadPick").querySelectorAll("[data-tid]:checked")].map((c) => ({ id: c.dataset.tid, name: $("#pjThreadPick").querySelector(`[data-tname="${c.dataset.tid}"]`).value })); body.maxThreads = Math.max(body.maxThreads, body.threads.length); }
   try { await api(nb(d.dataset.node || "") + "/api/project", d.dataset.id ? { op: "update", id: d.dataset.id, ...body } : { op: "create", cwd: d.dataset.cwd, ...body }); toast(t(d.dataset.id ? "saved" : "The coordinator is starting")); await poll(); }
   catch (e) { toast(e.message, 8000); }
