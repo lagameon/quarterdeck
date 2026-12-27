@@ -362,16 +362,21 @@ const threadSession = (x) => (x.agent === "codex" ? (x.codexId ? { q: `codex=${e
 // a thread opened up under its report. It is a simpler reading of the same stream — what was said, tools as one line
 // each — with a box to talk to that session. Questions as buttons, attachments and the rest are in the full view.
 function miniChat(host, o) {
-  host.innerHTML = `<div class="mc-ev"></div><div class="mc-live" hidden></div>${o.composer ? `<form class="mc-form"><textarea rows="1" placeholder="${t("Message to {n}…", { n: esc(o.name || "") })}"></textarea><button class="primary">${t("Send")}</button></form>` : ""}`;
-  const evs = host.querySelector(".mc-ev"), liveEl = host.querySelector(".mc-live"); let ws = null, closed = false, tools = null;
+  host.innerHTML = `<div class="mc-ev"></div><button type="button" class="mc-jump" hidden>↓ ${t("latest")}</button><div class="mc-live" hidden></div><div class="mc-status" hidden></div>${o.composer ? `<form class="mc-form"><textarea rows="1" placeholder="${t("Message to {n}…", { n: esc(o.name || "") })}"></textarea><button class="primary">${t("Send")}</button></form>` : ""}`;
+  const evs = host.querySelector(".mc-ev"), liveEl = host.querySelector(".mc-live"), jump = host.querySelector(".mc-jump"), statusEl = host.querySelector(".mc-status"); let ws = null, closed = false, tools = null;
+  let busy = false, step = "", run = null, started = false;
+  const status = () => { const on = busy && (step || run); statusEl.hidden = !on; if (on) statusEl.innerHTML = `<span class="mc-spin"></span>${esc(step || t("working"))}${run ? ` · ${esc(String(run.secs))}${run.lines != null ? " · " + t("{n} lines of output", { n: run.lines }) : ""}` : ""}`; };
   const scroller = o.scroller || evs; const atEnd = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   const add = (cls, html, text) => { const d = document.createElement("div"); d.className = `mc ${cls}`; if (html !== null) d.innerHTML = html; else d.textContent = text; evs.appendChild(d); tools = null; while (evs.children.length > (o.limit || 200)) evs.firstChild.remove(); return d; };
   const onEv = (e) => {
+    if (e.k === "user" && started && !parseNotice(e.text)) { const d = document.createElement("div"); d.className = "mc-sep"; const at = Date.parse(e.ts); d.textContent = at ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""; evs.appendChild(d); }
+    started = true;
     if (e.k === "user") { const r = parseReport(e.text), n = r ? null : parseNotice(e.text); if (r) add("note", null, `↩ ${r.name}: ${r.body.slice(0, 160)}`); else if (n !== null) add("note", null, `ℹ ${n.slice(0, 120)}`); else { evs.querySelectorAll(".mc.user.pending").forEach((p) => p.dataset.text === e.text.replace(/\s+/g, " ").trim() && p.remove()); add("user", null, e.text); } }
-    else if (e.k === "assistant" && e.text) { liveEl.hidden = true; add("assistant", md(e.text)); }
+    else if (e.k === "assistant" && e.text) { liveEl.hidden = true; add("assistant", md(e.text)); step = ""; run = null; status(); }
     else if (e.k === "tool") {                                // consecutive tools share one line: the last one, and how many
       if (!tools) { const d = add("tool", ""); tools = { d, n: 0 }; }
       tools.n++; tools.d.innerHTML = `<span class="tn">${esc(toolName(e.name))}</span> ${esc(String(e.summary || "").slice(0, 90))}${tools.n > 1 ? `<span class="tc">+${tools.n - 1}</span>` : ""}`;
+      step = `${toolName(e.name)} ${String(e.summary || "").slice(0, 70)}`; run = null; status();
     }
     else if (e.k === "note" && (e.kind === "compact" || e.kind === "recap")) add("note", null, (e.kind === "compact" ? "⟲ " : "※ ") + String(e.text).slice(0, 200));
   };
@@ -382,13 +387,16 @@ function miniChat(host, o) {
     ws.onmessage = (m) => {
       let d; try { d = JSON.parse(m.data); } catch { return; } const stick = atEnd();
       if (d.t === "live") { liveEl.hidden = !d.text; liveEl.textContent = (d.text || "").slice(-600); }
-      else if (d.t === "events") { if (d.initial) { evs.innerHTML = ""; tools = null; } (d.evs || []).forEach(onEv); }
+      else if (d.t === "run") { run = d.run || null; status(); return; }
+      else if (d.t === "events") { if (d.initial) { evs.innerHTML = ""; tools = null; started = false; } (d.evs || []).forEach(onEv); if (d.initial) { step = ""; status(); } }
       else return;
-      if (stick || d.initial) scroller.scrollTop = scroller.scrollHeight;
+      if (stick || d.initial) scroller.scrollTop = scroller.scrollHeight; else if (d.t === "events" && (d.evs || []).length) jump.hidden = false;
     };
     ws.onclose = () => { if (!closed) setTimeout(connect, 3000); };
   };
   connect();
+  scroller.addEventListener("scroll", () => { if (atEnd()) jump.hidden = true; }, { passive: true });
+  jump.onclick = () => { scroller.scrollTop = scroller.scrollHeight; jump.hidden = true; };
   const form = host.querySelector(".mc-form");
   if (form) {
     const ta = form.querySelector("textarea"); const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(140, ta.scrollHeight + 2) + "px"; };
@@ -401,25 +409,47 @@ function miniChat(host, o) {
     };
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && ((wide() && !e.shiftKey) || e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); } });
   }
-  return { close() { closed = true; try { ws?.close(); } catch {} }, focus() { form?.querySelector("textarea")?.focus(); } };
+  return { close() { closed = true; try { ws?.close(); } catch {} }, focus() { form?.querySelector("textarea")?.focus(); }, setBusy(b) { if (busy !== b) { busy = b; if (!b) { step = ""; run = null; } status(); } } };
 }
 // ───────────── a thread beside its coordinator ("Threads" view, wide screens) ─────────────
 const peer = { chat: null, key: "", headSig: "" };
-function peerClose() { peer.chat?.close(); peer.chat = null; peer.key = ""; peer.headSig = ""; if ($("#peerBody")) $("#peerBody").innerHTML = ""; }
+function peerClose() { peer.chat?.close(); peer.chat = null; peer.key = ""; peer.headSig = ""; if ($("#peerBody")) $("#peerBody").innerHTML = ""; if ($("#peer")) { $("#peer").style.flex = ""; $("#session").classList.remove("pjmode"); $("#session").style.removeProperty("--coordw"); } }
 function peerThread() { const p = pjOfCur(); if (!p) return null; const live = p.threads.filter((x) => x.state !== "gone"); const want = store.get(`peer:${p.id}`); return live.find((x) => x.name === want) || live.find((x) => x.state === "working") || live[0] || null; }
+const PEER_W = [34, 50, 66];
+const peerW = () => { const v = Number(store.get("peerW")); return PEER_W.includes(v) ? v : 50; };
+const peerCollapsed = () => store.get("peerCol") === "1";
+// widths of the two columns, and of the message box under the coordinator's column
+function peerLayout() {
+  const on = !!cur && cur.tab === "pj", col = on && peerCollapsed(), w = peerW();
+  $("#peer").classList.toggle("col", col); $("#peer").style.flex = !on ? "" : col ? "0 0 40px" : `0 0 ${w}%`;
+  $("#session").classList.toggle("pjmode", on); $("#session").style.setProperty("--coordw", !on ? "100%" : col ? "calc(100% - 40px)" : `${100 - w}%`);
+}
 function renderPeer() {
   if (!cur || cur.tab !== "pj") return; const p = pjOfCur(), x = peerThread(), head = $("#peerHead");
+  peerLayout();
+  if (peerCollapsed()) {                                      // a narrow rail: which thread, its state, and the way back
+    peer.chat?.close(); peer.chat = null; peer.key = ""; $("#peerBody").innerHTML = "";
+    const html = `<button class="icon" id="peerExp" title="${t("Show the thread")}">«</button>${x ? `<span class="prail ${x.state}"><i></i>${esc(x.name)}</span>` : ""}`;
+    if (peer.headSig !== html) { peer.headSig = html; head.innerHTML = html; head.querySelector("#peerExp").onclick = () => { store.set("peerCol", "0"); peer.headSig = ""; renderPeer(); }; }
+    return;
+  }
   if (!p || !x) { peerClose(); head.innerHTML = `<span class="dim">${t("this project has no threads yet")}</span>`; return; }
   const j = x.agent === "claude" ? findJob(x.id, x.node) : null;
-  const html = `<b>${esc(x.name)}</b>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate ${x.state}">${t(TSTATE[x.state] || x.state)}</span>${j ? ctxChip(j, false) : ""}${x.land?.ahead > 0 ? `<span class="tland">${t("to merge")}</span>` : ""}<span class="spacer"></span>${x.state === "asking" ? `<a class="chip blocked" href="${threadHref(x)}">${t("it asks you — open it")}</a>` : ""}<a class="mini-link" href="${threadHref(x)}">${t("Open")}</a>`;
-  if (peer.headSig !== html) { peer.headSig = html; head.innerHTML = html; }
+  const html = `<b>${esc(x.name)}</b>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate ${x.state}">${t(TSTATE[x.state] || x.state)}</span>${j ? ctxChip(j, false) : ""}${x.land?.ahead > 0 ? `<span class="tland">${t("to merge")}</span>` : ""}<span class="spacer"></span>${x.state === "asking" ? `<a class="chip blocked" href="${threadHref(x)}">${t("it asks you — open it")}</a>` : ""}<a class="mini-link" href="${threadHref(x)}">${t("Open")}</a><button class="icon" id="peerWBtn" title="${t("Narrower / wider")}">⇔</button><button class="icon" id="peerColBtn" title="${t("Hide the thread")}">»</button>`;
+  if (peer.headSig !== html) {
+    peer.headSig = html; head.innerHTML = html;
+    head.querySelector("#peerWBtn").onclick = () => { store.set("peerW", String(PEER_W[(PEER_W.indexOf(peerW()) + 1) % PEER_W.length])); peerLayout(); };
+    head.querySelector("#peerColBtn").onclick = () => { store.set("peerCol", "1"); peer.headSig = ""; renderPeer(); };
+  }
+  peer.chat?.setBusy(x.state === "working");
   const ses = threadSession(x), key = ses ? `${p.id}/${x.name}/${ses.q}` : "";
   if (key === peer.key) return;
   peer.chat?.close(); peer.chat = null; peer.key = key;
   if (!ses) { $("#peerBody").innerHTML = `<div class="empty">${t(x.state === "starting" ? "starting…" : "nothing to show yet")}</div>`; return; }
   peer.chat = miniChat($("#peerBody"), { node: x.node, q: ses.q, target: ses.target, name: x.name, composer: true, live: x.agent === "claude", limit: 160, scroller: null });
+  peer.chat.setBusy(x.state === "working");
 }
-function peerSelect(name) { const p = pjOfCur(); if (!p) return; store.set(`peer:${p.id}`, name); $("#threadBar")._html = ""; renderThreadBar(); renderPeer(); }
+function peerSelect(name) { const p = pjOfCur(); if (!p) return; store.set(`peer:${p.id}`, name); store.set("peerCol", "0"); $("#threadBar")._html = ""; renderThreadBar(); renderPeer(); }
 // ───────────── thread bar: in the coordinator's conversation or in one of its threads, the others are one tap away ─────────────
 function threadBarHtml() {
   if (!cur) return "";
@@ -437,6 +467,23 @@ function renderThreadBar() {
   el.hidden = !html;
   if (!el._wired) { el._wired = true; el.addEventListener("click", (e) => { const a = e.target.closest("a[data-tn]"); if (a && cur?.tab === "pj") { e.preventDefault(); peerSelect(a.dataset.tn); } }); }
   renderPeer();
+}
+// On a phone the thread bar's tabs are small. A horizontal swipe that STARTS AT THE EDGE of the screen goes to the
+// next or previous conversation of the project (a swipe that starts inside the text belongs to tables and code).
+{
+  let sw = null; const EDGE = 26;
+  const order = () => [...$("#threadBar").querySelectorAll("a.tb")];
+  $("#session").addEventListener("touchstart", (e) => {
+    sw = null; if (wide() || e.touches.length !== 1 || $("#threadBar").hidden || e.target.closest("#turnNav, #askFab, #askPanel, #xterm")) return;
+    const x = e.touches[0].clientX; if (x > EDGE && x < innerWidth - EDGE) return;
+    sw = { x, y: e.touches[0].clientY, right: x >= innerWidth - EDGE };
+  }, { passive: true });
+  $("#session").addEventListener("touchend", (e) => {
+    const s0 = sw; sw = null; if (!s0) return; const tch = e.changedTouches[0], dx = tch.clientX - s0.x, dy = tch.clientY - s0.y;
+    if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6 || (s0.right ? dx > 0 : dx < 0)) return;      // inward, mostly horizontal, far enough
+    const tabs = order(), i = tabs.findIndex((a) => a.classList.contains("on")), to = tabs[i + (s0.right ? 1 : -1)];
+    if (to) { location.hash = to.getAttribute("href"); navigator.vibrate?.(8); }
+  }, { passive: true });
 }
 // ───────────── a project's coordinator: one conversation that hands work to threads (Claude Code and Codex, on any machine) ─────────────
 const pjRec = (p) => (data.projects || []).find((x) => (x.roots[0].node || "") === (p.node || "") && x.roots[0].cwd === p.cwd);
@@ -467,10 +514,9 @@ function coordBlock(pj) {
   }).join("");
   return `<div class="coord" data-id="${esc(r.id)}">
     <div class="chead"><b>${t("Coordinator")}</b><span class="chip ${st === "blocked" || asks ? "blocked" : st}">${t(st === "gone" ? "closed" : asks && st !== "working" ? "needs you" : stLabel(st))}</span><span class="dim">${t("{n} of {m} threads", { n: r.threads.filter((x) => x.state !== "gone").length, m: r.maxThreads })} · ${t("{n}/{m} round trips this hour", { n: r.trips, m: r.tripsMax })}</span><span class="spacer"></span>
-      ${c ? `<a class="mini-link" href="${hrefOf("job", c.id, "")}">${t("Full conversation")}</a>` : ""}<button class="mini" id="pjEdit">${t("Settings")}</button>${r.paused ? `<button class="mini primary" id="pjResume">${t("Resume")}</button>` : `<button class="mini" id="pjPause">${t("Pause")}</button>`}<button class="mini" id="pjRemove" title="${t("Forget the coordinator set-up; the sessions stay")}">×</button></div>
+      ${c ? `<a class="btnlink primary" href="${hrefOf("job", c.id, "")}">${t("Open the conversation")}</a>` : ""}<button class="mini" id="pjEdit">${t("Settings")}</button>${r.paused ? `<button class="mini primary" id="pjResume">${t("Resume")}</button>` : `<button class="mini" id="pjPause">${t("Pause")}</button>`}<button class="mini" id="pjRemove" title="${t("Forget the coordinator set-up; the sessions stay")}">×</button></div>
     ${r.paused ? `<div class="hint warn">⏸ ${t("Paused")}: ${esc(t(r.paused))}. ${t("Nothing is started or sent, and reports wait, until you resume.")}</div>` : ""}
-    ${c?.last ? `<div class="clast ev assistant">${md(c.last)}</div>` : `<div class="empty">${t("the coordinator has not said anything yet")}</div>`}
-    <form id="coordForm"><textarea id="coordIn" rows="2" placeholder="${t("Tell the project what you want…")}" ${st === "gone" ? "disabled" : ""}></textarea><button class="primary" ${st === "gone" ? "disabled" : ""}>${t("Send")}</button></form>
+    ${c?.last ? `<a class="clast2 ${asks ? "need" : ""}" href="${hrefOf("job", c.id, "")}">${esc(((c.last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || c.last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 260))}</a>` : `<div class="empty">${t("the coordinator has not said anything yet")}</div>`}
     ${rows ? `<div class="threads"><div class="th">${t("Threads")}</div>${rows}</div>` : ""}</div>`;
 }
 function openPjDlg(pj, rec) {
@@ -812,7 +858,7 @@ function renderDash() {
   const cx = cxAll.filter(unp), tmuxShown = data.tmux.filter((s) => !cxLinked(s)).filter(mine);
   const running = [...working, ...cx.filter((c) => cxState(c) === "working")];
   const projHead = pj ? `<div class="projhead"><a class="pback" href="#">‹ ${t("All projects")}</a><div class="prow"><h1>${esc(pjRec(pj)?.name || projName(pj.cwd))}</h1>${hostChip(pj.node)}<span class="ppath">${esc(short(pj.cwd))}</span><span class="spacer"></span>` +
-    `${working.length ? `<button id="projStop" class="danger">${t("Stop all ({n})", { n: working.length })}</button>` : ""}<button id="projNew" class="primary">＋ ${t("New session here")}</button></div>${projMem.key === `${pj.node}|${pj.cwd}` ? projMem.html : ""}${coordBlock(pj)}</div>` : "";
+    `<button id="projNew" class="primary">＋ ${t("New session here")}</button></div>${projMem.key === `${pj.node}|${pj.cwd}` ? projMem.html : ""}${coordBlock(pj)}${working.length ? `<div class="pstop"><button id="projStop" class="mini">${t("Stop the {n} running sessions of this project", { n: working.length })}</button></div>` : ""}</div>` : "";
   const pinnedHtml = (pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "");
   const top = pinnedHtml + section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
     + section(t("Running"), running, anyCard);
@@ -992,7 +1038,8 @@ function setTab(tab, byUser) {
   $("#panes").classList.toggle("split", tab === "split"); $("#panes").classList.toggle("pjsplit", tab === "pj");
   $("#peer").hidden = tab !== "pj"; if (tab !== "pj") peerClose(); $("#threadBar")._html = ""; renderThreadBar();
   $("#chat").hidden = !showChat; $("#term").hidden = !showTerm; $("#changes").hidden = tab !== "changes";
-  $("#keys").hidden = !cur.target || tab === "changes" || tab === "chat";
+  $("#keys").hidden = !cur.target || tab === "changes" || tab === "chat" || tab === "pj";
+  if (cur.kind === "job") $("#input").placeholder = tab === "pj" ? t("Message to {n}…", { n: cur.title }) : t(wide() ? "Message…  (Enter send · Shift+Enter newline)" : "Message…");
   $("#composer").hidden = tab === "changes";
   if (showChat && !cur.tailWs) openChat();
   setTimeout(navBuild, 0);

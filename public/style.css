@@ -600,3 +600,20 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 .chip.tomerge { background: #1d2b22; color: var(--ok); }
 .pjc2 { color: var(--dim); font-size: 13px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .pjc2.need { color: var(--warn); }
+
+/* Threads view: column widths, a collapsed thread, the coordinator's message box under its own column */
+#session.pjmode #composer, #session.pjmode #attachRow { width: var(--coordw, 100%); }
+#peer.col { align-items: center; } #peer.col #peerHead { flex-direction: column; padding: 8px 4px; border-bottom: 0; gap: 10px; } #peer.col #peerBody { display: none; }
+#peerHead button.icon { padding: 2px 7px; font-size: 14px; line-height: 1.2; }
+.prail { writing-mode: vertical-rl; font-size: 12.5px; color: var(--dim); display: inline-flex; align-items: center; gap: 6px; } .prail i { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); opacity: .5; }
+.prail.working i { background: var(--accent2); opacity: 1; } .prail.asking i { background: var(--warn); opacity: 1; }
+/* mini chat: turns, what runs now, back to the latest */
+.mc-sep { align-self: center; color: var(--dim); font-size: 11px; border-top: 1px solid var(--line); width: 100%; text-align: center; padding-top: 4px; margin-top: 8px; }
+.mc-status { display: flex; align-items: center; gap: 8px; color: var(--dim); font: 12px/1.4 var(--mono); margin-top: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mc-spin { width: 10px; height: 10px; border: 2px solid var(--line); border-top-color: var(--accent2); border-radius: 50%; animation: mc-rot .8s linear infinite; flex: none; }
+@keyframes mc-rot { to { transform: rotate(360deg); } }
+.mc-jump { align-self: flex-end; margin: -34px 4px 4px 0; position: relative; z-index: 1; background: var(--accent2); color: #08121f; border: none; font-size: 12px; padding: 3px 10px; }
+/* project page: the coordinator in two lines, the way into its conversation, a quiet stop button */
+.clast2 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 8px 0 4px; color: var(--dim); font-size: 13.5px; text-decoration: none; overflow-wrap: anywhere; } .clast2.need { color: var(--warn); }
+a.btnlink { display: inline-block; padding: 4px 12px; border-radius: 8px; font-size: 13px; text-decoration: none; } a.btnlink.primary { background: var(--accent); color: #1a0f0a; font-weight: 600; }
+.pstop { margin-top: 8px; text-align: right; } .pstop button { color: var(--bad); }
