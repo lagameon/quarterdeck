@@ -1,6 +1,6 @@
 # Quarterdeck
 
-**The no-wrapper, no-relay remote for Claude Code.** Your own sessions, on your own machines, reachable only inside your **Tailscale** tailnet — from a phone, an iPad or another laptop.
+**A self-hosted, no-wrapper, no-relay remote for your coding agents.** It works with Claude Code and Codex: your own sessions, on your own machines, reachable only inside your **Tailscale** tailnet — from a phone, an iPad or another laptop.
 
 <p align="center"><img src="docs/img/demo.gif" width="300" alt="A reply typed out live in the Chat view, then a question answered with one tap"></p>
 
