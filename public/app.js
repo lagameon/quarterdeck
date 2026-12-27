@@ -431,13 +431,13 @@ function renderPeer() {
   peerLayout();
   if (peerCollapsed()) {                                      // a narrow rail: which thread, its state, and the way back
     peer.chat?.close(); peer.chat = null; peer.key = ""; $("#peerBody").innerHTML = "";
-    const html = `<button class="icon" id="peerExp" title="${t("Show the thread")}">«</button>${x ? `<span class="prail ${x.state}"><i></i>${esc(x.name)}</span>` : ""}`;
+    const html = `<button class="icon" id="peerExp" title="${t("Show the thread")}">«</button>${x ? `<span class="prail ${x.state}"><i></i>${esc(x.title || x.name)}</span>` : ""}`;
     if (peer.headSig !== html) { peer.headSig = html; head.innerHTML = html; head.querySelector("#peerExp").onclick = () => { store.set("peerCol", "0"); peer.headSig = ""; renderPeer(); }; }
     return;
   }
   if (!p || !x) { peerClose(); head.innerHTML = `<span class="dim">${t("this project has no threads yet")}</span>`; return; }
   const j = x.agent === "claude" ? findJob(x.id, x.node) : null;
-  const html = `<b>${esc(x.name)}</b>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate ${x.state}">${t(TSTATE[x.state] || x.state)}</span>${j ? ctxChip(j, false) : ""}${x.land?.ahead > 0 ? `<span class="tland">${t("to merge")}</span>` : ""}<span class="spacer"></span>${x.state === "asking" ? `<a class="chip blocked" href="${threadHref(x)}">${t("it asks you — open it")}</a>` : ""}<a class="mini-link" href="${threadHref(x)}">${t("Open")}</a><button class="icon" id="peerWBtn" title="${t("Narrower / wider")}">⇔</button><button class="icon" id="peerColBtn" title="${t("Hide the thread")}">»</button>`;
+  const html = `<b>${esc(x.title || x.name)}</b>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate ${x.state}">${t(TSTATE[x.state] || x.state)}</span>${j ? ctxChip(j, false) : ""}${x.land?.ahead > 0 ? `<span class="tland">${t("to merge")}</span>` : ""}<span class="spacer"></span>${x.state === "asking" ? `<a class="chip blocked" href="${threadHref(x)}">${t("it asks you — open it")}</a>` : ""}<a class="mini-link" href="${threadHref(x)}">${t("Open")}</a><button class="icon" id="peerWBtn" title="${t("Narrower / wider")}">⇔</button><button class="icon" id="peerColBtn" title="${t("Hide the thread")}">»</button>`;
   if (peer.headSig !== html) {
     peer.headSig = html; head.innerHTML = html;
     head.querySelector("#peerWBtn").onclick = () => { store.set("peerW", String(PEER_W[(PEER_W.indexOf(peerW()) + 1) % PEER_W.length])); peerLayout(); };
@@ -448,7 +448,7 @@ function renderPeer() {
   if (key === peer.key) return;
   peer.chat?.close(); peer.chat = null; peer.key = key;
   if (!ses) { $("#peerBody").innerHTML = `<div class="empty">${t(x.state === "starting" ? "starting…" : "nothing to show yet")}</div>`; return; }
-  peer.chat = miniChat($("#peerBody"), { node: x.node, q: ses.q, target: ses.target, name: x.name, composer: true, live: x.agent === "claude", limit: 160, scroller: null });
+  peer.chat = miniChat($("#peerBody"), { node: x.node, q: ses.q, target: ses.target, name: x.title || x.name, composer: true, live: x.agent === "claude", limit: 160, scroller: null });
   peer.chat.setBusy(x.state === "working");
 }
 function peerSelect(name) { const p = pjOfCur(); if (!p) return; store.set(`peer:${p.id}`, name); store.set("peerCol", "0"); $("#threadBar")._html = ""; renderThreadBar(); renderPeer(); }
@@ -461,7 +461,7 @@ function threadBarHtml() {
   const tab = (href, label, cls, on, mark, tn = "") => `<a class="tb ${cls} ${on ? "on" : ""} ${tn && tn === sel ? "sel" : ""}" href="${href}" ${tn ? `data-tn="${esc(tn)}"` : ""}><i></i>${esc(label)}${mark}</a>`;
   return `<a class="tbp" href="${projHref(p.roots[0].cwd, p.roots[0].node)}" title="${t("Open this project")}">${esc(p.name)}</a>` +
     (c ? tab(hrefOf("job", c.id, p.home), "◆ " + (findJob(c.id, p.home)?.name || t("Coordinator")), asks || c.state === "blocked" ? "asking" : c.state === "working" ? "working" : "idle", onCoord, "") : "") +
-    p.threads.filter((x) => x.state !== "gone" || mine(x)).map((x) => tab(threadHref(x), x.name, x.state, mine(x), x.land?.ahead > 0 ? `<b title="${t("to merge")}">↑</b>` : "", x.name)).join("");
+    p.threads.filter((x) => x.state !== "gone" || mine(x)).map((x) => tab(threadHref(x), x.title || x.name, x.state, mine(x), x.land?.ahead > 0 ? `<b title="${t("to merge")}">↑</b>` : "", x.name)).join("");
 }
 function renderThreadBar() {
   const el = $("#threadBar"); if (!el) return; const html = threadBarHtml();
@@ -510,7 +510,7 @@ function coordBlock(pj) {
   const c = r.coordinator, st = !c ? "gone" : c.state, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || "");
   const rows = r.threads.map((x) => {
     const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
-    return `<div class="trow ${x.state}"><a class="tname" href="${threadHref(x)}">${esc(x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}</span>` +
+    return `<div class="trow ${x.state}"><a class="tname" href="${threadHref(x)}"${x.title ? ` title="${esc(x.name)}"` : ""}>${esc(x.title || x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}</span>` +
       `<span class="tnote">${stuck ? `<a href="${hrefOf("tmux", x.tmux, x.node)}">${t("may be waiting in its terminal (a folder Codex has not seen asks to be trusted)")}</a>` : esc(x.note || "")}</span>` +
       (land && land.ahead > 0 ? `<span class="tland">${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</span><button class="mini primary" data-land="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") + `</div>`;
   }).join("");
@@ -577,7 +577,7 @@ function renderSide() {
   const pjHtml = () => pjs.map((r) => {
     const c = r.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), live = r.threads.filter((x) => x.state !== "gone"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length;
     const rows = [c ? { href: hrefOf("job", c.id, r.home), name: "◆ " + (findJob(c.id, r.home)?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
-      ...live.map((x) => ({ href: threadHref(x), name: x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
+      ...live.map((x) => ({ href: threadHref(x), name: x.title || x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
       .filter((x) => !q || `${r.name} ${x.name} ${x.sub}`.toLowerCase().includes(q.toLowerCase()));
     if (!rows.length) return "";
     const k = `pj:${r.id}`, open = q || store.get(`grp:${k}`) !== "0" || rows.some((x) => x.href === here);
@@ -1417,7 +1417,7 @@ function addEvent(e) {
     if (ops.length) {
       det.className = "tool dispatch";
       const line = (o) => o.cmd === "send" ? `<span class="dq">→ <b>${esc(o.name)}</b></span> ${esc((o.text || "").slice(0, 220))}` : o.cmd === "start" ? `<span class="dq">＋ <b>${esc(o.name || "")}</b>${o.agent ? ` (${esc(o.agent)})` : ""}</span> ${esc((o.text || "").slice(0, 220))}`
-        : o.cmd === "read" ? `<span class="dq dim">${t("reads")} <b>${esc(o.name)}</b></span>` : o.cmd === "note" ? `<span class="dq dim">${t("notes")}</span> ${esc((o.text || "").slice(0, 160))}` : `<span class="dq dim">${t("looks at its threads")}</span>`;
+        : o.cmd === "read" ? `<span class="dq dim">${t("reads")} <b>${esc(o.name)}</b></span>` : o.cmd === "note" ? `<span class="dq dim">${t("notes")}</span> ${esc((o.text || "").slice(0, 160))}` : o.cmd === "rename" ? `<span class="dq dim">${t("renames")} <b>${esc(o.name)}</b></span> ${esc((o.text || "").slice(0, 80))}` : `<span class="dq dim">${t("looks at its threads")}</span>`;
       det.querySelector("summary").innerHTML = `<span class="dlines">${ops.map((o) => `<span class="dl">${line(o)}</span>`).join("")}</span><span class="st pending">…</span>`;
     }
     const pre = document.createElement("pre"); pre.textContent = e.input; det.appendChild(pre);

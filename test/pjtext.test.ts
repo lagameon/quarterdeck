@@ -51,3 +51,8 @@ E`;
 test("a word that merely equals the function's name inside other text is not a call", () => {
   expect(parseQdOps(`Q(){ bun scripts/qd -p a1 "$@"; }; echo "ask Q send nothing"`)).toEqual([]);
 });
+
+test("rename is a command, and a redirect after it is not part of the name", () => {
+  const ops = parseQdOps(`"/usr/bin/bun" "/home/u/quarterdeck/scripts/qd" --port 7690 -p abc123 rename worker "W1 tests" 2>&1`);
+  expect(ops).toEqual([{ cmd: "rename", name: "worker", text: "W1 tests" }]);
+});

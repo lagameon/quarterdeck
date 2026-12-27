@@ -1553,7 +1553,9 @@ function pjView() {
     return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p.id).count(), tripsMax: PJ_TRIPS_PER_HOUR,
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap);
-        return { name: t.name, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: threadState(t, j, c), note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
+        const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
+        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: threadState(t, j, c), note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
@@ -1616,11 +1618,23 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   if (cmd === "threads") {
     if (!p.threads.length) return "(no threads yet)";
     return p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap), st = threadState(t, j, c); const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
-      return `${t.name}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
+      return `${t.name}${j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? ` ("${j.name}")` : ""}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
   }
   if (cmd === "note") { const text = rest.join(" ").trim().slice(0, 500); if (!text) return "usage: note \"text\""; p.notes.push(text); if (p.notes.length > 200) p.notes.shift(); pjSave(); return "noted"; }
   if (cmd === "read") { const t = find(rest[0] || ""); if (!t) return "no such thread — see: threads"; const tx = await threadLast(t, snap); return tx.length ? tx.map((x) => x.slice(0, 2000)).join("\n---\n") : "(nothing written yet)"; }
-  if (cmd !== "start" && cmd !== "send") return 'commands: threads | start --agent claude|codex --name <short-name> [--on <machine>] "task" | send <name> "message" | read <name> | note "text"';
+  if (cmd === "rename") {                                    // the session's name as the user sees it in every list; the thread's handle stays
+    const who = rest[0] || "", title = rest.slice(1).join(" ").replace(/\s+/g, " ").trim().slice(0, 60);
+    const t = find(who), self = /^(coordinator|me|self)$/i.test(who);
+    if ((!t && !self) || !title) return 'usage: rename <thread-name>|coordinator "New name" — the name shown to the user; you keep addressing the thread by its short name';
+    if (title.startsWith("/")) return "a name cannot begin with /";
+    if (t && t.agent !== "claude") return `${t.name} is a Codex thread; Codex sessions have no name to change`;
+    if (t && threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)) === "gone") return `${t.name} is closed`;
+    try { const r = await machine(t ? t.node : "", "/api/send", { target: `job:${t ? t.id : p.coordinator!.id}`, text: `/rename ${title}` }); if (r.stuck) return "NOT renamed: the text stayed in its input box"; }
+    catch (e: any) { return `could not rename: ${e?.message || e}`; }
+    console.log(`[project] ${p.name}: rename ${t ? t.name : "coordinator"} → ${title}`);
+    return `${t ? t.name : "this conversation"} is now shown as "${title}"${t ? `. Keep using "${t.name}" with send and read.` : ""}`;
+  }
+  if (cmd !== "start" && cmd !== "send") return 'commands: threads | rename <name>|coordinator "New name" | start --agent claude|codex --name <short-name> [--on <machine>] "task" | send <name> "message" | read <name> | note "text"';
   if (p.paused) return `The project is paused (${p.paused}). Nothing was sent. Tell the user; they resume it in Quarterdeck.`;
   if (!limiterOf(p.id).hit()) { p.paused = `more than ${PJ_TRIPS_PER_HOUR} round trips in an hour`; pjSave(); return `Limit reached: the project is now paused (${p.paused}). Tell the user.`; }
   if (cmd === "send") {

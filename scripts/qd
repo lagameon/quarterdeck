@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // qd — a project coordinator's handle on its threads (see README, "Projects with a coordinator").
 // It only passes its arguments to the Quarterdeck on this machine and prints the answer.
-//   qd --port 7690 -p <project> threads | start --agent claude|codex --name <n> [--on <machine>] "task" | send <n> "msg" | read <n> | note "text"
+//   qd --port 7690 -p <project> threads | start --agent claude|codex --name <n> [--on <machine>] "task" | send <n> "msg" | read <n> | note "text" | rename <n>|coordinator "New name"
 const a = process.argv.slice(2); let port = process.env.QUARTERDECK_PORT || "7690", project = "";
 while (a.length && (a[0] === "--port" || a[0] === "-p")) { const k = a.shift(), v = a.shift() || ""; if (k === "--port") port = v; else project = v; }
 try {

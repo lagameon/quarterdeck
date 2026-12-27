@@ -63,6 +63,7 @@ export function coordinatorPrompt(p: Project, qd: string, label: (node: string) 
   ${qd} send <name> "message"                              more instructions for an existing thread
   ${qd} read <name>                                        a thread's latest messages
   ${qd} note "text"                                        add a line to the project notes (every new thread is given them)
+  ${qd} rename <name>|coordinator "New name"               change what a thread, or this conversation, is called in the user's lists
 
 ${many ? `The project is on these machines: ${machineList(p, label)}. A thread runs on one of them; choose with --on (default: ${label(p.roots[0].node)}).\n\n` : ""}Rules:
 - A new, separate piece of work gets a new thread. Work that belongs to what an existing thread is doing goes to that thread with "send" — look at "threads" first.
@@ -88,6 +89,7 @@ export function adoptPrompt(p: Project, qd: string, label: (node: string) => str
   ${qd} start --agent claude|codex --name <short-name>${p.roots.length > 1 ? " --on <machine>" : ""} "task"
                                                            start a new thread (at most ${p.maxThreads} in all)
   ${qd} note "text"                                        add a line to the project notes (new threads are given them)
+  ${qd} rename <name>|coordinator "New name"               change what a thread, or this conversation, is called in the user's lists
 
 From now on:
 - When a thread stops, a message beginning with "[report from thread …]" arrives here by itself with its last words. Do not poll for it.

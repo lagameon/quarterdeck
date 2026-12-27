@@ -229,7 +229,7 @@ The page follows the project: in the coordinator's conversation a thread's repor
 
 What Quarterdeck adds is the plumbing, not the judgement:
 
-- **`scripts/qd`** — the coordinator's only tool: `threads`, `start --agent claude|codex --name <n> [--on <machine>] "task"`, `send <n> "…"`, `read <n>`, `note "…"`. It talks to the Quarterdeck on the same machine.
+- **`scripts/qd`** — the coordinator's only tool: `threads`, `start --agent claude|codex --name <n> [--on <machine>] "task"`, `send <n> "…"`, `read <n>`, `note "…"`, `rename <n>|coordinator "New name"` (what a session is called in your lists; rename a thread's session yourself and the project shows the new name too — the short name stays the coordinator's handle). It talks to the Quarterdeck on the same machine.
 - **Reports** — when a thread stops, its last message is sent into the coordinator's conversation. The coordinator sees reports, not every step.
 - **Who answers what** — a thread's menu or permission prompt goes to you as always. A question a thread writes as text goes to the coordinator, which answers the obvious ones and brings real decisions to you.
 - **Merging is your click.** A Claude Code thread works on a branch of its own; the project page shows what it would merge and a *Merge* button (`git merge` in the folder; on a conflict the folder is left as it was). A Codex thread writes straight into the folder.
