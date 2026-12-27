@@ -41,8 +41,9 @@ def wire(page, state):
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     page.route("**/api/**", api)
     def tail(ws):
-        ws.send(json.dumps({"t": "events", "evs": F.CHAT if not state.get("short") else F.CHAT[:1], "initial": True, "truncated": False}))
-        if state.get("menu"): ws.send(json.dumps({"t": "menu", "menu": F.MENU}))
+        chat = F.COORD_CHAT if "c0de0001" in ws.url else F.CHAT          # the coordinator's conversation; any other session shows the webhook fix
+        ws.send(json.dumps({"t": "events", "evs": chat if not state.get("short") else chat[:1], "initial": True, "truncated": False}))
+        if state.get("menu") and "c0de0001" not in ws.url: ws.send(json.dumps({"t": "menu", "menu": F.MENU}))
         state["tail"] = ws
         ws.on_message(lambda m: None)
     page.route_web_socket("**/ws/tail**", tail)
@@ -81,6 +82,12 @@ def main():
             # 6. new session: project picker + the memory the session will load, phone
             ctx, pg = page_for(b, 390, 844, 3, {}); pg.goto(BASE); pg.wait_for_timeout(1800); pg.click("#newBtn"); pg.wait_for_timeout(1500)
             pg.screenshot(path=str(OUT / "new-session-phone.png")); ctx.close()
+            # 6b. a coordinated project: the coordinator with one of its threads beside it (desktop), and its conversation on a phone
+            ctx, pg = page_for(b, 1440, 900, 2, {}); pg.goto(BASE); pg.wait_for_timeout(1500); pg.goto(BASE + "/#/job/c0de0001"); pg.wait_for_timeout(3000)
+            pg.screenshot(path=str(OUT / "project-desktop.png")); ctx.close()
+            ctx, pg = page_for(b, 390, 844, 3, {}); pg.goto(BASE); pg.wait_for_timeout(1500); pg.goto(BASE + "/#/job/c0de0001"); pg.wait_for_timeout(2500)
+            pg.evaluate("document.getElementById('chat').scrollTop = 0"); pg.evaluate("document.querySelector('.ev.report')?.scrollIntoView({block: 'center'})"); pg.wait_for_timeout(400)
+            pg.screenshot(path=str(OUT / "project-phone.png")); ctx.close()
             # 7. GIF: a reply being typed out in the chat, then a question answered with one tap
             st = {}; ctx, pg = page_for(b, 390, 780, 1, st); pg.goto(BASE + "/#/job/a41c07e2"); pg.wait_for_timeout(1500)
             pg.click('#tabs .tab[data-tab=chat]'); pg.wait_for_timeout(1500)

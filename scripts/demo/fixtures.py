@@ -11,8 +11,8 @@ def job(id, name, state, detail, cwd, mins, needs=None, output=None, phase=None,
             "profile": profile, "phase": phase or ("working" if state == "working" else "idle"), "activityAt": NOW - mins * 60_000}
 def transcript(id, title, prompt, cwd, mins):
     return {"kind": "transcript", "sessionId": f"{id}-0000-4000-8000-000000000000", "title": title, "cwd": cwd, "lastPrompt": prompt, "mtime": NOW - mins * 60_000, "size": 180000, "project": "p"}
-def machine(node, label, disk, load, cpus, mem=None, gpu=None, claude="2.1.332"):
-    return {"node": {"id": node, "label": label}, "quarterdeck": {"version": "0.2.0", "build": "demo00000000", "protocol": 2, "startedAt": NOW - 86400_000},
+def machine(node, label, disk, load, cpus, mem=None, gpu=None, claude="2.1.358"):
+    return {"node": {"id": node, "label": label}, "codex": {"version": "0.180.0", "install": "npm", "latest": "0.180.0"}, "quarterdeck": {"version": "0.5.0", "build": "demo00000000", "protocol": 2, "startedAt": NOW - 86400_000},
             "health": {"at": NOW, "hostname": label, "platform": "x", "cpus": cpus, "load1": load, "uptimeS": 400000,
                        "disk": {"path": H, "freePct": disk, "freeGB": round(disk * 9.3, 1), "totalGB": 930, "low": disk < 10},
                        "mem": {"usedPct": mem if mem is not None else -1, "totalGB": 64}, "gpu": gpu or [], "claudeVersion": claude}}
@@ -35,7 +35,23 @@ LAPTOP_JOBS = [job("51de0a11", "search indexing speedup", "working", "profiling 
 GPU_JOBS = [job("9f00d1e5", "nightly eval sweep", "working", "run 37 of 120 · best so far 0.812", "/home/alex/eval", 0, phase="working", tempo="active"),
             job("e7a11ed0", "dataset dedup", "done", "removed 3.1% near-duplicates", "/home/alex/data", 800, output="Deduplicated: 3.1% near-duplicates removed, report in out/dedup.md.")]
 
-SESSIONS = {"jobs": LOCAL_JOBS, "transcripts": [transcript("11aa22bb", "release checklist", "walk me through the release checklist", f"{H}/code/shop-api", 75),
+# A coordinated project: one conversation (the coordinator) that hands work to threads — Claude Code and Codex, on two machines.
+COORD = job("c0de0001", "Release 3.9 · coordinator", "done", "webhooks fix ready to merge; tests thread running; load test on the GPU box", f"{H}/code/shop-api", 1, phase="idle")
+COORD["ctx"] = {"used": 118000, "limit": 367000, "compactions": 1}
+T_WEB = job("7e5d0001", "Release 3.9 · webhooks", "done", "duplicate delivery fixed; 3 tests pass; committed on its branch", f"{H}/code/shop-api", 6, phase="idle",
+            output="The duplicate is fixed and covered by three tests. Committed as 4c1e9aa on worktree-webhooks.")
+T_WEB["wt"] = {"path": f"{H}/code/shop-api/.claude/worktrees/webhooks", "branch": "worktree-webhooks", "origin": f"{H}/code/shop-api"}; T_WEB["ctx"] = {"used": 301000, "limit": 367000, "compactions": 2}
+T_LOAD = job("9a1d0002", "Release 3.9 · load-test", "working", "replaying 40k recorded events against the new handler", "/home/alex/shop-api", 0, phase="working", tempo="active")
+LOCAL_JOBS += [COORD, T_WEB]; GPU_JOBS.insert(0, T_LOAD)
+CODEX = [{"kind": "codex", "id": "01a2b3c4-0000-7000-8000-00000000c0de", "title": "Write regression tests for the webhook handler", "cwd": f"{H}/code/shop-api", "mtime": NOW - 40_000, "state": "working", "version": "0.180.0", "tmux": "cx-7f3a"}]
+PROJECT = {"id": "5e1ec7", "name": "Release 3.9", "instructions": "Node 22, TypeScript. Tests with vitest. Nothing ships on a Friday.", "roots": [{"node": "", "cwd": f"{H}/code/shop-api"}, {"node": "gpu", "cwd": "/home/alex/shop-api"}],
+           "maxThreads": 4, "paused": "", "notes": 2, "trips": 7, "tripsMax": 40,
+           "coordinator": {"id": "c0de0001", "state": "done", "last": "The webhooks fix is **ready to merge**: the duplicate delivery is gone and three tests cover it. `tests` (Codex) is writing the regression suite, and `load-test` is replaying 40k recorded events on the GPU box.\n\nNEEDS YOU: the fix changes the idempotency window from 60 seconds to 72 hours, which means about 2 GB more in the cache. Keep 72 hours, or use 24?"},
+           "threads": [{"name": "webhooks", "agent": "claude", "node": "", "id": "7e5d0001", "state": "idle", "note": "duplicate delivery fixed; 3 tests pass; committed on its branch", "at": NOW - 3600_000,
+                        "land": {"branch": "worktree-webhooks", "root": f"{H}/code/shop-api", "ahead": 2, "stat": "3 files changed, 41 insertions(+), 9 deletions(-)", "uncommitted": 0, "head": "4c1e9aa"}},
+                       {"name": "tests", "agent": "codex", "node": "", "tmux": "cx-7f3a", "codexId": "01a2b3c4-0000-7000-8000-00000000c0de", "state": "working", "note": "", "at": NOW - 900_000, "land": None},
+                       {"name": "load-test", "agent": "claude", "node": "gpu", "id": "9a1d0002", "state": "working", "note": "replaying 40k recorded events against the new handler", "at": NOW - 600_000, "land": None}]}
+SESSIONS = {"codex": CODEX, "projects": [PROJECT], "marks": {"pinned": {}, "handled": {":c0ffee12": NOW + 1, ":d15ea5e0": NOW + 1, ":0b5e55ed": NOW + 1}}, "handoffs": {}, "jobs": LOCAL_JOBS, "transcripts": [transcript("11aa22bb", "release checklist", "walk me through the release checklist", f"{H}/code/shop-api", 75),
                                                transcript("33cc44dd", "why is CI slow", "why did CI go from 6 to 14 minutes?", f"{H}/code/shop-web", 400)],
             "tmux": [{"kind": "tmux", "name": "dev", "windows": 3, "attached": 1, "activity": NOW - 240_000, "path": f"{H}/code/shop-web", "command": "zsh"}],
             "cwds": [f"{H}/code/shop-api", f"{H}/code/shop-web"], "ptys": [], "accounts": ACCOUNTS, "machine": machine("desk", "Desk", 41.5, 2.3, 12),
@@ -102,3 +118,21 @@ TERMINAL = ("\x1b[2J\x1b[H\x1b[38;5;208m●\x1b[0m The duplicate is fixed and co
             "   2. Raise to 5\r\n      adds 5 min and 30 min — covers a deploy\r\n"
             "   3. Leave as it is\r\n      3 attempts, no backoff\r\n\r\n"
             "\x1b[2m Enter to select · ↑/↓ to navigate · Esc to cancel\x1b[0m\r\n")
+
+# The coordinator's conversation: a request, threads started and instructed with qd, a report, what needs the user.
+QD = '\"/usr/local/bin/bun\" \"/Users/alex/quarterdeck/scripts/qd\" --port 7690 -p 5e1ec7'
+def qd(cmd): return "{\n \"command\": \"" + QD + " " + cmd.replace('"', '\\"') + "\"\n}"
+COORD_CHAT = [
+    ev("user", 201, 62, text="Release 3.9 has one blocker: the Stripe webhook handler sometimes processes an event twice. Get it fixed and covered by tests, and check the fix under load before we ship. Use Codex for the tests."),
+    ev("tool", 202, 61, name="Bash", summary="qd start webhooks", input=qd('start --agent claude --name webhooks "Find out why the Stripe webhook handler processes some events twice and fix it. Keep the change small; add the tests that prove it."'), toolId="q1"),
+    ev("result", 203, 61, toolId="q1", text="started webhooks [claude on Desk]. A report arrives here when it stops.", isError=False),
+    ev("tool", 204, 61, name="Bash", summary="qd start tests", input=qd('start --agent codex --name tests "Write a regression suite for the webhook handler: one delivery, a repeated delivery, two at the same time, a delivery after a restart."'), toolId="q2"),
+    ev("result", 205, 61, toolId="q2", text="started tests [codex on Desk]. A report arrives here when it stops.", isError=False),
+    ev("assistant", 206, 60, text="Two threads are on it: `webhooks` (Claude) is finding and fixing the duplicate, `tests` (Codex) is writing the regression suite. I'll start the load test once there is a fix to test."),
+    ev("user", 207, 9, text="[report from thread webhooks (claude)] It has stopped. Its last message:\nThe duplicate is fixed and covered by three tests.\n\nThe handler marked an event as seen **after** doing the work, and only for 60 seconds, so a second delivery during a slow run went through. It now marks first and keeps the mark for 72 hours. Committed as `4c1e9aa` on `worktree-webhooks`; nothing is merged."),
+    ev("tool", 208, 8, name="Bash", summary="qd start load-test", input=qd('start --agent claude --name load-test --on "GPU box" "Replay the 40k recorded webhook events against the handler on branch worktree-webhooks and report duplicates, errors and p95 latency."'), toolId="q3"),
+    ev("result", 209, 8, toolId="q3", text="started load-test [claude on GPU box]. A report arrives here when it stops.", isError=False),
+    ev("tool", 210, 8, name="Bash", summary="qd send tests", input=qd('send tests "The fix is on branch worktree-webhooks (4c1e9aa): events are now marked before processing and for 72 hours. Run your suite against that branch."'), toolId="q4"),
+    ev("result", 211, 8, toolId="q4", text="sent to tests", isError=False),
+    ev("assistant", 212, 7, text="The webhooks fix is **ready to merge**: the duplicate delivery is gone and three tests cover it. `tests` (Codex) is writing the regression suite, and `load-test` is replaying 40k recorded events on the GPU box.\n\nNEEDS YOU: the fix changes the idempotency window from 60 seconds to 72 hours, which means about 2 GB more in the cache. Keep 72 hours, or use 24?"),
+]
