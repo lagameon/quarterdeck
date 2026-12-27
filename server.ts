@@ -1405,6 +1405,8 @@ function watchJobs() {
     if (st === prev) continue;
     if (j.name === SELF_NAME) continue;                        // the self-check's throw-away session is nobody's news
     if (st === "done" && pj.projects.some((p) => (!node && p.coordinator?.id === j.id) || p.threads.some((t) => t.agent === "claude" && t.id === j.id && t.node === (node?.id || "")))) continue;
+    // …and the same for a project that lives on another machine (its own server tells its coordinator; pjNodeWatch pushes when that one asks for the user)
+    if (st === "done" && node && (nodeState.get(node.id)?.data?.projects || []).some((p: any) => p.coordinator?.id === j.id || (p.threads || []).some((t: any) => t.agent === "claude" && t.id === j.id && !t.node))) continue;
     // A plug-in may take over the notification for its own sessions (e.g. a private Q&A answer: no text on the lock screen).
     if (!node && plugins.some((pl) => { try { return pl.onSessionChange?.(j, st, prev, { url, key }) === true; } catch (e: any) { console.warn(`[plugin] ${pl.name}: ${e?.message || e}`); return false; } })) continue;
     const hide = !!notifyConf().hideBody; // optional lock-screen privacy for all sessions
@@ -1556,8 +1558,17 @@ function pjView() {
   });
 }
 // Every 3 s: tell coordinators about threads that stopped, keep merge information fresh, notice a coordinator that asks for the user.
+// Projects on other machines: their own server runs them; from here only one thing is done — the push when a coordinator asks for the user.
+const pjNodeSaid = new Map<string, string>();
+function pjNodeWatch() {
+  for (const n of FLEET.nodes) for (const p of (nodeState.get(n.id)?.data?.projects || []) as any[]) {
+    const key = `${n.id}/${p.id}`, text = String(p.coordinator?.last || ""), had = pjNodeSaid.get(key); pjNodeSaid.set(key, text);
+    if (had !== undefined && text && text !== had && needsUser(text)) sendAll({ title: `⚑ [${n.label}] ${p.name}`, body: (text.split(/NEEDS YOU:\**/)[1] || text).trim().slice(0, 180), url: `/#/job/${p.coordinator.id}/${n.id}`, tag: `pj:${key}` });
+  }
+}
 let pjBusy = false;
 async function pjTick() {
+  try { pjNodeWatch(); } catch {}
   if (pjBusy || !pj.projects.length) return; pjBusy = true;
   try {
     if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { pjCodexLocal = listCodex((await listTmux()).map((x) => x.name)); } catch {} }

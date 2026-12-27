@@ -17,6 +17,13 @@ See every session, read it as a chat while the reply is being written, jump into
 <img src="docs/img/new-session-phone.png" width="230" alt="Phone: pick a project and see the memory the session will load">
 </p>
 
+And when one conversation is not enough: give a project a **coordinator** that hands the work to threads — Claude Code and Codex, on any of your machines — and comes back to you with what it needs.
+
+| | |
+|---|---|
+| ![A coordinated project: the coordinator's conversation with one of its threads beside it](docs/img/project-desktop.png) | <img src="docs/img/project-phone.png" width="230" alt="Phone: a thread's report as a card in the coordinator's conversation"> |
+| The coordinator, with one of its threads beside it | A thread's report, on a phone |
+
 ## How it differs
 
 Most remotes for coding agents wrap the agent in their own launcher and sync through a relay server. Quarterdeck does neither:
@@ -30,7 +37,7 @@ Most remotes for coding agents wrap the agent in their own launcher and sync thr
 
 What it is not: a replacement for Claude Code's own [Remote Control](https://code.claude.com/docs/en/remote-control) and [cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web) — if your work can run in the cloud, or one machine under Remote Control is enough, use those. Quarterdeck is for work that has to stay on your own machines: hardware on a desk, a GPU box, several machines and accounts on one page, every background session without connecting each one, and no vendor's or project's server holding the conversation. The full experience (buttons for questions, live typing, changes) is for Claude Code; Codex gets its conversation and a terminal, [other agents](#other-agents) the terminal and notifications. And it has no native app. A longer comparison is on the [project page](https://lagameon.github.io/quarterdeck/compare.html).
 
-> Not affiliated with Anthropic. Quarterdeck reads Claude Code's local files and drives its CLI; those are not stable public interfaces (see [Limitations](#limitations)).
+> Not affiliated with Anthropic or OpenAI. Quarterdeck runs the unmodified `claude` and `codex` programs you installed and signed in to yourself; it never sees your login, never calls either company's API, and is meant for one person on their own machines. It reads the files those programs write locally and drives their terminals; those are not stable public interfaces (see [Limitations](#limitations)).
 
 ## Features
 
@@ -218,7 +225,7 @@ A project page (↗ next to a project's name) can be given a **coordinator**: an
 
 A project can also be built around sessions that already exist: in *Add a coordinator*, pick one as the coordinator and tick the ones that become its threads. They keep running as they are; the coordinator is sent the rules as a message. And wherever you are — in the coordinator's conversation or in one of its threads — a bar across the top lists the others with their state, one tap away.
 
-The page follows the project: in the coordinator's conversation a thread's report is a card (its name, what happened, its last words; *Look inside* opens that thread's conversation right there, with a box to answer it), an instruction it gives is one line (*→ thread: …*), and a paragraph that begins *NEEDS YOU:* stands out. On a wide screen the *Threads* view puts one thread beside the coordinator — the bar across the top chooses which. The sidebar lists each coordinated project as a group of its own: coordinator, then threads, with what is running and what waits to be merged.
+The page follows the project: in the coordinator's conversation a thread's report is a card (its name, what happened, its last words; *Look inside* opens that thread's conversation right there, with a box to answer it), an instruction it gives is one line (*→ thread: …*), and a paragraph that begins *NEEDS YOU:* stands out. On a wide screen the *Threads* view puts one thread beside the coordinator — the bar across the top chooses which; the thread's side has three widths, folds away to a narrow rail, and says what the thread is running right now. On a phone, a swipe that starts at the edge of the screen moves between the coordinator and its threads. The sidebar lists each coordinated project as a group of its own: coordinator, then threads, with what is running and what waits to be merged.
 
 What Quarterdeck adds is the plumbing, not the judgement:
 
@@ -229,7 +236,7 @@ What Quarterdeck adds is the plumbing, not the judgement:
 - **Limits** — threads per project (default 4), and round trips per hour between coordinator and threads (`"projectTripsPerHour"`, default 40): over it the project pauses and you are told. *Pause* stops new starts, messages and reports at any time.
 - **Notifications** — a thread finishing is the coordinator's news, not yours; the coordinator's own turn ending is pushed only when it says *NEEDS YOU:*.
 
-The coordinator runs on the machine whose page you created it from (the hub); a project can list the same repository on other machines, and the coordinator chooses with `--on`. Known edges: Codex asks in its terminal before working in a folder it has not seen, so a Codex thread there waits until you have answered; and Claude Code refuses to close a session whose branch has commits that are on no remote.
+A project lives on the machine its coordinator runs on. Created from a folder on the hub, it can list the same repository on other machines, and the coordinator chooses with `--on`. Created from a folder on another machine (that machine's project page), it stays there: coordinator and threads run on that machine, its own Quarterdeck carries the reports, and the hub's page shows it like any other project and sends the push when its coordinator says *NEEDS YOU:*. Known edges: Codex asks in its terminal before working in a folder it has not seen, so a Codex thread there waits until you have answered; and Claude Code refuses to close a session whose branch has commits that are on no remote.
 
 ## Plug-ins
 

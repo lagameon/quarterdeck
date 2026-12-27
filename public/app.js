@@ -150,9 +150,11 @@ const findJob = (id, node) => data.jobs.find((x) => x.id === id && (x.node || ""
 function mergeFleet(loc, fl) {
   fleet = fl || { self: null, nodes: [] };
   const tag = (arr, node, offline) => (arr || []).map((x) => ({ ...x, node, offline }));
-  const out = { ...loc, jobs: tag(loc.jobs, "", false), transcripts: tag(loc.transcripts, "", false), tmux: tag(loc.tmux, "", false), codex: tag(loc.codex, "", false) };
+  const out = { ...loc, jobs: tag(loc.jobs, "", false), transcripts: tag(loc.transcripts, "", false), tmux: tag(loc.tmux, "", false), codex: tag(loc.codex, "", false), projects: (loc.projects || []).map((p) => ({ ...p, home: "" })) };
   for (const n of fleet.nodes) if (n.data) {
     out.jobs.push(...tag(n.data.jobs, n.id, !n.online)); out.transcripts.push(...tag(n.data.transcripts, n.id, !n.online)); out.tmux.push(...tag(n.data.tmux, n.id, !n.online)); out.codex.push(...tag(n.data.codex, n.id, !n.online));
+    // a project lives on the machine its coordinator runs on; seen from here, "this machine" in its record means that one
+    for (const p of n.data.projects || []) out.projects.push({ ...p, home: n.id, roots: p.roots.map((r) => ({ ...r, node: r.node || n.id })), threads: p.threads.map((x) => ({ ...x, node: x.node || n.id })) });
   }
   if (fleet.nodes.length) {
     const t = (x) => (typeof x === "number" ? x : Date.parse(x) || 0);
@@ -220,7 +222,7 @@ function notifyTransitions() {
     if (was && was !== st && (st === "blocked" || st === "done")) {
       const j = data.jobs.find((x) => `${x.node}:${x.id}` === id);
       // a thread finishing is its coordinator's news (it gets the report); the coordinator's own turn ending is news only when it asks for you
-      const pr = (data.projects || []).find((r) => (!j.node && r.coordinator?.id === j.id) || r.threads.some((x) => x.agent === "claude" && x.id === j.id && (x.node || "") === (j.node || "")));
+      const pr = (data.projects || []).find((r) => ((j.node || "") === r.home && r.coordinator?.id === j.id) || r.threads.some((x) => x.agent === "claude" && x.id === j.id && (x.node || "") === (j.node || "")));
       if (pr && st === "done" && !(pr.coordinator?.id === j.id && /(^|\n)\s*\**NEEDS YOU:/.test(pr.coordinator.last || ""))) continue;
       const msg = st === "blocked" ? `${t("needs you")}: ${needsText(j.needs) || j.detail}` : `${t("done")}: ${outText(j.output) || j.detail}`;
       // System notifications now come from the server (Web Push), so only an in-page toast here.
@@ -351,9 +353,9 @@ async function loadProjMem(p) {
   if (projMem.key === key && projNow()) renderDash();
 }
 // ───────────── the project a session belongs to ─────────────
-const pjOfCur = () => (cur ? (data.projects || []).find((r) => (cur.kind === "job" && !cur.node && r.coordinator?.id === cur.id) || r.threads.some((x) => threadIsCur(x))) : null);
+const pjOfCur = () => (cur ? (data.projects || []).find((r) => (cur.kind === "job" && (cur.node || "") === r.home && r.coordinator?.id === cur.id) || r.threads.some((x) => threadIsCur(x))) : null);
 const threadIsCur = (x) => !!cur && (x.node || "") === (cur.node || "") && ((cur.kind === "job" && x.agent !== "codex" && x.id === cur.id) || (cur.kind === "codex" && x.codexId === cur.id) || (cur.kind === "tmux" && x.tmux === cur.id));
-const curIsCoord = () => { const p = pjOfCur(); return !!p && cur.kind === "job" && !cur.node && p.coordinator?.id === cur.id; };
+const curIsCoord = () => { const p = pjOfCur(); return !!p && cur.kind === "job" && (cur.node || "") === p.home && p.coordinator?.id === cur.id; };
 const threadSession = (x) => (x.agent === "codex" ? (x.codexId ? { q: `codex=${encodeURIComponent(x.codexId)}`, target: x.tmux ? `tmux:${x.tmux}` : "" } : null)
   : (() => { const j = findJob(x.id, x.node); return j?.sessionId ? { q: `session=${encodeURIComponent(j.sessionId)}`, target: `job:${x.id}` } : null; })());
 
@@ -455,10 +457,10 @@ function threadBarHtml() {
   if (!cur) return "";
   const mine = threadIsCur, p = pjOfCur(); if (!p) return "";
   const sel = cur.tab === "pj" ? peerThread()?.name : "";
-  const c = p.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), onCoord = cur.kind === "job" && !cur.node && c?.id === cur.id;
+  const c = p.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), onCoord = cur.kind === "job" && (cur.node || "") === p.home && c?.id === cur.id;
   const tab = (href, label, cls, on, mark, tn = "") => `<a class="tb ${cls} ${on ? "on" : ""} ${tn && tn === sel ? "sel" : ""}" href="${href}" ${tn ? `data-tn="${esc(tn)}"` : ""}><i></i>${esc(label)}${mark}</a>`;
   return `<a class="tbp" href="${projHref(p.roots[0].cwd, p.roots[0].node)}" title="${t("Open this project")}">${esc(p.name)}</a>` +
-    (c ? tab(hrefOf("job", c.id, ""), "◆ " + (data.jobs.find((j) => !j.node && j.id === c.id)?.name || t("Coordinator")), asks || c.state === "blocked" ? "asking" : c.state === "working" ? "working" : "idle", onCoord, "") : "") +
+    (c ? tab(hrefOf("job", c.id, p.home), "◆ " + (findJob(c.id, p.home)?.name || t("Coordinator")), asks || c.state === "blocked" ? "asking" : c.state === "working" ? "working" : "idle", onCoord, "") : "") +
     p.threads.filter((x) => x.state !== "gone" || mine(x)).map((x) => tab(threadHref(x), x.name, x.state, mine(x), x.land?.ahead > 0 ? `<b title="${t("to merge")}">↑</b>` : "", x.name)).join("");
 }
 function renderThreadBar() {
@@ -504,7 +506,7 @@ function renderPjStrip(show) {
 }
 function coordBlock(pj) {
   const r = pjRec(pj);
-  if (!r) return pj.node ? "" : `<div class="coord none"><button id="pjCreate">＋ ${t("Add a coordinator")}</button><span class="dim">${t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.")}</span></div>`;
+  if (!r) return `<div class="coord none"><button id="pjCreate">＋ ${t("Add a coordinator")}</button><span class="dim">${t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.")}</span></div>`;
   const c = r.coordinator, st = !c ? "gone" : c.state, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || "");
   const rows = r.threads.map((x) => {
     const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
@@ -514,9 +516,9 @@ function coordBlock(pj) {
   }).join("");
   return `<div class="coord" data-id="${esc(r.id)}">
     <div class="chead"><b>${t("Coordinator")}</b><span class="chip ${st === "blocked" || asks ? "blocked" : st}">${t(st === "gone" ? "closed" : asks && st !== "working" ? "needs you" : stLabel(st))}</span><span class="dim">${t("{n} of {m} threads", { n: r.threads.filter((x) => x.state !== "gone").length, m: r.maxThreads })} · ${t("{n}/{m} round trips this hour", { n: r.trips, m: r.tripsMax })}</span><span class="spacer"></span>
-      ${c ? `<a class="btnlink primary" href="${hrefOf("job", c.id, "")}">${t("Open the conversation")}</a>` : ""}<button class="mini" id="pjEdit">${t("Settings")}</button>${r.paused ? `<button class="mini primary" id="pjResume">${t("Resume")}</button>` : `<button class="mini" id="pjPause">${t("Pause")}</button>`}<button class="mini" id="pjRemove" title="${t("Forget the coordinator set-up; the sessions stay")}">×</button></div>
+      ${c ? `<a class="btnlink primary" href="${hrefOf("job", c.id, r.home)}">${t("Open the conversation")}</a>` : ""}<button class="mini" id="pjEdit">${t("Settings")}</button>${r.paused ? `<button class="mini primary" id="pjResume">${t("Resume")}</button>` : `<button class="mini" id="pjPause">${t("Pause")}</button>`}<button class="mini" id="pjRemove" title="${t("Forget the coordinator set-up; the sessions stay")}">×</button></div>
     ${r.paused ? `<div class="hint warn">⏸ ${t("Paused")}: ${esc(t(r.paused))}. ${t("Nothing is started or sent, and reports wait, until you resume.")}</div>` : ""}
-    ${c?.last ? `<a class="clast2 ${asks ? "need" : ""}" href="${hrefOf("job", c.id, "")}">${esc(((c.last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || c.last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 260))}</a>` : `<div class="empty">${t("the coordinator has not said anything yet")}</div>`}
+    ${c?.last ? `<a class="clast2 ${asks ? "need" : ""}" href="${hrefOf("job", c.id, r.home)}">${esc(((c.last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || c.last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 260))}</a>` : `<div class="empty">${t("the coordinator has not said anything yet")}</div>`}
     ${rows ? `<div class="threads"><div class="th">${t("Threads")}</div>${rows}</div>` : ""}</div>`;
 }
 function openPjDlg(pj, rec) {
@@ -529,19 +531,20 @@ function openPjDlg(pj, rec) {
   $("#pjAdopt").hidden = !!rec;
   if (!rec) {
     const taken = new Set((data.projects || []).flatMap((x) => [x.coordinator?.id, ...x.threads.map((y) => y.id)]));
-    const cand = data.jobs.filter((j) => !j.node && j.cwd === pj.cwd && !taken.has(j.id));
+    const cand = data.jobs.filter((j) => (j.node || "") === (pj.node || "") && j.cwd === pj.cwd && !taken.has(j.id));
     $("#pjCoordPick").innerHTML = `<option value="">${t("Start a new session")}</option>` + cand.map((j) => `<option value="${esc(j.id)}">${esc(j.name)}</option>`).join("");
     const picks = () => { const c = $("#pjCoordPick").value; $("#pjThreadPick").innerHTML = cand.filter((j) => j.id !== c).map((j) => `<label class="tp"><input type="checkbox" data-tid="${esc(j.id)}"><span class="tpn">${esc(j.name)}</span><input class="tpname" data-tname="${esc(j.id)}" value="${esc(j.name.replace(/\s+/g, "-").slice(0, 24))}" title="${t("the short name the coordinator uses for it")}"></label>`).join("") || `<div class="empty">${t("no other sessions in this folder")}</div>`; $("#pjThreadsLabel").hidden = !cand.length; };
     $("#pjCoordPick").onchange = picks; picks();
   }
-  $("#pjDlg").dataset.cwd = pj.cwd; $("#pjDlg").dataset.id = rec?.id || ""; $("#pjDlg").showModal();
+  if (pj.node) $("#pjRootsRow").hidden = true;                 // a project on another machine stays on that machine
+  $("#pjDlg").dataset.cwd = pj.cwd; $("#pjDlg").dataset.node = pj.node || ""; $("#pjDlg").dataset.id = rec?.id || ""; $("#pjDlg").showModal();
 }
 $("#pjDlg").addEventListener("close", async () => {
   const d = $("#pjDlg"); if (d.returnValue !== "ok") return;
   const roots = $("#pjRoots").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(":"); return { node: l.slice(0, i).trim(), cwd: l.slice(i + 1).trim() }; });
   const body = { name: $("#pjName").value, instructions: $("#pjInstr").value, maxThreads: Number($("#pjMax").value) || 4, roots };
   if (!d.dataset.id) { body.coordinatorId = $("#pjCoordPick").value; body.threads = [...$("#pjThreadPick").querySelectorAll("[data-tid]:checked")].map((c) => ({ id: c.dataset.tid, name: $("#pjThreadPick").querySelector(`[data-tname="${c.dataset.tid}"]`).value })); body.maxThreads = Math.max(body.maxThreads, body.threads.length); }
-  try { await api("/api/project", d.dataset.id ? { op: "update", id: d.dataset.id, ...body } : { op: "create", cwd: d.dataset.cwd, ...body }); toast(t(d.dataset.id ? "saved" : "The coordinator is starting")); await poll(); }
+  try { await api(nb(d.dataset.node || "") + "/api/project", d.dataset.id ? { op: "update", id: d.dataset.id, ...body } : { op: "create", cwd: d.dataset.cwd, ...body }); toast(t(d.dataset.id ? "saved" : "The coordinator is starting")); await poll(); }
   catch (e) { toast(e.message, 8000); }
 });
 // Open/closed per group is remembered (shared by dashboard and sidebar); unset → the two most recent are open.
@@ -566,14 +569,14 @@ function finishedSection(all) {
 function renderSide() {
   const side = $("#side"); if (side.hidden) return;
   const q = $("#sideFilter").value.trim(); const here = location.hash;
-  const inPjHref = new Set((data.projects || []).flatMap((r) => [r.coordinator ? hrefOf("job", r.coordinator.id, "") : "", ...r.threads.map((x) => threadHref(x))]));
+  const inPjHref = new Set((data.projects || []).flatMap((r) => [r.coordinator ? hrefOf("job", r.coordinator.id, r.home) : "", ...r.threads.map((x) => threadHref(x))]));
   const items = allItems().filter((i) => match(i, q)).filter((i) => !inPjHref.has(i.href) || i.group === "Needs you" || i.group === "Pinned"); const fin = items.filter((i) => i.group === "Finished");
   let html = "", group = "";
   // sessions of a coordinated project are listed under their project (and still under "Needs you" when they do)
   const pjs = (data.projects || []);
   const pjHtml = () => pjs.map((r) => {
     const c = r.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), live = r.threads.filter((x) => x.state !== "gone"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length;
-    const rows = [c ? { href: hrefOf("job", c.id, ""), name: "◆ " + (findJob(c.id, "")?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
+    const rows = [c ? { href: hrefOf("job", c.id, r.home), name: "◆ " + (findJob(c.id, r.home)?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
       ...live.map((x) => ({ href: threadHref(x), name: x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
       .filter((x) => !q || `${r.name} ${x.name} ${x.sub}`.toLowerCase().includes(q.toLowerCase()));
     if (!rows.length) return "";
@@ -879,7 +882,7 @@ function renderDash() {
   $("#dash").querySelectorAll(".gopen").forEach((a) => a.addEventListener("click", (e) => e.stopPropagation()));
   if ($("#handleAll")) $("#handleAll").onclick = () => { const xs = [...rest, ...cx.filter((c) => cxState(c) === "done")].filter((x) => !isHandled(x)); if (confirm(t("Mark {n} finished sessions as handled?", { n: xs.length }))) setMark(xs.map((x) => ({ key: markKey(x), handled: true }))); };
   if (typed && $("#coordIn")) { const ci = $("#coordIn"); ci.value = typed.v; if (typed.f) { ci.focus(); try { ci.setSelectionRange(typed.a, typed.a); } catch {} } }
-  const rec = pj ? pjRec(pj) : null, pjOp = async (op, extra = {}) => { try { const r = await api("/api/project", { op, id: rec.id, ...extra }); await poll(); return r; } catch (e) { toast(e.message, 9000); return null; } };
+  const rec = pj ? pjRec(pj) : null, pjOp = async (op, extra = {}) => { try { const r = await api(nb(rec.home) + "/api/project", { op, id: rec.id, ...extra }); await poll(); return r; } catch (e) { toast(e.message, 9000); return null; } };
   if ($("#pjCreate")) $("#pjCreate").onclick = () => openPjDlg(pj, null);
   if ($("#pjEdit")) $("#pjEdit").onclick = () => openPjDlg(pj, rec);
   if ($("#pjPause")) $("#pjPause").onclick = () => pjOp("pause");
@@ -960,7 +963,7 @@ function go() {
   $("#subtitle").textContent = (multiHost() ? `[${hostLabel(cur.node)}] ` : "") + cur.title;
   const has = { chat: !!cur.sessionId, term: !!cur.target, split: !!(cur.sessionId && cur.target), changes: !!cur.sessionId && !cur.codex };
   // a coordinator on a wide screen: its conversation with one of its threads beside it
-  has.pj = wide() && cur.kind === "job" && !cur.node && (data.projects || []).some((r) => r.coordinator?.id === cur.id && r.threads.length);
+  has.pj = wide() && cur.kind === "job" && (data.projects || []).some((r) => (cur.node || "") === r.home && r.coordinator?.id === cur.id && r.threads.length);
   document.querySelectorAll("#tabs .tab").forEach((b) => (b.hidden = !has[b.dataset.tab]));
   cur.has = has;
   refreshMeta(); renderKeys(); renderSide();

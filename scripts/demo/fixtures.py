@@ -1,3 +1,4 @@
+import json
 """Fictional data for the README screenshots. Nothing here comes from a real machine or session."""
 import time, datetime
 
@@ -120,8 +121,8 @@ TERMINAL = ("\x1b[2J\x1b[H\x1b[38;5;208m●\x1b[0m The duplicate is fixed and co
             "\x1b[2m Enter to select · ↑/↓ to navigate · Esc to cancel\x1b[0m\r\n")
 
 # The coordinator's conversation: a request, threads started and instructed with qd, a report, what needs the user.
-QD = '\"/usr/local/bin/bun\" \"/Users/alex/quarterdeck/scripts/qd\" --port 7690 -p 5e1ec7'
-def qd(cmd): return "{\n \"command\": \"" + QD + " " + cmd.replace('"', '\\"') + "\"\n}"
+QD = '"/usr/local/bin/bun" "/Users/alex/quarterdeck/scripts/qd" --port 7690 -p 5e1ec7'
+def qd(cmd): return json.dumps({"command": QD + " " + cmd}, indent=1)
 COORD_CHAT = [
     ev("user", 201, 62, text="Release 3.9 has one blocker: the Stripe webhook handler sometimes processes an event twice. Get it fixed and covered by tests, and check the fix under load before we ship. Use Codex for the tests."),
     ev("tool", 202, 61, name="Bash", summary="qd start webhooks", input=qd('start --agent claude --name webhooks "Find out why the Stripe webhook handler processes some events twice and fix it. Keep the change small; add the tests that prove it."'), toolId="q1"),
