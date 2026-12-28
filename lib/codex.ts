@@ -64,6 +64,12 @@ export function codexEvents(line: string): Ev[] {
   return [];
 }
 
+// Does a Codex terminal wait at a question — an approval for a command, or whether to trust a folder? Codex writes nothing
+// to its record while it waits, so the screen is the only place to see it. The whole visible screen counts: the trust
+// question is drawn at the top of an otherwise empty one.
+const ASKS = /Would you like to run the following command\?|Press enter to confirm or esc to cancel|Trust this folder\?|Do you trust the (files|contents) |Allow Codex to /;
+export const codexAsks = (screen: string) => ASKS.test(screen);
+
 // Is a turn running? The last `task_started` / `task_complete` in the tail of the file says so.
 // `quietMs`: how long ago the file was last written. A turn whose start marker lies further back than the tail that was
 // read still counts as running while the file is being written.

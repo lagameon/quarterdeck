@@ -12,7 +12,7 @@ import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
-import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
+import { codexAsks, codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { mergeBranch } from "./lib/land";
 import { join, basename, dirname } from "node:path";
@@ -432,13 +432,11 @@ function scanTranscripts(limit: number, exclude: Set<string>): Transcript[] {
 }
 
 type TmuxS = { kind: "tmux"; name: string; windows: number; attached: number; activity: number; path: string; command: string };
-// Codex sessions ("cx-…" in tmux) that wait at a question in their terminal — an approval for a command, or whether to
-// trust a folder. Codex writes nothing to its record while it waits, so the screen is the only place to see it.
-const CX_ASK = /Would you like to run the following command\?|Press enter to confirm or esc to cancel|Trust this folder\?|Do you trust the (files|contents) |Allow Codex to /;
+// Codex sessions ("cx-…" in tmux) that wait at a question in their terminal (codexAsks).
 let cxAsking = new Set<string>(), cxAskAt = 0;
 async function cxAskTick(names: string[]) {
   if (Date.now() - cxAskAt < 2500) return; cxAskAt = Date.now(); const s = new Set<string>();
-  await Promise.all(names.filter((n) => /^cx-/.test(n)).map(async (n) => { try { const r = await run(["tmux", "capture-pane", "-p", "-t", n], { timeoutMs: 3000 }); if (r.code === 0 && CX_ASK.test(r.out.split("\n").slice(-30).join("\n"))) s.add(n); } catch {} }));
+  await Promise.all(names.filter((n) => /^cx-/.test(n)).map(async (n) => { try { const r = await run(["tmux", "capture-pane", "-p", "-t", n], { timeoutMs: 3000 }); if (r.code === 0 && codexAsks(r.out)) s.add(n); } catch {} }));
   cxAsking = s;
 }
 async function listTmux(): Promise<TmuxS[]> {

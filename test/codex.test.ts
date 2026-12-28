@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { codexEvents, codexMeta, codexState } from "../lib/codex";
+import { codexAsks, codexEvents, codexMeta, codexState } from "../lib/codex";
 
 const lines = readFileSync(join(import.meta.dir, "fixtures", "codex-rollout.jsonl"), "utf8").split("\n").filter(Boolean);
 const evs = lines.flatMap(codexEvents);
@@ -54,4 +54,13 @@ test("running or finished, from the end of the file", () => {
   const all = lines.join("\n");
   expect(codexState(all)).toBe("done");
   expect(codexState(all.slice(0, all.lastIndexOf('"type":"task_complete"')))).toBe("working");
+});
+
+test("a terminal that waits at a question is recognised wherever the question stands on the screen", () => {
+  // codex-cli 0.177, 120 × 40: the question at the top, the rest of the screen empty
+  const trust = ["", "  Folder access", "  /home/me/proj", "", "  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings",
+    "  can run code automatically, even without a model request. Continue only if you trust these files. Your trust", "  decision will be saved.", "", "› 1. Trust and continue", "  2. Back to Agent Command Center", "", "  enter continue · esc back · ⌃c quit"];
+  expect(codexAsks([...trust, ...Array(40 - trust.length).fill("")].join("\n") + "\n")).toBe(true);
+  expect(codexAsks([...Array(36).fill("text"), "  Would you like to run the following command?", "", "› 1. Yes, proceed", "  2. No"].join("\n"))).toBe(true);
+  expect(codexAsks([...Array(37).fill("text"), "› Ask Codex to do anything", "", "  gpt-6 high · ~/proj"].join("\n"))).toBe(false);
 });

@@ -41,9 +41,6 @@ async function step(name: string, f: () => Promise<string | void>, cleaning = fa
   catch (e: any) { if (stopping && !cleaning) return false; const d = String(e?.message || e).slice(0, 400); results.push({ name, ok: false, detail: d, ms: Date.now() - t0 }); log(`  FAILED  ${name} — ${d}  (${secs(t0)})`); return false; }
 }
 const skip = (name: string, why: string) => { if (stopping) return; results.push({ name, ok: true, skipped: true, detail: why, ms: 0 }); log(`  skipped ${name} — ${why}`); };
-// Something wrong that no step is about: said out loud and counted in the summary, not a failure.
-const remarks: string[] = [];
-const remark = (s: string) => { if (!remarks.includes(s)) { remarks.push(s); log(`  NOTE    ${s}`); } };
 async function until<T>(what: string, secs: number, f: () => Promise<T | null | undefined | false> | T | null | undefined | false): Promise<T> {
   const end = Date.now() + secs * 1000; let last = "";
   while (Date.now() < end) {
@@ -258,7 +255,7 @@ async function checks(m: Made) {
 // The report of a Codex thread; on the way there it answers the question whether to trust the folder (asked in a folder
 // Codex has not seen). The question is looked for on the terminal itself, so that a server that misses it is noticed.
 async function codexReport(name: string, text: string, secs: number): Promise<string> {
-  let asked = 0, listed = false, answered = 0, times = 0, screen = "", tmux = "";
+  let asked = 0, listed = false, answered = 0, times = 0, screen = "", tmux = "", missed = "";
   await until(`report of ${name} with "${text}"`, secs, async () => {
     if (heard(name, text)) return true;
     const t = await thread(name); if (!t?.tmux) return false;
@@ -268,10 +265,11 @@ async function codexReport(name: string, text: string, secs: number): Promise<st
     if (!asked && asks) asked = Date.now();
     if (asks && Date.now() - answered > 5000 && (listed || Date.now() - asked > 8000)) {       // the server looks at the terminals every three seconds
       answered = Date.now(); times++; await api("/api/keys", { target: "tmux:" + t.tmux, data: "\r" });
-      if (!listed && times === 1) remark(`${name}'s terminal waited at Codex's question whether to trust the folder, but the listing said "${t.state}", not "asking"`);
+      if (!listed) missed ||= `its terminal waited at the question whether to trust the folder, but the listing said "${t.state}", not "asking"`;
     }
     return false;
   }).catch((e) => { throw new Error(`${e.message}; reported under this name: ${JSON.stringify(evs.filter((e) => e.k === "user" && String(e.text).includes(`[report from thread ${name} `)).map((e) => String(e.text).split("\n").slice(1).join(" ").slice(0, 120)))}; its terminal: ${screen.split("\n").map((l) => l.trim()).filter(Boolean).slice(-8).join(" | ").slice(-300)}`); });
+  expect(!missed, missed);
   return !asked ? "Codex did not ask about the folder" : `its question about the folder was answered${times > 1 ? `; Enter had to be sent ${times} times` : ""}`;
 }
 async function codexThread(codex: boolean) {
@@ -330,7 +328,7 @@ if (import.meta.main) {
   try { await checks(m); } catch (e: any) { if (!stopping) results.push({ name: "the check itself", ok: false, detail: String(e?.message || e), ms: 0 }), log(`  FAILED  the check itself — ${e?.stack || e}`); }
   await end();
   const failed = results.filter((r) => !r.ok), skipped = results.filter((r) => r.skipped);
-  if (JSON_OUT) console.log(JSON.stringify({ at: new Date().toISOString(), ok: !failed.length, seconds: Math.round((Date.now() - t0) / 1000), failed: failed.map((r) => r.name), notes: remarks, results }));
-  else log(`\n${results.length - failed.length - skipped.length} ok, ${failed.length} FAILED, ${skipped.length} skipped${remarks.length ? `, ${remarks.length} note${remarks.length > 1 ? "s" : ""}` : ""} in ${secs(t0)}${failed.length ? "" : " — nothing failed"}`);
+  if (JSON_OUT) console.log(JSON.stringify({ at: new Date().toISOString(), ok: !failed.length, seconds: Math.round((Date.now() - t0) / 1000), failed: failed.map((r) => r.name), results }));
+  else log(`\n${results.length - failed.length - skipped.length} ok, ${failed.length} FAILED, ${skipped.length} skipped in ${secs(t0)}${failed.length ? "" : " — nothing failed"}`);
   process.exit(failed.length ? 1 : 0);
 }

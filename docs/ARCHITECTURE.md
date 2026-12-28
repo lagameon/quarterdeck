@@ -108,7 +108,7 @@ The lists on the dashboard: background sessions, resumable transcripts, tmux ses
 Your Codex sessions as conversations, started and resumed in tmux; the installed version and its update.
 
 - **Where:** *Codex sessions*: `codexScan`, `listCodex`, `actCodexStart`, `codexRefresh`, `actCodexUpdate`; the file format is in `lib/codex.ts`. The screen check
-  `cxAskTick` / `CX_ASK` sits in *session index*.
+  `cxAskTick` (the question texts: `codexAsks` in `lib/codex.ts`) sits in *session index*.
 - **Endpoints:** `POST /api/codex/start` (`cwd`, `prompt`, or `resume`; `quiet` = no notify hook, `noAsk` = never stop to ask), `POST /api/codex/update`.
 - **State:** `codexSeen` / `codexById` (first line of each file), `codex_tmux.json`, and `codexPending`: a session started
   here is matched to the first new record in the same folder.
@@ -374,7 +374,7 @@ A question's tool call is written only after the answer. `pendingQuestion` works
 | First line `session_meta`: `id` or `session_id`, `cwd`, `originator`, `source`, `thread_source`, `cli_version` | `codexMeta` |
 | `response_item` payloads: `message`, `custom_tool_call`, `function_call`, `local_shell_call` and their `…_output`; `compacted`; the `exec_command({cmd: …})` script; output with `chunk_id` and `exit_code` | `codexEvents` |
 | `task_started`, `task_complete`, `turn_aborted` | `codexState` |
-| Questions on the screen, last 30 lines: "Would you like to run the following command?", "Press enter to confirm or esc to cancel", "Trust this folder?", "Do you trust the …", "Allow Codex to …" | `CX_ASK`, in `cxAskTick`; `scripts/selfcheck.ts` looks for "Trust this folder" |
+| Questions on the screen, anywhere on it: "Would you like to run the following command?", "Press enter to confirm or esc to cancel", "Trust this folder?", "Do you trust the …", "Allow Codex to …" | `codexAsks`, in `cxAskTick`; `scripts/selfcheck.ts` looks for "Trust this folder" |
 | `codex resume <id>`, `-c notify=…`, `-a never`, `--`, `--version`; a `notify` line in `~/.codex/config.toml` | `actCodexStart`, `codexRefresh` |
 | The JSON given to the notify program: `type`, `last-assistant-message` | `agentNotify` |
 | Install locations of npm and Homebrew packages | `codexInstall` |
