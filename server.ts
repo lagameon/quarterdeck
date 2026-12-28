@@ -1753,9 +1753,10 @@ async function pjTick() {
         }
         if (t.done && ((st === "working" && !backgroundOnly(t, j)) || st === "asking")) { delete t.done; dirty = true; console.log(`[project] ${p.name}: ${t.name} is at work again — open`); }
         // merge information for a Claude thread that has a branch, refreshed when the session moves
+        // — and every 20 s while there is something to merge: the user may merge it by hand, which moves nothing in the session
         if (j?.wt && st !== "working") {
           const lk = `${j.updatedAt}|${j.activityAt}|${t.landed || ""}`, lc = pjLandCache.get(key);
-          if (lc?.key !== lk) { pjLandCache.set(key, { key: lk, at: Date.now(), info: lc?.info || null }); machine(t.node, `/api/land?id=${t.id}`).then((info) => pjLandCache.set(key, { key: lk, at: Date.now(), info })).catch(() => {}); }
+          if (lc?.key !== lk || (lc.info?.ahead > 0 && Date.now() - lc.at > 20_000)) { pjLandCache.set(key, { key: lk, at: Date.now(), info: lc?.info || null }); machine(t.node, `/api/land?id=${t.id}`).then((info) => pjLandCache.set(key, { key: lk, at: Date.now(), info })).catch(() => {}); }
         }
         // Something to report? Only what has stayed as it is for a while (settleMs), and only once per message.
         const sig = `${st}|${j?.activityAt ?? c?.mtime ?? 0}`, steady = pjSteady.get(key);

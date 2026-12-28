@@ -148,8 +148,9 @@ portTest.concurrent("a reviewer's Codex terminal is closed by its exact name onc
   expect(record("a9", 1).delivery.state).toBe("delivered"); expect((await thread("a9", 1)).state).toBe("done"); expect((await get("/api/sessions")).codex.find((x: any) => x.id === CX).state).toBe("working");
   expect((await fetch(url("/api/codex/close"), { method: "POST", headers: { "content-type": "application/json" }, body: '{"tmux":"cx-ab12x"}' })).status).toBe(400);
 }, 30_000);
-portTest.concurrent("a thread at rest from before there were records is not reported again", async () => {
+portTest.concurrent("a thread at rest from before there were records is not reported again; its branch merged by hand is no longer ready to merge", async () => {
   expect(await until(async () => (await thread("a8")).land?.ahead === 1)).toBe(true); await Bun.sleep(9000); expect(record("a8", 1)).toBeNull();
+  g(REPO, "merge", "-q", "--no-edit", "thread-y"); expect(await until(async () => (await thread("a8")).land?.ahead === 0, 30_000)).toBe(true); expect(await qd("a8", "threads")).not.toContain("ready to merge");
 }, 60_000);
 portTest.concurrent("a Codex thread that ends a turn and goes on within seconds is reported once; its report names what changed in the folder since the one before", async () => {
   const c = "aaaa0011"; codexTurn("step one"); await Bun.sleep(12_000); expect(record("c1", 1)).toBeNull(); codexTurn("all steps done"); expect(await until(() => heard(c).length === 1, 40_000)).toBe(true);
