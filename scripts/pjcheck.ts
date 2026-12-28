@@ -2,7 +2,7 @@
 // Quarterdeck project check: walks "projects with a coordinator" end to end — adoption, threads, reports (long, held, after background
 // work), limits, pause, budget, rename, removal and, with Codex, two Codex threads — with a Quarterdeck of its own and throw-away sessions it removes again.
 //
-//   bun scripts/pjcheck.ts [--cwd <folder>] [--no-codex] [--json]
+//   bun scripts/pjcheck.ts [--cwd <folder>] [--no-codex] [--json] [--claude <another claude command>]
 //
 // <folder>: an empty folder, not in a git repository, that you have trusted in Claude Code (run `claude` there once); without
 // --cwd, the folder of "selfCheck" in config.json. Nothing is created in it.
@@ -26,7 +26,7 @@ const refuse = (s: string): never => { console.error(s); process.exit(2); };
 
 // A session started from inside another Claude Code session must not inherit that session's variables.
 const ENV: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/^(CLAUDE|QUARTERDECK_|TMUX$|TMUX_PANE$)/.test(k))) as Record<string, string>;
-const CLAUDE = [join(HOME, ".local/bin/claude"), Bun.which("claude") || ""].find((f) => f && existsSync(f)) || "";
+const CLAUDE = [arg("--claude") || "", join(HOME, ".local/bin/claude"), Bun.which("claude") || ""].find((f) => f && existsSync(f)) || "";
 async function sh(cmd: string[], cwd = HOME, secs = 60, env: Record<string, string> = {}): Promise<{ code: number; out: string; raw: string }> {
   let p; try { p = Bun.spawn(cmd, { cwd, env: { ...ENV, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: secs * 1000 }); } catch (e: any) { return { code: -1, out: String(e?.message || e), raw: "" }; }
   const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
@@ -180,6 +180,14 @@ async function freePort(): Promise<number> {
   for (;;) { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = s.port!; await s.stop(true); if (p !== LIVE_PORT) return p; }
 }
 
+/** Claude Code has had plug-ins that can send a message to another session since this version (the oldest its documentation names). */
+const MODS_SINCE = [2, 1, 292];
+/** What is wrong with the way the reports went: nothing (""), or which were typed although messages between sessions work here, and why. null: they cannot here. */
+export function typedInstead(reports: { n: number; delivery: { via?: string; why?: string } }[], version: string): string | null {
+  const v = (/(\d+)\.(\d+)\.(\d+)/.exec(version) || []).slice(1).map(Number), i = MODS_SINCE.findIndex((x, k) => x !== v[k]);
+  if (v.length === 3 && i >= 0 && v[i] < MODS_SINCE[i]) return null;
+  const typed = reports.filter((r) => r.delivery.via !== "message"); return typed.length ? `fell back to typing: ${typed.map((r) => `#${r.n} (${r.delivery.why || "no reason noted"})`).join(", ")}` : "";
+}
 async function checks() {
   let coord = "", codex = false, lastBeta = "";
   if (!(await step("a Quarterdeck of its own starts", async () => {
@@ -263,7 +271,7 @@ async function checks() {
   await step("a report is held while the coordinator has a question open, and does not answer it", async () => {
     await until("the coordinator idle", 60, async () => (await jobOf(coord))?.phase === "idle");
     await api("/api/send", { target: `job:${coord}`, text: 'Use the AskUserQuestion tool now, once: question "Which colour?", options "Red" and "Blue". When it is answered, reply with exactly: CHOSEN and the colour.' });
-    const menu = () => api("/api/prompt", { target: `job:${coord}` }).then((r) => r.menu); await until("the question", 60, menu);
+    const menu = () => api("/api/prompt", { target: `job:${coord}` }).then((r) => r.menu); await until("the question", 60, menu).catch((e) => { throw new Error(`${e.message}; the coordinator said last: ${JSON.stringify(String(evs.filter((x) => x.k === "assistant").pop()?.text || "").slice(0, 200))}`); });
     const o = await qd("send", "alpha", "Reply with exactly: ALPHA-HELD"); expect(/^sent to alpha/.test(o), "send said: " + o);
     await until("the report being held", 60, async () => /waiting \(a menu is open/.test(await qd("reports"))); await sleep(6000);
     expect(await menu(), "the question is not open any more"); expect(!heard("alpha", "ALPHA-HELD"), "the report was delivered while the question was open");
@@ -277,8 +285,9 @@ async function checks() {
     await report("alpha", "BG-ENDED", 90); await sleep(8000); expect(count() === before + 1, `${count() - before} reports instead of one`);
   });
   await step("reports travel as messages between sessions, and every one is marked delivered", async () => {
-    const l = await qd("reports"); expect(!/waiting|not seen yet|NOT DELIVERED/.test(l), "reports said: " + l); const v = await view(), via = new Set<string>();
-    for (let n = 1; ; n++) { const t = inTemp(join("reports", v.id, `${n}.json`)); if (!t) break; via.add(JSON.parse(t).delivery.via); } return "via " + [...via].join(", ");
+    const l = await qd("reports"); expect(!/waiting|not seen yet|NOT DELIVERED/.test(l), "reports said: " + l); const v = await view(), all: any[] = [];
+    for (let n = 1; ; n++) { const t = inTemp(join("reports", v.id, `${n}.json`)); if (!t) break; all.push(JSON.parse(t)); } expect(all.length >= 6, `only ${all.length} reports were written down`);
+    const version = (await sh([CLAUDE, "--version"])).out, bad = typedInstead(all, version); expect(!bad, bad!); return bad === null ? `typed: Claude Code ${version} has no messages from plug-ins` : `${all.length} reports, all as messages`;
   });
 
   await step("qd rename changes the title, not the handle", async () => {

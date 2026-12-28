@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { portTest } from "./port";
+import { typedInstead } from "../scripts/pjcheck";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-pjc-test-"))), SCRIPT = join(import.meta.dir, "..", "scripts", "pjcheck.ts"), ID = "aaaa1111", SID = `${ID}-0000-4000-8000-000000000001`, CX = "01a2bd8b-b4f0-7df2-9d64-40dd481f94d7";
 const put = (f: string, text = "x") => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, text); return f; };
@@ -35,7 +36,7 @@ if [ "$1" = --bg ]; then while [ $# -gt 0 ]; do [ "$1" = -n ] && n="$2"; shift; 
   return { H, D, temps, JOBS, slug, start, notes, calls, interrupted };
 }
 
-portTest("interrupted: it ends exactly what it started, and touches neither the folder, nor Codex's configuration, nor anybody's conversation", async () => {
+portTest.concurrent("interrupted: it ends exactly what it started, and touches neither the folder, nor Codex's configuration, nor anybody's conversation", async () => {
   const w = world("clean"), title = put(join(w.slug, SID, "custom-title.json")), theirs = put(join(w.slug, "bbbb2222-0000-4000-8000-000000000002.jsonl")), conf = put(join(w.H, ".codex/config.toml"), `model = "x"\n\n[projects."/elsewhere"]\ntrust_level = "trusted"\n`), before = readFileSync(conf, "utf8");
   const at = new Date(parseInt(CX.replace("-", "").slice(0, 12), 16)).toLocaleString("sv"), dir = join(w.H, ".codex/sessions", ...at.slice(0, 10).split("-")), file = (id: string) => join(dir, `rollout-${at.replace(" ", "T").replace(/:/g, "-")}-${id}.jsonl`);
   const ours = put(file(CX)), other = put(file(CX.replace(/7$/, "8")), "in the project");
@@ -48,63 +49,63 @@ portTest("interrupted: it ends exactly what it started, and touches neither the 
   expect(w.calls(/^(git|ps|pgrep|lsof|kill) /)).toEqual([]);
 }, 30_000);
 
-portTest("killed: the next run stops and removes nothing, says what may be left, and does not start", async () => {
+portTest.concurrent("killed: the next run stops and removes nothing, says what may be left, and does not start", async () => {
   const w = world("killed"), first = w.start(); expect(await until(() => w.notes()?.sessions.length)).toBe(true); const n = w.notes(); first.kill("SIGKILL"); await first.exited;
   const second = w.start(), err = await new Response(second.stderr).text(); expect(await second.exited).toBe(2);
   for (const x of [`may still be running on port ${n.port} (pid ${n.server} as recorded) — stop it by hand`, `claude stop ${ID}; claude rm ${ID}`, n.temp, "Then remove its notes:  rm "]) expect(err).toContain(x);
   await Bun.sleep(500); expect(alive(n.server)).toBe(true); expect([n.temp, join(w.JOBS, ID), join(w.slug, SID + ".jsonl")].map((f) => existsSync(f))).toEqual([true, true, true]); expect(w.notes()).toEqual(n); expect(w.calls(/^(claude|kill|ps|lsof|pgrep)/)).toEqual([]);
 }, 30_000);
 
-portTest("killed while a session was being started: its name is in what the next run says", async () => {
+portTest.concurrent("killed while a session was being started: its name is in what the next run says", async () => {
   const w = world("starting", "sleep 20"), first = w.start(); expect(await until(() => w.notes()?.starting.length)).toBe(true); const n = w.notes(); first.kill("SIGKILL"); await first.exited;
   const second = w.start(); expect(await new Response(second.stderr).text()).toContain(`perhaps a session "${n.name} · coordinator"`); await second.exited;
 }, 30_000);
 
-portTest("interrupted while a session is being started: it waits for the id and removes the session", async () => {
+portTest.concurrent("interrupted while a session is being started: it waits for the id and removes the session", async () => {
   const w = world("midway", "sleep 2"), p = w.start(); expect(await until(() => w.notes()?.starting.length)).toBe(true); await Bun.sleep(300); p.kill("SIGTERM"); await p.exited;
   expect(w.calls(/^claude/)).toEqual([`claude stop ${ID}`, `claude rm ${ID}`]); expect(w.temps()).toEqual([]);
 }, 30_000);
 
-portTest("a conversation is not removed through a link on the way to it, and is reported", async () => {
+portTest.concurrent("a conversation is not removed through a link on the way to it, and is reported", async () => {
   const w = world("linked"), real = join(w.H, "elsewhere"); renameSync(w.slug, real); symlinkSync(real, w.slug);
   const { out } = await w.interrupted(); expect(existsSync(join(real, SID + ".jsonl"))).toBe(true); expect(out).toContain("left behind, remove by hand: " + join(w.slug, SID + ".jsonl"));
 }, 30_000);
 
-portTest("the temp folder is removed only while it is the one that was made: a link in its place stays, and what it leads to", async () => {
+portTest.concurrent("the temp folder is removed only while it is the one that was made: a link in its place stays, and what it leads to", async () => {
   const w = world("swapped"), mine = put(join(w.H, "mine/important.txt")); let temp = "";
   const { out } = await w.interrupted(() => { temp = w.notes().temp; renameSync(temp, temp + "-moved"); symlinkSync(dirname(mine), temp); });
   expect(existsSync(mine)).toBe(true); expect(out).toContain("left behind, remove by hand: "); expect(out).toContain(temp);
 }, 30_000);
 
-portTest("the temp folder is known by what it was, not by its path: another folder in its place is neither read nor removed", async () => {
+portTest.concurrent("the temp folder is known by what it was, not by its path: another folder in its place is neither read nor removed", async () => {
   const w = world("replaced"); let temp = "", moved = "";
   const { out } = await w.interrupted(() => { temp = w.notes().temp; moved = temp + "-moved"; renameSync(temp, moved); put(join(temp, "mine.txt")); put(join(temp, "projects.json"), JSON.stringify({ projects: [{ threads: [{ name: "gamma", tmux: "cx-ffff" }] }] })); });
   expect(existsSync(join(temp, "mine.txt"))).toBe(true); expect(existsSync(moved)).toBe(true); expect(w.calls(/cx-ffff/)).toEqual([]); expect(out).toContain("left behind, remove by hand: "); expect(out).toContain(temp);
 }, 30_000);
 
-portTest("another session under the same short id is not stopped, not removed, and nobody's conversation is deleted", async () => {
+portTest.concurrent("another session under the same short id is not stopped, not removed, and nobody's conversation is deleted", async () => {
   const w = world("reused"), theirs = SID.replace(/1$/, "9");
   const { out } = await w.interrupted(() => put(join(w.JOBS, ID, "state.json"), JSON.stringify({ name: "mine", cwd: w.D, sessionId: theirs })));
   expect(w.calls(/^claude (stop|rm)/)).toEqual([]); expect(existsSync(join(w.JOBS, ID))).toBe(true); expect(existsSync(join(w.slug, SID + ".jsonl"))).toBe(true); expect(out).toContain(`perhaps session ${SID}: what is under ${ID} now is not it`);
 }, 30_000);
 
-portTest("a session whose state cannot be read is not taken for removed: it is reported and its conversation stays", async () => {
+portTest.concurrent("a session whose state cannot be read is not taken for removed: it is reported and its conversation stays", async () => {
   const w = world("unreadable"); const { out } = await w.interrupted(() => put(join(w.JOBS, ID, "state.json"), "{ half"));
   expect(w.calls(/^claude (stop|rm)/)).toEqual([]); expect(existsSync(join(w.slug, SID + ".jsonl"))).toBe(true); expect(out).toContain(`perhaps session ${SID}`); expect(out).toContain("FAILED  everything the check created is removed");
 }, 30_000);
 
-portTest("a session that stays is reported and its conversation kept; a file that turned up in the folder is reported and left alone", async () => {
+portTest.concurrent("a session that stays is reported and its conversation kept; a file that turned up in the folder is reported and left alone", async () => {
   const w = world("stuck"); const { out } = await w.interrupted(() => { put(join(w.JOBS, ID, "stuck")); put(join(w.D, "note.txt")); });
   expect(out).toContain(`session ${ID} (claude rm ${ID} said: it does not want to)`); expect(out).toContain(join(w.D, "note.txt")); expect(existsSync(join(w.D, "note.txt"))).toBe(true); expect(existsSync(join(w.slug, SID + ".jsonl"))).toBe(true);
 }, 30_000);
 
-portTest("a Codex record that is not at the path its id gives is reported, not looked for", async () => {
+portTest.concurrent("a Codex record that is not at the path its id gives is reported, not looked for", async () => {
   const w = world("record"), odd = put(join(w.H, `.codex/sessions/2020/01/01/rollout-2020-01-01T00-00-00-${CX}.jsonl`));
   const { out } = await w.interrupted(() => put(join(w.notes().temp, "projects.json"), JSON.stringify({ projects: [{ threads: [{ name: "gamma", tmux: "cx-ab12", codexId: CX }] }] })));
   expect(out).toContain(`a Codex record whose name ends in ${CX}.jsonl`); expect(existsSync(odd)).toBe(true);
 }, 30_000);
 
-portTest("a start that fails leaves nothing behind", async () => {
+portTest.concurrent("a start that fails leaves nothing behind", async () => {
   const w = world("failed", "exit 1"), p = w.start(); expect(await until(() => w.notes()?.server)).toBe(true); const n = w.notes(); expect(await p.exited).toBe(1); expect(w.temps()).toEqual([]); expect(alive(n.server)).toBe(false);
 }, 30_000);
 
@@ -114,6 +115,11 @@ test("it does not start in a folder with something in it, or in a git repository
   mkdirSync(join(w.H, ".git")); expect(await err()).toContain("is in a git repository"); expect(w.temps()).toEqual([]);
 });
 
+test("a run whose reports were typed is a failure with the reason, unless this Claude Code cannot send messages", () => {
+  const r = (n: number, via?: string, why?: string) => ({ n, delivery: { via, why } }), now = "2.1.358 (Claude Code)";
+  expect(typedInstead([r(1, "message"), r(2, "message")], now)).toBe(""); expect(typedInstead([r(1, "message"), r(2, "typed", "refused")], now)).toBe("fell back to typing: #2 (refused)");
+  expect(typedInstead([r(1)], now)).toContain("#1"); expect(typedInstead([r(1, "typed")], "2.1.200")).toBeNull(); expect(typedInstead([r(1, "typed")], "2.1.292")).toContain("fell back"); expect(typedInstead([r(1, "typed")], "?")).toContain("fell back");
+});
 test("the script has no way to do more: no git, no looking for processes, one recursive removal, and it writes only its notes and its server's config", () => {
   const s = readFileSync(SCRIPT, "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
   expect(s).not.toMatch(/\[\s*["'`](git|ps|pgrep|lsof|kill|pkill|killall|rm)["'`]/); expect(s).not.toMatch(/process\.kill|discard-unpushed/);
