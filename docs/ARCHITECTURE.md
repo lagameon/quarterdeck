@@ -249,8 +249,10 @@ A coordinator session hands work to threads (Claude Code or Codex, on any machin
 Each round trip passes the `Limiter`; over the hourly limit the project pauses. A **review** is an ordinary thread named
 `review-…`, started with `reviewTask` and marked finished after its report. **Merging** is a plain `git merge` in the project
 folder (`lib/land.ts`). It is refused while the folder has a merge, rebase, cherry-pick or revert of the user's open, or unresolved
-conflicts. A merge that fails is aborted only when git's own output and `MERGE_MSG` prove that this call opened it and nothing was
-resolved since; otherwise the folder is left as it is and the error says so. `pjNodeWatch` sends the push for projects that live on other machines.
+conflicts. Then `git merge-tree --write-tree` tries the merge without touching the index or the files (**git 2.38 or newer**; an older one is
+refused with that message): on conflicts the error names the files and the folder is untouched. Only after a clean trial does the real merge run.
+Should that still fail (a hook, local changes in the way), the folder stays as git left it and the error says whether a merge is now open.
+**Nothing here ever aborts or resets in the user's folder**: whose merge state it is cannot be told afterwards. `pjNodeWatch` sends the push for projects that live on other machines.
 
 ### Plug-ins
 

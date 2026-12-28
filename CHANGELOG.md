@@ -41,7 +41,7 @@ Changes since 0.4.0, up to 2026-12-28.
 ### Projects
 
 - A project can have a coordinator: a Claude Code session that hands work to Claude Code and Codex threads on any of your machines, is told when they stop, and comes to you with a summary or a *NEEDS YOU:*.
-- A Claude thread works on a branch of its own; you see what it would merge and merge it with a button. A conflict leaves the folder as it was, and a merge, rebase or cherry-pick of your own that is still open there is never touched: the button refuses and says why.
+- A Claude thread works on a branch of its own; you see what it would merge and merge it with a button. Conflicts are found before anything in the folder is touched, and the message names the files. While a merge, rebase or cherry-pick of your own is open there, the button refuses. Quarterdeck never aborts a merge in your folder. Needs git 2.38 or newer on the machine that has the folder.
 - A project can be built around existing sessions, and can live on any machine.
 - Threads finish: a finished thread leaves the lists and no longer counts towards the limit; giving it work again brings it back. The project page lists threads by what they need from you.
 - A bar across the top switches between the coordinator and its threads. On wide screens the *Threads* view shows one thread beside the coordinator, with three widths and a fold; on a phone a swipe from the edge moves between them.
