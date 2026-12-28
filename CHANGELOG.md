@@ -71,6 +71,15 @@ Changes since 0.4.0, up to 2026-12-28.
 - A session shows how full its context is, the size at which it compacted last, and how often it has compacted.
 - *Continue in a fresh session* asks for a handoff note and starts a new session from it, with the same folder, name, model and permission mode.
 
+### Known limits
+
+Of the reports a project's threads send to their coordinator:
+
+- When a report cannot be written to disk and the thread answers again before the disk recovers, only the later report is kept.
+- If you paste the heading line of a report that has not arrived yet into the coordinator's conversation yourself, that report counts as delivered.
+- Where a report has to be typed into the coordinator's terminal, a draft you paste there in the quarter of a second between Quarterdeck's paste and its Enter is sent along with it.
+- The page does not show yet that a report could not be saved; `qd reports` and the API do.
+
 ### Fixes
 
 - A question asked in the middle of a session counts as *needs you* again with newer Claude Code versions.

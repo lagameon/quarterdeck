@@ -738,11 +738,14 @@ async function actCodexStart(body: any) {
   return json({ ok: true, tmux: name });
 }
 
-/** Close a terminal that was started from here, by its exact name. */
+/** Close the terminal a Codex session runs in: by its exact name, and only while that name is known to be this session's and nobody else's.
+ *  Names are short and used again: the caller's may be of a terminal that is gone, and by now belong to another session. */
 async function actCodexClose(body: any) {
   const name = String(body.tmux || ""); if (!/^cx-[0-9a-f]{4}$/.test(name)) return json({ error: "bad name" }, 400);
   // looked at once more, here and now: a terminal at work, or at a question, is not closed whatever the caller believed
-  const scr = await run(["tmux", "capture-pane", "-p", "-t", name], { timeoutMs: 3000 }), c = listCodex(await listTmux()).find((x: any) => x.tmux === name || (body.id && x.id === String(body.id)));
+  const scr = await run(["tmux", "capture-pane", "-p", "-t", name], { timeoutMs: 3000 }), c = listCodex(await listTmux()).find((x: any) => x.id === String(body.id || ""));
+  const whose = Object.keys(codexTmux).filter((id) => codexTmux[id] === name);
+  if (whose.length !== 1 || whose[0] !== String(body.id || "") || codexPending.some((p) => p.tmux === name)) return json({ error: "that terminal is not known to be this session's" }, 409);
   if (c?.state === "working" || (scr.code === 0 && codexAsks(scr.out))) return json({ error: "it is at work" }, 409);
   const r = await run(["tmux", "kill-session", "-t", `=${name}`], { timeoutMs: 5000 }); return json({ ok: r.code === 0 }, r.code === 0 ? 200 : 404);
 }
