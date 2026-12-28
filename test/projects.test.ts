@@ -90,7 +90,7 @@ test("a Codex thread whose terminal shows a question is asking, with or without 
 });
 test("a reviewer is told to look at a copy and never to write into the repository", () => {
   const text = reviewTask("mul", "/p", "worktree-mul", 2, "did things");
-  expect(text).toContain("git -C \"/p\" archive worktree-mul");
+  expect(text).toContain("git -C \"/p\" archive refs/heads/worktree-mul");
   expect(text).toContain("REVIEW of mul: OK");
   expect(reviewTask("cx", "/p", "", 0, "")).toContain("git -C \"/p\" status --short");
 });

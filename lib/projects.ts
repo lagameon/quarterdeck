@@ -146,7 +146,7 @@ export function stillWorkingText(name: string, minutes: number, quietMinutes: nu
 /** The task of a reviewer: a second look at one thread's work by a session that did not write it — best by the other agent.
  *  `branch` for a Claude thread (its work is on a branch), none for a Codex thread (its work is uncommitted in the folder). */
 export function reviewTask(name: string, root: string, branch: string, ahead: number, report: string): string {
-  const ref = branch;
+  const ref = `refs/heads/${branch}`;                                          // in full: a tag of the same name would be taken first
   const look = branch
     ? `The work is on the git branch ${branch} (${ahead} commit${ahead === 1 ? "" : "s"} ahead) of the repository in ${root}. See it with:  git -C "${root}" log --oneline HEAD..${ref}   and   git -C "${root}" diff HEAD...${ref}`
     : `The work is in the folder ${root}, not committed. See it with:  git -C "${root}" status --short   and   git -C "${root}" diff`;

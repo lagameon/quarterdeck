@@ -57,7 +57,7 @@ test("every thread and every reviewer is asked for the block; the reviewer gets 
   const p: any = { name: "P", instructions: "", notes: [], roots: [] }, task = reviewTask("mul", "/p", "worktree-mul", 2, "START" + "z".repeat(30_000) + "END-OF-REPORT");
   for (const l of ["RESULT:", "NEEDS THE USER:", "NOT VERIFIED:", "600 characters"]) expect(OPENING).toContain(l);
   expect(threadBrief(p, "x", task)).toContain(OPENING); expect(threadBrief(p, "x", "t").split("\nYour task:")[0]).toContain(OPENING);   // the second is what a handed-over thread gets
-  const cmds = [...task.matchAll(/git -C "\/p" (?:log|diff|archive)[^\n]*?(\S*worktree-mul)/g)].map((m) => m[1].replace(/^HEAD\.+/, "")); expect(cmds).toEqual(["worktree-mul", "worktree-mul", "worktree-mul"].slice(0, cmds.length)); expect(cmds.length).toBeGreaterThan(1);
+  const cmds = [...task.matchAll(/git -C "\/p" (?:log|diff|archive)[^\n]*?(\S*worktree-mul)/g)].map((m) => m[1].replace(/^HEAD\.+/, "")); expect(cmds).toEqual(["refs/heads/worktree-mul", "refs/heads/worktree-mul", "refs/heads/worktree-mul"].slice(0, cmds.length)); expect(cmds.length).toBeGreaterThan(1);
   expect(task).toContain("END-OF-REPORT"); expect(task).toContain("characters left out");
 });
 
