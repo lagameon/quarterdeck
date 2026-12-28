@@ -100,6 +100,12 @@ const ZH: Record<string, string> = {
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   "Paused": "已暂停",
+  "git could not read the state of {dir}. Nothing was merged.": "git 读不出 {dir} 的状态。没有合并任何内容。",
+  "a merge": "合并", "a rebase": "变基（rebase）", "a cherry-pick": "拣选（cherry-pick）", "a revert": "还原（revert）", "a cherry-pick or revert": "拣选或还原（cherry-pick / revert）",
+  "{dir} is in the middle of {what}: finish or abort it there first. Nothing was merged.": "{dir} 里有一个还没做完的{what}：请先在那里完成或中止它。没有合并任何内容。",
+  "{dir} has unresolved conflicts ({files}): resolve them first. Nothing was merged.": "{dir} 里有未解决的冲突（{files}）：请先解决。没有合并任何内容。",
+  "git could not merge {branch}: {said}": "git 没能合并 {branch}：{said}",
+  "a merge is open in {dir}. It may be yours, so it was left as it is: finish or abort it there.": "{dir} 里有一个未完成的合并，可能是你自己的，所以原样保留：请在那里完成或中止它。",
   "Paused: too many round trips between the coordinator and its threads. Look at it, then resume.": "已暂停：协调者和对话串之间来回太多次。看一下情况，再点继续。",
   "today's budget is used up ({u} of {m} tokens)": "今天的预算用完了（已用 {u}，上限 {m} token）",
   "the account's quota is at {n}% (the project stops at {m}%)": "账号额度已用到 {n}%（项目设定到 {m}% 暂停）",
@@ -1866,7 +1872,7 @@ async function landInfo(id: string) {
 async function actLand(b: any) {
   const info = await landInfo(String(b.id || "")); if (!info) return json({ error: "this session has no branch of its own to merge" }, 400);
   if (!info.ahead) return json({ ok: false, error: "nothing to merge: the folder already has this branch's commits", ...info }, 409);
-  const m = await mergeBranch(run, info.root, info.branch);
+  const m = await mergeBranch(run, info.root, info.branch, tr);
   if (!m.ok) return json({ ok: false, error: m.out, ...info }, 409);
   console.log(`[land] merged ${info.branch} into ${info.root}`);
   return json({ ok: true, ...info, out: m.out.split("\n").slice(-2).join(" · ").slice(0, 300) });
