@@ -715,7 +715,7 @@ const openSockets = new Set<ServerWebSocket<WsData>>();
 const RING = 400_000;
 class Pty {
   proc: any; chunks: Uint8Array[] = []; bytes = 0; clients = new Set<ServerWebSocket<WsData>>();
-  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false;
+  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false; ready?: Promise<void>;
   // Server-side mirror of the screen, so the Chat view can see menus that only exist in the TUI.
   screen = new HeadlessTerm({ cols: 120, rows: 36, allowProposedApi: true, scrollback: 0 });
   constructor(public key: string, cmd: string[], cwd: string, extraEnv: Record<string, string> = {}) {
@@ -969,7 +969,8 @@ async function actSend(body: any) {
   const fresh = !ptys.get(key) || ptys.get(key)!.exited;
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   agentCleared(key);
-  if (fresh) await waitQuiet(p, 1500, 12000);
+  if (fresh) p.ready = waitQuiet(p, 1500, 12000);
+  await p.ready;
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
   let stuck = false, retries = 0;
   if (body.enter !== false) {
@@ -999,10 +1000,13 @@ function opensOverview(key: string, p: Pty, data: string): boolean {
   const prompt = [...lines].reverse().find((l) => /^\s*[❯>]/.test(l));           // the input line: "❯" + what was typed
   return !!prompt && /^\s*[❯>]\s*$/.test(prompt);                               // empty → Left would open the overview
 }
-function actKeys(body: any) {
-  const key = normKey(String(body.target || ""));
+async function actKeys(body: any) {
+  const key = normKey(String(body.target || "")), fresh = !ptys.get(key) || ptys.get(key)!.exited;
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   const data = String(body.data || "");
+  // A terminal opened by this very key is not listening yet and would drop it. Keys that follow meanwhile wait too, so they keep their order.
+  if (fresh) p.ready = waitQuiet(p, 1500, 5000);
+  await p.ready;
   if (opensOverview(key, p, data)) return json({ ok: true, blocked: "overview" });
   p.write(data); return json({ ok: true });
 }

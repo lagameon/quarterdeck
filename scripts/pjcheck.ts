@@ -263,13 +263,13 @@ async function codexReport(name: string, text: string, secs: number): Promise<st
     if (t.state === "asking") listed = true;
     if (!asked && asks) asked = Date.now();
     if (asks && Date.now() - answered > 5000 && (listed || Date.now() - asked > 8000)) {       // the server looks at the terminals every three seconds
-      answered = Date.now(); times++; await api("/api/keys", { target: "tmux:" + t.tmux, data: "\r" });
+      times++; await api("/api/keys", { target: "tmux:" + t.tmux, data: "\r" }); answered = Date.now();   // the first key to a terminal nobody has opened
       if (!listed) missed ||= `its terminal waited at the question whether to trust the folder, but the listing said "${t.state}", not "asking"`;
     }
     return false;
   }).catch((e) => { throw new Error(`${e.message}; reported under this name: ${JSON.stringify(evs.filter((e) => e.k === "user" && String(e.text).includes(`[report from thread ${name} `)).map((e) => String(e.text).split("\n").slice(1).join(" ").slice(0, 120)))}; its terminal: ${screen.split("\n").map((l) => l.trim()).filter(Boolean).slice(-8).join(" | ").slice(-300)}`); });
-  expect(!missed, missed);
-  return !asked ? "Codex did not ask about the folder" : `its question about the folder was answered${times > 1 ? `; Enter had to be sent ${times} times` : ""}`;
+  expect(!missed, missed); expect(times < 2, `the Enter that answers its question about the folder had to be sent ${times} times`);
+  return !asked ? "Codex did not ask about the folder" : `its question about the folder was listed as asking, and answered`;
 }
 async function codexThread(codex: boolean) {
   const name = "a Codex thread starts and its report arrives";
