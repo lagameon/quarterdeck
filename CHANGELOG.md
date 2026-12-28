@@ -1,0 +1,180 @@
+# Changelog
+
+What changed for someone who uses Quarterdeck, newest first. Written from the commit history; the commit messages have the details.
+
+## Unreleased (0.5.0)
+
+Changes since 0.4.0, up to 2026-12-28.
+
+### Sessions
+
+- Each project (a folder on a machine) has a page of its own: its sessions by state, the memory a session there loads, *New session here* and a button to stop the running ones.
+- Mark a finished session as *handled*: it leaves the pile to look at until it does something again.
+- Pin a session to the top of the lists. Marks are kept on the server, the same on every device.
+- New sessions can be started in `auto` permission mode.
+
+### Chat view
+
+- Shows more of what the terminal shows: the task list, the recap after you have been away, "conversation compacted", notices, messages from other sessions, and your own `!` commands with their output.
+- Turn dots: a thin column with one dot per message of yours, to jump back to where a turn began.
+- A button beside the message box reads the latest reply aloud with the device's own voice, without code and tables.
+
+### Machines
+
+- `allowedDevices` in the config narrows access to the Tailscale devices you name. A malformed list stops the server instead of opening it.
+- A weekly self-check (`selfCheck` in the config) tests questions, answers, sending and closing with a throw-away session and notifies you when something fails; `scripts/selfcheck.ts` runs it by hand.
+
+### Notifications
+
+- Sounds, switched on in the header: one chime when a session finishes, a lower one when something waits for you.
+
+### Codex and other agents
+
+- Your Codex sessions are listed and shown as a conversation, with each command and its output. Runs of `codex exec` and sub-agent threads are left out.
+- Start a Codex session from *New*, or resume one by typing a message. It runs in tmux, so Terminal and Split work, and "finished" is pushed without changing your Codex config.
+- Codex and Claude Code sessions share the same lists; a chip says which agent a session belongs to.
+- The machines line shows the Codex version, with an update button for npm and Homebrew installs.
+- Codex conversations not touched for 100 days leave the list (`codexMaxAgeDays`); the files stay.
+- A Codex terminal that waits at an approval or at the folder-trust question counts as needing you.
+- Two identical notices from one terminal within seconds count as one.
+
+### Projects
+
+- A project can have a coordinator: a Claude Code session that hands work to Claude Code and Codex threads on any of your machines, is told when they stop, and comes to you with a summary or a *NEEDS YOU:*.
+- A Claude thread works on a branch of its own; you see what it would merge and merge it with a button. A conflict leaves the folder as it was.
+- A project can be built around existing sessions, and can live on any machine.
+- Threads finish: a finished thread leaves the lists and no longer counts towards the limit; giving it work again brings it back. The project page lists threads by what they need from you.
+- A bar across the top switches between the coordinator and its threads. On wide screens the *Threads* view shows one thread beside the coordinator, with three widths and a fold; on a phone a swipe from the edge moves between them.
+- Reports, instructions and *NEEDS YOU:* paragraphs are shown as such in the coordinator's conversation; a report can open the thread's conversation in place.
+- A thread's question appears above the message box in any conversation of the project, with its choices as buttons.
+- The home page shows each coordinated project as a card, and the sidebar lists each one as a group.
+- Review: *Changes* opens a thread's diff, a warning appears when two threads touch the same files, and a reviewer (by default the other agent) can check the work and report a verdict.
+- Usage per project and thread, today and over seven days; an optional daily token budget and an account-quota mark at which the project pauses.
+- A working thread shows for how long, and "quiet for …" when nothing new has been recorded; the coordinator is told after 45 minutes without a report (a setting).
+- Choose the permission mode of a project's Claude threads: `auto` or `bypassPermissions`. In bypass mode Codex threads do not stop to ask either; their sandbox stays on.
+- The hourly limit on round trips, which pauses a project that spins, grows with the number of threads. *Pause* stops a project at any time.
+- A thread shows its session's current name, and the coordinator can rename threads and itself.
+- A project in a folder below a trusted one can start threads.
+
+### Long sessions
+
+- A session shows how full its context is, the size at which it compacted last, and how often it has compacted.
+- *Continue in a fresh session* asks for a handoff note and starts a new session from it, with the same folder, name, model and permission mode.
+
+### Fixes
+
+- A question asked in the middle of a session counts as *needs you* again with newer Claude Code versions.
+- A message is no longer reported as sent while it sits unsent in the terminal's input box, and a sent message no longer shows twice.
+- The "working" bubble stops when everything has ended, and Codex conversations have one too.
+- The preview of a reply no longer flickers while a tool runs.
+- Chat keeps up when a session enters a git worktree.
+- Closing a session works while its page is open.
+- For a session in an untrusted folder below a trusted one, the error names the folder where it can start.
+- The example config no longer contains an `allowedDevices` line that locked you out when copied.
+
+## 0.4.0 (2026-12-12)
+
+### Chat view
+
+- Attach pictures and files (paperclip, paste or drop), also for sessions on other machines. Large photos are made smaller and HEIC becomes JPEG.
+- The "type your own answer" option of a question is a real text field.
+- A running shell command shows for how long it has run and how many lines it has printed.
+- A single multi-select question has one *Submit* button.
+
+### Machines
+
+- A Claude login whose date has passed is called expired; the warning names the profile and shows the command that fixes it.
+
+### Fixes
+
+- The option card no longer flickers away in split view while you type in it.
+- *Back* and *Next* are there again on a set of questions with newer Claude Code versions.
+- A message sent while Claude is working appears in the conversation.
+- The text before a tool call appears as soon as it is on screen.
+- A multi-line message no longer shows Claude Code's paste wrapper.
+- Preview: finished tool lines are no longer shown as reply text, and replies ending in a table are joined correctly.
+
+## 0.3.0 (2026-12-02)
+
+### Chat view
+
+- What still runs in the background sits above the message box, one chip per sub-agent or shell; tap to jump to it.
+- A table in the reply being written shows as a table.
+- You can scroll up while a reply is being written; following starts again at the end.
+
+### Terminal
+
+- Scrolls with a finger, with a short glide after a flick.
+
+### Machines
+
+- The usage overview adds up all machines and all accounts.
+- A node counts as offline after three failed checks, not after one.
+
+### Notifications
+
+- Each session can be set to always, only when it needs me, or never.
+- Quiet hours hold back "finished" at night; "needs you" still comes through.
+- At most one "finished" push per session in 15 minutes (`doneGapMinutes`).
+
+### Codex and other agents
+
+- Any agent in tmux can report "needs you" and "finished" through its own hook with `scripts/qd-notify`. Set-ups for Codex, OpenCode, Antigravity CLI and an interactive Claude Code are in the README.
+
+### Fixes
+
+- The reply being written no longer types itself again and again.
+- Typing no longer stutters every few seconds on a tablet.
+- A background task that finished while the session was busy is shown as finished.
+- Usage: a session whose transcript moved to another folder is counted once.
+
+## 0.2.0 and earlier (2026-11-06 to 2026-11-27)
+
+0.1.0 dates from 2026-11-06, the name Quarterdeck from 2026-11-09, and 0.2.0 from 2026-11-27. These versions have no tags.
+
+### Sessions
+
+- A web page for Claude Code background sessions over Tailscale: list, chat, terminal, start, resume, stop.
+- Several Claude accounts side by side, each with its own login.
+- *New session* has a project picker that shows the memory the session will load and whether the folder is trusted; *Open Claude here* answers the trust question.
+- Finished sessions are grouped by project.
+
+### Chat view
+
+- The reply appears while it is being written, typed out smoothly.
+- Sub-agents show their status and steps, background shells their output, live.
+- Multi-select questions, several questions in a row and the review page can be answered with buttons.
+- A "sending…" bubble, a "Claude is working" line with elapsed time, and a warning when the connection is lost.
+- A "new since" divider and *Load earlier messages*.
+
+### Terminal
+
+- Left on an empty input no longer opens Claude Code's own session overview.
+
+### Machines
+
+- One page for several machines, with a machine picker and an offline banner.
+- Per machine: disk, load, memory, GPU, Claude Code version and login expiry, with warnings for a full disk, an expiring login or an older Quarterdeck.
+- Update Claude Code on another machine with a button.
+- `scripts/deploy-node.sh` updates a node and checks that it runs the new build.
+
+### Notifications
+
+- The bell is a switch: one tap on, one tap off.
+- The dashboard warns when no device can be reached any more, and a device that had push on subscribes again by itself.
+- No "finished" push for a session you are looking at.
+
+### Page
+
+- A phone layout with *Needs you* and *Running* first, a session switcher, and a sidebar from iPad width up.
+- English and Chinese (`lang`, or per device).
+- Plug-ins for private features, without a fork.
+- Fast on slow links: compression, empty answers when nothing changed, and the last known lists shown at once.
+
+### Fixes
+
+- A stuck command no longer freezes the server, and a hung server is restarted; a machine that slept is not mistaken for a hung one.
+- Restarting Quarterdeck on Linux no longer kills running Claude sessions (`KillMode=process`).
+- Chat works for resumed sessions.
+- A failed Tailscale lookup no longer locks a device out for five minutes.
+- Long lines of Chinese, Japanese or Korean text no longer run past the terminal's right edge.
