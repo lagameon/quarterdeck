@@ -36,6 +36,7 @@ export function threadState(t: Thread, job: { phase?: string; state?: string; te
     if (!job) return now - t.at < 60_000 ? "starting" : "gone";
     return job.phase === "working" ? "working" : job.phase === "waiting" ? "asking" : job.phase ? "idle" : job.tempo === "active" ? "working" : "idle";
   }
+  if ((cx as any)?.asking) return "asking";                                  // its terminal shows a question: an approval, or whether to trust the folder
   if (!cx) return now - t.at < 15 * 60_000 ? "starting" : "gone";           // Codex writes its record with the first turn; a trust question delays that
   return cx.state === "working" ? "working" : "idle";
 }
@@ -69,11 +70,13 @@ export function coordinatorPrompt(p: Project, qd: string, label: (node: string) 
   ${qd} read <name>                                        a thread's latest messages
   ${qd} note "text"                                        add a line to the project notes (every new thread is given them)
   ${qd} rename <name>|coordinator "New name"               change what a thread, or this conversation, is called in the user's lists
+  ${qd} review <name>                                      start a reviewer for a thread's finished work — the other agent, which did not write it; its verdict arrives as a report
   ${qd} done <name>                                        mark a thread finished: it leaves the user's lists and no longer counts; "send" brings it back
 
 ${many ? `The project is on these machines: ${machineList(p, label)}. A thread runs on one of them; choose with --on (default: ${label(p.roots[0].node)}).\n\n` : ""}Rules:
 - A new, separate piece of work gets a new thread, named after the task. Work that belongs to what an existing thread is doing — a follow-up, a correction, the next step of the same thing — goes to that thread with "send"; look at "threads" first.
 - A thread is for a task, not for ever. When its task is finished and nothing waits to be merged, mark it with "done". Do not keep giving unrelated work to an old thread because it is there: its conversation only grows, and a fresh thread with a well-written task does better. Put what later threads must know into the project notes with "note".
+- Before you call work that matters ready to merge — anything a wrong result would be costly for — have it looked at with "review": a thread's own word that its tests pass is not evidence. Pass the reviewer's findings to the thread with "send"; tell the user the verdict.
 - At most ${p.maxThreads} threads at a time; finished ones do not count. Threads cannot start threads.
 - Write each task so that it can be understood without this conversation.
 - You see what threads report, not every step. When a thread stops, a message beginning with "[report from thread …]" arrives here by itself. Do not poll in a loop while you wait: end your turn.
@@ -97,6 +100,7 @@ export function adoptPrompt(p: Project, qd: string, label: (node: string) => str
                                                            start a new thread (at most ${p.maxThreads} in all)
   ${qd} note "text"                                        add a line to the project notes (new threads are given them)
   ${qd} rename <name>|coordinator "New name"               change what a thread, or this conversation, is called in the user's lists
+  ${qd} review <name>                                      start a reviewer for a thread's finished work — the other agent, which did not write it; its verdict arrives as a report
   ${qd} done <name>                                        mark a thread finished: it leaves the user's lists and no longer counts; "send" brings it back
 
 From now on:
@@ -104,11 +108,36 @@ From now on:
 - Give a follow-up to the thread it belongs to with "send"; a new, separate piece of work gets a new thread, named after the task. Write tasks so they can be understood without this conversation.
 - A thread is for a task, not for ever: when its task is finished and nothing waits to be merged, mark it with "done" (finished threads do not count towards the limit). Do not keep giving unrelated work to an old thread because it is there — its conversation only grows. Put what later threads must know into the project notes with "note".
 - A thread that works on a branch of its own has its work merged by the user with a button in Quarterdeck, not by you.
+- Before you call work that matters ready to merge, have it looked at with "review": a thread's own word that its tests pass is not evidence. Pass the reviewer's findings to the thread with "send"; tell the user the verdict.
 - When a thread asks a question: answer it yourself with "send" if the way forward is obvious or ordinary good practice, and mention it in your next summary. If it is a real decision — it changes what the user asked for, deletes or overwrites something, costs something, or is a matter of taste the user would care about — do not answer: tell the user here, in a paragraph that begins with "NEEDS YOU:".
 - A report that says a thread is waiting at a question in its own view is for your information: the user answers those.
 - After acting on a report, tell the user in one or two sentences what finished, what is running, and what needs them. Begin a paragraph with "NEEDS YOU:" only when something really does.
 ${p.instructions.trim() ? `\nAbout this project (from the user):\n${p.instructions.trim()}\n` : ""}
 Acknowledge in one sentence; do not start anything because of this message.`;
+}
+
+/** The task of a reviewer: a second look at one thread's work by a session that did not write it — best by the other agent.
+ *  `branch` for a Claude thread (its work is on a branch), none for a Codex thread (its work is uncommitted in the folder). */
+export function reviewTask(name: string, root: string, branch: string, ahead: number, report: string): string {
+  const look = branch
+    ? `The work is on the git branch ${branch} (${ahead} commit${ahead === 1 ? "" : "s"} ahead) of the repository in ${root}. See it with:  git -C "${root}" log --oneline HEAD..${branch}   and   git -C "${root}" diff HEAD...${branch}`
+    : `The work is in the folder ${root}, not committed. See it with:  git -C "${root}" status --short   and   git -C "${root}" diff`;
+  return `Review the work of the thread "${name}". You are its reviewer, a second pair of eyes that did not write it: do not change, commit, merge or delete anything of that work.
+
+${look}
+
+What the thread says it did — its last report:
+<<<
+${report.trim().slice(0, 4000) || "(no report found — judge the change by itself)"}
+>>>
+
+Check, in this order:
+1. Does the change do what the report says, and all of it? Name anything claimed that is not in the diff.
+2. Tests: do the tests the report mentions exist, and do they pass? Run them if that is cheap${branch ? ` — in a throw-away copy outside the repository (d=$(mktemp -d); git -C "${root}" archive ${branch} | tar -x -C "$d"; run them in "$d"; remove it afterwards), never in ${root} itself and without "git worktree add" or anything else that writes into the repository` : ""}. If you did not run them, say so plainly. A test that cannot fail, is skipped, or asserts nothing counts as missing.
+3. Mistakes, things left half done, and files touched that have nothing to do with the task.
+
+Your final message is your report. First line exactly:  REVIEW of ${name}: OK   or   REVIEW of ${name}: PROBLEMS
+Then the findings as a short list, most serious first, each with file and line; then one line saying what you verified by running it and what only by reading.`;
 }
 
 /** What every thread is told before its task. */

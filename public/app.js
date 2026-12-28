@@ -563,7 +563,7 @@ function coordBlock(pj) {
     const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
     return `<div class="trow ${x.state}"><a class="tname" href="${threadHref(x)}"${x.title ? ` title="${esc(x.name)}"` : ""}>${esc(x.title || x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}</span>${x.use && x.use.w ? `<span class="tuse" title="${t("today")} · ${t("7 days")}">${fmtTok(x.use.d)} · ${fmtTok(x.use.w)}</span>` : ""}` +
       `<span class="tnote">${stuck ? `<a href="${hrefOf("tmux", x.tmux, x.node)}">${t("may be waiting in its terminal (a folder Codex has not seen asks to be trusted)")}</a>` : esc(x.note || "")}</span>` +
-      (land && land.ahead > 0 ? `<span class="tland">${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</span><button class="mini primary" data-land="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") +
+      (land && land.ahead > 0 ? `<span class="tland">${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</span>${x.agent === "claude" ? `<button class="mini" data-diff="${esc(x.id)}" data-node="${esc(x.node || "")}">${t("Changes")}</button>` : ""}<button class="mini" data-review="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""} title="${t("A second look by a session that did not write it; the verdict goes to the coordinator")}">⚖ ${t(x.agent === "claude" ? "Review by Codex" : "Review by Claude")}</button><button class="mini primary" data-land="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>${(x.overlap || []).map((o) => `<span class="toverlap">⚠ ${t("{n} files also changed by {w}", { n: o.n, w: o.with })}: ${esc(o.files.join(", "))}${o.n > o.files.length ? " …" : ""}</span>`).join("")}` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") +
       (x.state === "done" ? `<button class="mini" data-reopen="${esc(x.name)}">${t("Open again")}</button>` : x.state === "idle" || x.state === "gone" ? `<button class="mini" data-done="${esc(x.name)}" title="${t("Out of the way and not counted; its session is kept")}">✓ ${t("Mark finished")}</button>` : "") + `</div>`;
   };
   // by what a thread needs from you: a question first, then work to merge, then what runs, what rests, what is finished
@@ -709,7 +709,7 @@ function markBtn(x, st, opt = {}) {
 }
 const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}"><div class="l1"><span class="name">${esc(t.title)}</span><span class="age">${ago(t.mtime)}</span></div><div class="l2">${esc(t.lastPrompt)}</div><div class="l2 lm">${hostChip(t.node)}${esc(short(t.cwd))}</div></a>`;
 // A tmux session whose agent reported through its hook (scripts/qd-notify): "needs you" / "finished".
-const tmuxNeeds = (s) => s.agent?.event === "needs";
+const tmuxNeeds = (s) => s.agent?.event === "needs" || !!s.ask;   // an agent's hook said so, or a Codex terminal shows a question
 const agentChip = (s) => (s.agent ? `<span class="chip ${s.agent.event === "needs" ? "blocked" : s.agent.event === "done" ? "done" : ""}" title="${esc(s.agent.message || "")}">${esc(s.agent.name)}${s.agent.event === "needs" ? " · " + t("needs you") : s.agent.event === "done" ? " · " + t("done") : ""}</span>` : "");
 const tmuxCard = (s) => `<a class="card ${tmuxNeeds(s) ? "blocked" : ""}" href="${hrefOf("tmux", s.name, s.node)}"><div class="l1"><span class="name">tmux: ${esc(s.name)}</span>${agentChip(s)}${s.attached ? `<span class="chip live">${t("{n} attached", { n: s.attached })}</span>` : ""}<span class="age">${ago(s.agent?.at || s.activity)}</span></div>${s.agent?.message ? `<div class="${tmuxNeeds(s) ? "needs" : "l2"}">${tmuxNeeds(s) ? "⚑ " : ""}${esc(s.agent.message.slice(0, 220))}</div>` : ""}<div class="l2 lm">${hostChip(s.node)}${esc(s.command)} · ${esc(short(s.path))} · ${t("{n} win", { n: s.windows })}</div></a>`;
 function section(title, items, render, opt = {}) {
@@ -947,6 +947,20 @@ function renderDash() {
   if ($("#pjPause")) $("#pjPause").onclick = () => pjOp("pause");
   if ($("#pjResume")) $("#pjResume").onclick = () => pjOp("resume");
   if ($("#pjRemove")) $("#pjRemove").onclick = () => { if (confirm(t("Remove the coordinator set-up of this project?\nIts sessions stay as ordinary sessions; nothing is deleted."))) pjOp("remove"); };
+  // "Changes": what merging this thread would bring in, opened under its row
+  $("#dash").querySelectorAll("[data-diff]").forEach((b) => (b.onclick = async () => {
+    const row = b.closest(".trow"), next = row.nextElementSibling;
+    if (next?.classList.contains("tdiff")) { next.remove(); pjDiffOpen.delete(b.dataset.diff); return; }
+    const box = document.createElement("div"); box.className = "tdiff"; box.innerHTML = `<div class="empty">${t("loading…")}</div>`; row.after(box); pjDiffOpen.add(b.dataset.diff);
+    const had = pjDiffCache.get(b.dataset.diff); if (had) box.innerHTML = had.html;          // a redraw of the page must not blank what is being read
+    if (had && Date.now() - had.at < 30_000) return;
+    try { const r = await api(nb(b.dataset.node) + `/api/land?id=${encodeURIComponent(b.dataset.diff)}&diff=1`); const html = r.diff ? diffHtml(r.diff) + (r.cut ? `<div class="empty">${t("(cut — the change is longer)")}</div>` : "") : `<div class="empty">${t("no diff")}</div>`; pjDiffCache.set(b.dataset.diff, { at: Date.now(), html }); if (box.isConnected) box.innerHTML = html; }
+    catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  }));
+  for (const id of pjDiffOpen) $("#dash").querySelector(`[data-diff="${CSS.escape(id)}"]`)?.click();   // the page was redrawn: keep what was open, open
+  $("#dash").querySelectorAll("[data-review]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true; const r = await pjOp("review", { thread: b.dataset.review }); if (r?.text) toast(r.text, 7000);
+  }));
   $("#dash").querySelectorAll("[data-done], [data-reopen]").forEach((b) => (b.onclick = async () => { b.disabled = true; await pjOp(b.dataset.done ? "done" : "reopen", { thread: b.dataset.done || b.dataset.reopen }); }));
   $("#dash").querySelector("details.tgrp.done")?.addEventListener("toggle", (e) => store.set("pjDoneOpen", e.target.open ? "1" : "0"));
   $("#dash").querySelectorAll("[data-land]").forEach((b) => (b.onclick = async () => {
@@ -980,6 +994,7 @@ async function removeJob(id, node = "") {
 }
 
 // ───────────── routing ─────────────
+let wantTab = ""; const pjDiffOpen = new Set(), pjDiffCache = new Map();
 function route() {
   const [, view, id, node] = location.hash.split("/"); // #/<view>/<id>[/<machine>]
   return view ? { view, id: id && decodeURIComponent(id), node: node ? decodeURIComponent(node) : "" } : { view: "list", node: "" };
@@ -1032,7 +1047,8 @@ function go() {
   syncSend();
   const saved = store.get(`tab:${cur.kind}:${wide() ? "w" : "n"}`);
   const savedPj = has.pj ? store.get("tab:coord") : null;
-  setTab(savedPj && has[savedPj] ? savedPj : has.pj && !savedPj ? "pj" : saved && has[saved] && (saved !== "split" || wide()) ? saved : has.chat ? (wide() && has.split && (cur.kind === "job" || cur.kind === "codex") ? "split" : "chat") : "term");
+  const want = wantTab; wantTab = "";                           // a link that asked for a particular view (e.g. "Changes" on the project page)
+  setTab(want && has[want] ? want : savedPj && has[savedPj] ? savedPj : has.pj && !savedPj ? "pj" : saved && has[saved] && (saved !== "split" || wide()) ? saved : has.chat ? (wide() && has.split && (cur.kind === "job" || cur.kind === "codex") ? "split" : "chat") : "term");
 }
 addEventListener("resize", () => {
   applyLayout(); renderSide();
@@ -1478,7 +1494,7 @@ function addEvent(e) {
     if (ops.length) {
       det.className = "tool dispatch";
       const line = (o) => o.cmd === "send" ? `<span class="dq">→ <b>${esc(o.name)}</b></span> ${esc((o.text || "").slice(0, 220))}` : o.cmd === "start" ? `<span class="dq">＋ <b>${esc(o.name || "")}</b>${o.agent ? ` (${esc(o.agent)})` : ""}</span> ${esc((o.text || "").slice(0, 220))}`
-        : o.cmd === "read" ? `<span class="dq dim">${t("reads")} <b>${esc(o.name)}</b></span>` : o.cmd === "note" ? `<span class="dq dim">${t("notes")}</span> ${esc((o.text || "").slice(0, 160))}` : o.cmd === "done" || o.cmd === "reopen" ? `<span class="dq dim">${t(o.cmd === "done" ? "marks finished" : "opens again")} <b>${esc(o.name)}</b></span>` : o.cmd === "rename" ? `<span class="dq dim">${t("renames")} <b>${esc(o.name)}</b></span> ${esc((o.text || "").slice(0, 80))}` : `<span class="dq dim">${t("looks at its threads")}</span>`;
+        : o.cmd === "read" ? `<span class="dq dim">${t("reads")} <b>${esc(o.name)}</b></span>` : o.cmd === "note" ? `<span class="dq dim">${t("notes")}</span> ${esc((o.text || "").slice(0, 160))}` : o.cmd === "review" ? `<span class="dq">⚖ <b>${esc(o.name)}</b></span> <span class="dim">${t("asks for a review")}</span>` : o.cmd === "done" || o.cmd === "reopen" ? `<span class="dq dim">${t(o.cmd === "done" ? "marks finished" : "opens again")} <b>${esc(o.name)}</b></span>` : o.cmd === "rename" ? `<span class="dq dim">${t("renames")} <b>${esc(o.name)}</b></span> ${esc((o.text || "").slice(0, 80))}` : `<span class="dq dim">${t("looks at its threads")}</span>`;
       det.querySelector("summary").innerHTML = `<span class="dlines">${ops.map((o) => `<span class="dl">${line(o)}</span>`).join("")}</span><span class="st pending">…</span>`;
     }
     const pre = document.createElement("pre"); pre.textContent = e.input; det.appendChild(pre);

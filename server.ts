@@ -11,7 +11,7 @@ import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
-import { Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
+import { Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename, dirname } from "node:path";
@@ -416,6 +416,15 @@ function scanTranscripts(limit: number, exclude: Set<string>): Transcript[] {
 }
 
 type TmuxS = { kind: "tmux"; name: string; windows: number; attached: number; activity: number; path: string; command: string };
+// Codex sessions ("cx-…" in tmux) that wait at a question in their terminal — an approval for a command, or whether to
+// trust a folder. Codex writes nothing to its record while it waits, so the screen is the only place to see it.
+const CX_ASK = /Would you like to run the following command\?|Press enter to confirm or esc to cancel|Trust this folder\?|Do you trust the (files|contents) |Allow Codex to /;
+let cxAsking = new Set<string>(), cxAskAt = 0;
+async function cxAskTick(names: string[]) {
+  if (Date.now() - cxAskAt < 2500) return; cxAskAt = Date.now(); const s = new Set<string>();
+  await Promise.all(names.filter((n) => /^cx-/.test(n)).map(async (n) => { try { const r = await run(["tmux", "capture-pane", "-p", "-t", n], { timeoutMs: 3000 }); if (r.code === 0 && CX_ASK.test(r.out.split("\n").slice(-30).join("\n"))) s.add(n); } catch {} }));
+  cxAsking = s;
+}
 async function listTmux(): Promise<TmuxS[]> {
   const r = await run(["tmux", "list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{pane_current_path}\t#{pane_current_command}"], { timeoutMs: 3000 });
   if (r.code !== 0) return [];
@@ -666,6 +675,7 @@ async function actCodexStart(body: any) {
   let hooked = false; try { hooked = /^\s*notify\s*=.*qd-notify/m.test(readFileSync(join(HOME, ".codex", "config.toml"), "utf8")); } catch {}
   const cmd = ["tmux", "new-session", "-d", "-s", name, "-c", cwd, "-x", "120", "-y", "40", "env", `QUARTERDECK_PORT=${PORT}`, bin];
   if (!hooked && !body.quiet) cmd.push("-c", `notify=${JSON.stringify([QD_NOTIFY, "codex"])}`);
+  if (body.noAsk) cmd.push("-a", "never");                                   // a project's thread that must not stop to ask: Codex's sandbox stays on, a refused command fails instead
   if (resume) cmd.push("resume", resume);
   if (prompt) cmd.push("--", prompt);                                         // "--": a message that starts with "-" is not an option
   const r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
@@ -1569,10 +1579,17 @@ async function machine(node: string, path: string, body?: unknown): Promise<any>
 function pjSnapshot() {
   const jobs: any[] = listJobs().map((j) => ({ ...j, node: "" })), codex: any[] = pjCodexLocal.map((c) => ({ ...c, node: "" }));
   for (const n of FLEET.nodes) { const d = nodeState.get(n.id)?.data; if (!d) continue; for (const j of d.jobs || []) jobs.push({ ...j, node: n.id }); for (const c of d.codex || []) codex.push({ ...c, node: n.id }); }
-  return { jobs, codex };
+  // terminals of Codex threads that show a question, as "<machine>/<tmux name>"
+  const asks = new Set<string>([...cxAsking].map((n) => "/" + n));
+  for (const n of FLEET.nodes) for (const x of nodeState.get(n.id)?.data?.tmux || []) if (x.ask) asks.add(`${n.id}/${x.name}`);
+  return { jobs, codex, asks };
 }
 const jobOfThread = (t: Thread, snap: { jobs: any[] }) => (t.agent === "claude" ? snap.jobs.find((j) => j.node === t.node && j.id === t.id) : undefined);
-const cxOfThread = (t: Thread, snap: { codex: any[] }) => (t.agent === "codex" ? snap.codex.find((c) => c.node === t.node && (c.tmux === t.tmux || (t.codexId && c.id === t.codexId))) : undefined);
+const cxOfThread = (t: Thread, snap: { codex: any[]; asks?: Set<string> }) => {
+  if (t.agent !== "codex") return undefined;
+  const c = snap.codex.find((c) => c.node === t.node && (c.tmux === t.tmux || (t.codexId && c.id === t.codexId)));
+  return t.tmux && snap.asks?.has(`${t.node}/${t.tmux}`) ? { ...(c || {}), asking: true } : c;   // also before Codex has a record (the trust question)
+};
 // The last things an agent said in a session, read from its record on this machine.
 function lastTexts(file: string, parse: (l: string) => Ev[], n = 2): string[] {
   const out: string[] = [];
@@ -1591,10 +1608,13 @@ function pjView() {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
     return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
-      threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap);
+      threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap); const mine = pjLandCache.get(`${p.id}/${t.name}`)?.info;
+        // files this thread's unmerged work shares with another thread's unmerged work: merging both will need care
+        const overlap = mine?.ahead > 0 && mine.files?.length ? p.threads.filter((o) => o !== t && !o.done).map((o) => { const li = pjLandCache.get(`${p.id}/${o.name}`)?.info; if (!li?.ahead || li.root !== mine.root || o.node !== t.node) return null;
+          const same = (li.files || []).filter((f: string) => mine.files.includes(f)); return same.length ? { with: o.name, n: same.length, files: same.slice(0, 3) } : null; }).filter(Boolean) : [];
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
         const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
-        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, overlap, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
@@ -1612,7 +1632,7 @@ async function pjTick() {
   try { pjNodeWatch(); } catch {}
   if (pjBusy || !pj.projects.length) return; pjBusy = true;
   try {
-    if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { pjCodexLocal = listCodex((await listTmux()).map((x) => x.name)); } catch {} }
+    if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { const names = (await listTmux()).map((x) => x.name); await cxAskTick(names); pjCodexLocal = listCodex(names); } catch {} }
     const snap = pjSnapshot(); let dirty = false; await pjQuotaTick();
     for (const p of pj.projects) {
       const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
@@ -1628,7 +1648,7 @@ async function pjTick() {
       if (pjBudget(p, snap)) dirty = true;
       for (const t of p.threads) {
         const key = `${p.id}/${t.name}`, j = jobOfThread(t, snap), c = cxOfThread(t, snap);
-        if (c && !t.codexId) { t.codexId = c.id; dirty = true; }
+        if (c?.id && !t.codexId) { t.codexId = c.id; dirty = true; }
         const st = threadState(t, j, c), was = t.state;
         if (t.done && (st === "working" || st === "asking")) { delete t.done; dirty = true; console.log(`[project] ${p.name}: ${t.name} is at work again — open`); }
         // merge information for a Claude thread that has a branch, refreshed when the session moves
@@ -1642,7 +1662,7 @@ async function pjTick() {
         pjPending.delete(key); t.state = st; dirty = true;
         if (!limiterOf(p).hit()) { p.paused = `more than ${tripsMax(p)} round trips in an hour`; console.warn(`[project] ${p.name} paused: ${p.paused}`); sendAll({ title: `⚠ ${p.name}`, body: tr("Paused: too many round trips between the coordinator and its threads. Look at it, then resume."), url: "/", tag: `pj:${p.id}` }); continue; }
         const last = st === "idle" ? (await threadLast(t, snap)).pop() || "" : "";
-        try { await machine("", "/api/send", { target: `job:${p.coordinator!.id}`, text: reportText(t, st, last, j ? textOf(j.needs) : "") }); console.log(`[project] ${p.name}: report ${t.name} (${st})`); }
+        try { await machine("", "/api/send", { target: `job:${p.coordinator!.id}`, text: reportText(t, st, last, j ? textOf(j.needs) : "") }); console.log(`[project] ${p.name}: report ${t.name} (${st})`); if (st === "idle" && /^review-/.test(t.name)) t.done = Date.now(); }   // a reviewer has one thing to say: once said, it is out of the way
         catch (e: any) { console.warn(`[project] ${p.name}: report ${t.name} not delivered: ${e?.message || e}`); t.state = was; }
       }
     }
@@ -1664,6 +1684,17 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   }
   if (cmd === "note") { const text = rest.join(" ").trim().slice(0, 500); if (!text) return "usage: note \"text\""; p.notes.push(text); if (p.notes.length > 200) p.notes.shift(); pjSave(); return "noted"; }
   if (cmd === "read") { const t = find(rest[0] || ""); if (!t) return "no such thread — see: threads"; const tx = await threadLast(t, snap); return tx.length ? tx.map((x) => x.slice(0, 2000)).join("\n---\n") : "(nothing written yet)"; }
+  if (cmd === "review") {                                    // a second look by a session that did not write the work — by default the other agent
+    const t = find(rest[0] || ""); if (!t) return 'usage: review <thread-name> [--agent claude|codex] — starts a reviewer thread for that thread\'s work';
+    const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "working" || st === "starting") return `${t.name} is still working — review it when it has reported`;
+    const land = pjLandCache.get(`${p.id}/${t.name}`)?.info; const root = p.roots.find((r) => r.node === t.node) || p.roots[0];
+    if (t.agent === "claude" && !land?.ahead) return `${t.name} has nothing unmerged on its branch to review`;
+    const agent = flags.agent === "claude" || flags.agent === "codex" ? flags.agent : t.agent === "claude" ? "codex" : "claude";
+    let rname = threadName(`review-${t.name}`); for (let i = 2; p.threads.some((x) => x.name === rname); i++) rname = threadName(`review-${t.name}`.slice(0, 21) + "-" + i);
+    const report = (await threadLast(t, snap)).pop() || "";
+    const out = await pjCommand(pid, ["start", "--agent", agent, "--name", rname, ...(p.roots.length > 1 ? ["--on", nodeLabel(t.node)] : []), reviewTask(t.name, land?.root || root.cwd, t.agent === "claude" ? land.branch : "", land?.ahead || 0, report)]);
+    return out.startsWith("started") ? `started ${rname} [${agent}] to review ${t.name}. Its report (first line "REVIEW of ${t.name}: OK" or "…: PROBLEMS") arrives here when it stops.` : out;
+  }
   if (cmd === "done" || cmd === "reopen") {
     const t = find(rest[0] || ""); if (!t) return `usage: ${cmd} <thread-name> — see: threads`;
     if (cmd === "reopen") { delete t.done; pjSave(); return `${t.name} is open again`; }
@@ -1685,7 +1716,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     console.log(`[project] ${p.name}: rename ${t ? t.name : "coordinator"} → ${title}`);
     return `${t ? t.name : "this conversation"} is now shown as "${title}"${t ? `. Keep using "${t.name}" with send and read.` : ""}`;
   }
-  if (cmd !== "start" && cmd !== "send") return 'commands: threads | done <name> | rename <name>|coordinator "New name" | start --agent claude|codex --name <short-name> [--on <machine>] "task" | send <name> "message" | read <name> | note "text"';
+  if (cmd !== "start" && cmd !== "send") return 'commands: threads | review <name> | done <name> | rename <name>|coordinator "New name" | start --agent claude|codex --name <short-name> [--on <machine>] "task" | send <name> "message" | read <name> | note "text"';
   if (p.paused) return `The project is paused (${p.paused}). Nothing was sent. Tell the user; they resume it in Quarterdeck.`;
   if (!limiterOf(p).hit()) { p.paused = `more than ${tripsMax(p)} round trips in an hour`; pjSave(); return `Limit reached: the project is now paused (${p.paused}). Tell the user.`; }
   if (cmd === "send") {
@@ -1704,7 +1735,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting" }; let startedIn = "";
   try {
     if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: pjMode(p.mode), prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
-    else { const r = await machine(node, "/api/codex/start", { cwd: root.cwd, prompt, quiet: true }); t.tmux = r.tmux; }
+    else { const r = await machine(node, "/api/codex/start", { cwd: root.cwd, prompt, quiet: true, noAsk: pjMode(p.mode) === "bypassPermissions" || /^review-/.test(name) }); t.tmux = r.tmux; }
   } catch (e: any) { return `could not start ${name}: ${e?.message || e}`; }
   p.threads.push(t); pjSave(); console.log(`[project] ${p.name}: started ${name} [${agent}] on ${nodeLabel(node)}`);
   return `started ${name} [${agent}${p.roots.length > 1 ? " on " + nodeLabel(node) : ""}]. A report arrives here when it stops.${startedIn ? ` (It was started in ${startedIn}, the trusted folder above the project's, and told that ${root.cwd} is its folder.)` : ""}${agent === "codex" ? " (If Codex has not seen this folder before, it first asks the user to trust it in its terminal.)" : ""}`;
@@ -1796,6 +1827,10 @@ async function pjAct(b: any) {
     }
     return json(r, r.ok ? 200 : 409);
   }
+  if (b.op === "review") {                                    // the user's button: the same as the coordinator's "review <name>"
+    const out = await pjCommand(p.id, ["review", String(b.thread || ""), ...(b.agent ? ["--agent", String(b.agent)] : [])]);
+    return out.startsWith("started") ? json({ ok: true, text: out }) : json({ error: out }, 409);
+  }
   if (b.op === "done" || b.op === "reopen") {                 // the user's own button on the project page
     const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t) return json({ error: "no such thread" }, 404);
     if (b.op === "done") t.done = Date.now(); else delete t.done;
@@ -1811,7 +1846,8 @@ async function landInfo(id: string) {
   const ahead = await g(["rev-list", "--count", `HEAD..${j.wt.branch}`]); if (ahead.code !== 0) return null;
   const stat = await g(["diff", "--shortstat", `HEAD...${j.wt.branch}`]); const dirty = await g(["status", "--porcelain"], j.wt.path);
   const head = await g(["rev-parse", "--short", j.wt.branch]);
-  return { branch: j.wt.branch, root: j.wt.origin, ahead: Number(ahead.out.trim()) || 0, stat: stat.out.trim(), uncommitted: dirty.code === 0 ? dirty.out.split("\n").filter(Boolean).length : 0, head: head.out.trim() };
+  const names = Number(ahead.out.trim()) > 0 ? await g(["diff", "--name-only", `HEAD...${j.wt.branch}`]) : null;
+  return { branch: j.wt.branch, root: j.wt.origin, ahead: Number(ahead.out.trim()) || 0, stat: stat.out.trim(), files: names?.code === 0 ? names.out.split("\n").filter(Boolean).slice(0, 400) : [], uncommitted: dirty.code === 0 ? dirty.out.split("\n").filter(Boolean).length : 0, head: head.out.trim() };
 }
 async function actLand(b: any) {
   const info = await landInfo(String(b.id || "")); if (!info) return json({ error: "this session has no branch of its own to merge" }, 400);
@@ -1893,7 +1929,14 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const cx = url.searchParams.get("codex"); const f = cx ? codexFile(cx) : findSessionFile(url.searchParams.get("session") || "");
       return f ? json({ texts: lastTexts(f, cx ? (codexEvents as unknown as (l: string) => Ev[]) : parseLine, 2) }) : json({ error: "no such session" }, 404);
     }
-    if (path === "/api/land" && req.method === "GET") { const info = await landInfo(url.searchParams.get("id") || ""); return info ? json(info) : json({ error: "no branch" }, 404); }
+    if (path === "/api/land" && req.method === "GET") {
+      const info: any = await landInfo(url.searchParams.get("id") || ""); if (!info) return json({ error: "no branch" }, 404);
+      if (url.searchParams.get("diff")) {                       // what merging would bring in, for reading before the merge
+        const d = await run(["git", "-C", info.root, "diff", `HEAD...${info.branch}`], { timeoutMs: 20000 });
+        info.diff = d.code === 0 ? d.out.slice(0, 400_000) : ""; info.cut = d.out.length > 400_000;
+      }
+      return json(info);
+    }
     if (path === "/api/screen") { // what a terminal currently shows, as text (same content the Terminal view streams) — for diagnosing menu / live-text parsing
       const key = normKey(url.searchParams.get("target") || ""); const p = targetCommand(key) ? getPty(key) : null;
       return p ? json({ cols: p.cols, rows: p.rows, lines: p.lines() }) : json({ error: "bad target" }, 400);
@@ -1915,9 +1958,10 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const jobs = listJobs();
       const jobSids = new Set(jobs.map((j) => j.sessionId));
       const transcripts = listTranscripts(Number(url.searchParams.get("limit") || 40), jobSids);
-      const tmux = (await listTmux()).map((x) => ({ ...x, agent: agentOf(x.name) }));
+      const tmux0 = await listTmux(); await cxAskTick(tmux0.map((x) => x.name));
+      const tmux = tmux0.map((x) => ({ ...x, agent: agentOf(x.name), ...(cxAsking.has(x.name) ? { ask: true } : {}) }));
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
-      let codex: any[] = []; try { codex = listCodex(tmux.map((x) => x.name)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
+      let codex: any[] = []; try { codex = listCodex(tmux.map((x) => x.name)).map((c: any) => (c.tmux && cxAsking.has(c.tmux) ? { ...c, asking: true } : c)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
       pjCodexLocal = codex;
       return json({ jobs, transcripts, tmux, codex, cwds, marks, projects: pjView(), handoffs: Object.fromEntries(handoffs), ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }

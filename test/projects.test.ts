@@ -1,6 +1,6 @@
 // Coordinated projects: the parts that need no server (lib/projects.ts).
 import { expect, test } from "bun:test";
-import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
+import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, reviewTask, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
 
 const p: Project = { id: "ab12cd", name: "Word counter", instructions: "Python 3.11, no dependencies.", roots: [{ node: "", cwd: "/home/me/wc" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: ["tests use unittest"], created: 0 };
 const label = (n: string) => (n ? n.toUpperCase() : "Desk");
@@ -87,4 +87,17 @@ test("both prompts teach task-shaped threads and the done command", () => {
     expect(text).toContain("qd done <name>");
     expect(text).toContain("A thread is for a task, not for ever");
   }
+});
+
+test("a Codex thread whose terminal shows a question is asking, with or without a record", () => {
+  const t: any = { name: "r", agent: "codex", node: "", at: Date.now(), tmux: "cx-1" };
+  expect(threadState(t, undefined, { asking: true } as any)).toBe("asking");
+  expect(threadState(t, undefined, { state: "working", asking: true } as any)).toBe("asking");
+  expect(threadState(t, undefined, { state: "working" })).toBe("working");
+});
+test("a reviewer is told to look at a copy and never to write into the repository", () => {
+  const text = reviewTask("mul", "/p", "worktree-mul", 2, "did things");
+  expect(text).toContain("git -C \"/p\" archive worktree-mul");
+  expect(text).toContain("REVIEW of mul: OK");
+  expect(reviewTask("cx", "/p", "", 0, "")).toContain("git -C \"/p\" status --short");
 });

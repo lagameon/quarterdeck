@@ -644,3 +644,6 @@ details.tgrp.done > summary { cursor: pointer; list-style: none; } details.tgrp.
 
 .puse.near { color: var(--warn); } .trow .tuse { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 #pjDlg .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } @media (max-width: 560px) { #pjDlg .two { grid-template-columns: 1fr; } }
+
+.trow .toverlap { flex-basis: 100%; color: var(--warn); font-size: 12.5px; overflow-wrap: anywhere; } .trow a.mini.btnlink { text-decoration: none; }
+.tdiff { border: 1px solid var(--line); border-radius: 8px; margin: 2px 0 8px; max-height: 60vh; overflow: auto; } .tdiff .diff { border-top: 0; border-radius: 8px; }
