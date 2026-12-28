@@ -11,6 +11,7 @@ import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
+import { applyMarks, type Marks } from "./lib/marks";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { isSelfCheck } from "./lib/selfname";
@@ -1447,21 +1448,9 @@ function heldDone(key: string): string {                       // "" = send it
   if (DONE_GAP_MS && Date.now() - (lastDonePush.get(key) || 0) < DONE_GAP_MS) return "too soon after the last one";
   return "";
 }
-// Marks on sessions, shared by every device: pinned (kept at the top) and handled (a finished session you have dealt
-// with — it leaves the "to look at" pile until it does something again). Keys: "<node>:<id>" for Claude Code sessions,
-// "<node>:cx:<id>" for Codex; the value of `handled` is the time it was marked.
-const marks: { pinned: Record<string, number>; handled: Record<string, number> } = { pinned: {}, handled: {}, ...(confRead("marks.json", {}) || {}) };
-function setMarks(b: any) {
-  const now = Date.now();
-  for (const it of Array.isArray(b?.items) ? b.items.slice(0, 500) : [b]) {
-    const key = String(it?.key || ""); if (!/^[\w.-]*:(cx:)?[0-9a-f-]{6,40}$/.test(key)) continue;
-    if (typeof it.pinned === "boolean") { if (it.pinned) marks.pinned[key] = now; else delete marks.pinned[key]; }
-    if (typeof it.handled === "boolean") { if (it.handled) marks.handled[key] = now; else delete marks.handled[key]; }
-  }
-  for (const m of [marks.pinned, marks.handled]) { const ks = Object.keys(m); if (ks.length > 2000) for (const k of ks.sort((a, c) => m[a] - m[c]).slice(0, ks.length - 2000)) delete m[k]; }
-  confWrite("marks.json", marks);
-  return json(marks);
-}
+// Marks on sessions, shared by every device: pinned, handled, later (lib/marks.ts).
+const marks: Marks = { pinned: {}, handled: {}, later: {}, ...(confRead("marks.json", {}) || {}) };
+function setMarks(b: any) { applyMarks(marks, Array.isArray(b?.items) ? b.items : [b]); confWrite("marks.json", marks); return json(marks); }
 function setNotifyPrefs(b: any) {
   if (typeof b?.key === "string" && /^[\w-]{0,24}:[0-9a-f]{6,12}$/.test(b.key) && ["all", "needs", "mute"].includes(b.mode)) {
     if (b.mode === "all") delete notifyPrefs.sessions[b.key]; else notifyPrefs.sessions[b.key] = b.mode;

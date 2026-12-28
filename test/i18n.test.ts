@@ -23,6 +23,11 @@ test("public/i18n.js: plain keys, none twice", () => {
   const src = read("public/i18n.js"), zh = keysOf(src, "const zh = {", "\n};");
   expect(zh.length).toBeGreaterThan(300); expect(twice(zh)).toEqual([]); expect(twice(keysOf(src, "const en = {", "};"))).toEqual([]);
 });
+test("the page: every text given to t() as it stands, and every data-i18n text, has a Chinese entry", () => {
+  const zh = keysOf(read("public/i18n.js"), "const zh = {", "\n};"), page = read("public/index.html");
+  const used = [...read("public/app.js").matchAll(new RegExp(String.raw`(?<![\w.])t\(\s*(${STR})`, "g"))].map((m) => text(m[1])).concat([...page.matchAll(/data-i18n(?: [^>]*)?>([^<]+)</g)].map((m) => m[1]));
+  expect(used.length).toBeGreaterThan(300); expect([...new Set(used)].filter((k) => k && !zh.includes(k))).toEqual([]);
+});
 test("server texts: none twice, and every text given to tr() has a Chinese entry", () => {
   const keys = keysOf(read("server.ts"), "const ZH: Record<string, string> = {", "\n};"); expect(twice(keys)).toEqual([]);
   const src = ["server.ts", ...readdirSync(join(import.meta.dir, "../lib")).filter((f) => f.endsWith(".ts")).map((f) => "lib/" + f)].map(read).join("\n");

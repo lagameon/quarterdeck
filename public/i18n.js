@@ -111,6 +111,14 @@ const zh = {
   "← does nothing here: Claude's session overview is the Quarterdeck home page": "这里按 ← 不起作用：会话总览就是 Quarterdeck 首页", "Notifications reach no device since {d} ({n} not delivered): the phone's subscription ended. Open Quarterdeck on the phone and tap 🔔.": "从 {d} 起通知发不到任何设备（已有 {n} 条没送达）：手机上的订阅失效了。在手机上打开 Quarterdeck，点一下 🔔。",
   "updating…": "更新中…", "A new version is ready — tap to reload": "有新版本——点这里刷新",
   "global": "全局", "global rules": "全局规则", "parent": "上级", "parent rules": "上级规则", "this folder": "本文件夹", "this folder rules": "本文件夹规则", "auto-memory": "自动记忆",
+  // the one list and what is selected in it
+  "1 thread": "1 条对话串", "{n} need you": "{n} 件等你", "{n} to review": "{n} 件待审查", "{n} more": "还有 {n} 条", "show fewer": "收起", "{n} finished": "已完成 {n} 条",
+  "To review": "待审查", "Quiet": "安静", "No project": "不属于项目", "By state": "按状态", "By project": "按项目", "Group the list by project or by state (G)": "按项目或按状态分组（G）", "Its threads": "它的对话串", "Earlier sessions, terminals": "以前的会话、终端",
+  "waiting {t}": "等了 {t}", "asked just now": "刚问", "back at {t}": "{t} 回来", "Back at {t}": "{t} 再提醒", "paused": "已暂停", "ready to merge": "可以合并", "review: problems": "审查有问题", "review: OK": "审查通过", "Review: problems": "审查有问题", "Review: OK": "审查通过", "Not reviewed yet": "还没审查过", "Not verified": "没验证的",
+  "Nothing is waiting for you": "没有事等你", "Nothing is waiting for you, {n} to review": "没有事等你，{n} 件待审查", "{n} things are waiting for you": "{n} 件事等你处理",
+  "Reply…": "回复…", "Reply sent": "回复已发出", "Answered": "已回答", "Undo": "撤销", "Later": "稍后", "More": "更多", "Come back in": "什么时候回来", "1 hour": "1 小时后", "this evening": "今晚", "tomorrow morning": "明天早上", "Read the review": "看审查", "Project page": "项目页", "What it said last": "它最后说的话",
+  "This one has to be answered in the conversation.": "这个问题要到对话里回答。", "Usage": "用量", "Machines": "机器", "A machine needs a look": "有机器需要看一下", "Try the new home page": "试试新首页", "Back to the old home page": "回到旧首页",
+  "move": "移动", "open": "打开", "choose": "选答案", "handled": "已处理", "later": "稍后", "undo": "撤销", "by project": "按项目",
 };
 // Where one English word needs two translations, the second use has a key of its own; this is what English shows for it.
 const en = { "stopped (thread)": "stopped" };

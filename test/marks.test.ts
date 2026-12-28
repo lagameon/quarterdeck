@@ -1,0 +1,27 @@
+// Pinned, handled, later (lib/marks.ts): kept on the server, so what a page sends is checked here.
+import { expect, test } from "bun:test";
+import { ABOUT_MAX, applyMarks, type Marks } from "../lib/marks";
+const NOW = 1_800_000_000_000, KEY = ":a41c07e2", fresh = (): Marks => ({ pinned: {}, handled: {}, later: {} }), put = (m: Marks, ...items: any[]) => applyMarks(m, items, NOW);
+
+test("each mark is set and taken away by itself", () => {
+  const m = fresh(); put(m, { key: KEY, pinned: true }, { key: KEY, handled: true }, { key: KEY, later: { until: NOW + 5000, about: "Which colour?" } });
+  expect(m).toEqual({ pinned: { [KEY]: NOW }, handled: { [KEY]: NOW }, later: { [KEY]: { until: NOW + 5000, about: "Which colour?" } } });
+  put(m, { key: KEY, handled: false }); expect(m.handled).toEqual({}); expect(m.later[KEY]).toBeDefined(); expect(m.pinned[KEY]).toBe(NOW);
+  put(m, { key: KEY, later: null }); expect(m.later).toEqual({}); expect(m.pinned[KEY]).toBe(NOW);
+});
+test("later: a time that is past, absurd or no number is refused; the text is cut", () => {
+  for (const until of [NOW, NOW - 1, NOW + 400 * 86400_000, NaN, Infinity, String(NOW + 5000), undefined]) expect(put(fresh(), { key: KEY, later: { until, about: "" } }).later).toEqual({});
+  for (const later of [true, "x", 0, {}]) expect(put(fresh(), { key: KEY, later }).later).toEqual({});
+  expect(put(fresh(), { key: KEY, later: { until: NOW + 1, about: "x".repeat(999) } }).later[KEY].about.length).toBe(ABOUT_MAX);
+});
+test("what is over is dropped the next time something is marked", () => {
+  const m = put(fresh(), { key: KEY, later: { until: NOW + 1000, about: "" } }); applyMarks(m, [{ key: ":bbbbbbbb", pinned: true }], NOW + 2000); expect(m.later).toEqual({});
+});
+test("only keys of sessions are taken", () => {
+  for (const key of ["", "a41c07e2", ":../../x", "__proto__", ":a41", null, 5]) expect(put(fresh(), { key, handled: true, later: { until: NOW + 1, about: "" } })).toEqual(fresh());
+  expect(Object.keys(put(fresh(), { key: "gpu:cx:01a2b3c4-0000-7000", handled: true }).handled)).toEqual(["gpu:cx:01a2b3c4-0000-7000"]);
+});
+test("each kind keeps its newest 2000", () => {
+  const m = fresh(); for (let i = 0; i < 2001; i++) m.later[`:${(0xa00000 + i).toString(16)}`] = { until: NOW + 1000 + i, about: "" }; put(m, {});
+  expect(Object.keys(m.later).length).toBe(2000); expect(m.later[":a00000"]).toBeUndefined();
+});

@@ -39,7 +39,7 @@ Five ideas explain most of the code:
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
-| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `pjtext.js` (reads a coordinator's messages), `sw.js` |
+| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `home.js` (what is in the list, and where), `pjtext.js` (reads a coordinator's messages), `sw.js` |
 | `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
@@ -53,7 +53,7 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | `config.json` | you | Settings. Most are read once at startup; `projectRoots`, `baseUrl`, `telegram`, `notifyDone` and `hideBody` are read again when used |
 | `vapid.json`, `subscriptions.json`, `push_state.json` | push | Push keys · subscribed devices · since when no device is reachable |
 | `notify_prefs.json` | push | Per-session setting and quiet hours |
-| `marks.json` | `setMarks` | Pinned and handled sessions |
+| `marks.json` | `setMarks`, `lib/marks.ts` | Pinned and handled sessions, and what is put off until later (with the time and what it was about) |
 | `projects.json` | coordinated projects | Projects, their threads, notes, limits |
 | `codex_tmux.json` | Codex | Codex session id → the tmux session it runs in |
 | `selfcheck.json` | self-check | The last result |
@@ -293,8 +293,11 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Part | Main functions | Notes |
 |---|---|---|
 | Routing | `route`, `go`, `teardown` | `#/<view>/<id>[/<machine>]`; views `job`, `t` (transcript), `cx` (Codex), `tmux`, `shell`, `here`, `proj`, or a plug-in's page |
-| Dashboard | `renderDash`, `jobCard`, `codexCard`, `finishedSection`, `renderOverview`, `machinesBlock` | A project page is the same view narrowed to one folder |
-| Sidebar, switcher | `allItems`, `renderSide`, `renderFind` | Both draw from one flat list; the sidebar shows from 760 px |
+| The list | `renderList`, `rowHtml`; the rules in `home.js` | From 760 px beside the page, on a phone the page itself (`applyLayout`) |
+| The selected row | `renderPane`, `paneHtml`, `paneChat`, `lookAtSel` | `#homeA`, on a phone `#sheet`; see below |
+| Usage page | `renderUsage`, `renderOverview`, `machinesBlock` | `#/usage`; also the device's settings |
+| Project page, previous home page | `renderDash`, `jobCard`, `codexCard`, `finishedSection` | A project page is the previous dashboard narrowed to one folder |
+| Switcher, previous sidebar | `allItems`, `renderFind`, `renderSide` | |
 | Header of a session | `refreshMeta` | Stop, pin, notification setting, context, handover (`handoff`) |
 | Views | `setTab` | `chat`, `term`, `split`, `changes`, `pj`; the choice is remembered per kind of session |
 | Chat | `openChat`, `addEvent`, `renderLive`, `renderActivity`, `follow` | `/ws/tail`; the live preview element becomes the finished message |
@@ -307,6 +310,18 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Changes | `loadChanges`, `diffHtml` | |
 | New session | `openNew`, `loadProjects`, `loadMemory` | |
 | Push, sounds | `ensurePush`, `pushOff`, `chime`, `speakLatest`, `notifyTransitions` | |
+
+**The one list.** `public/home.js` has no DOM and no network: `listRows` puts every session and project into one of four groups,
+exactly once; `byProject` regroups the same rows; `lastReview` and `reportOf` read what the project listing says about reports.
+`reportOf` is the only place that knows the names of those fields; without them everything goes by a thread's state.
+What to know before changing it:
+
+- A row's `key` (`job:`, `cx:`, `tmux:`, `co:`, `th:`) is its identity for selection, drafts and what is held back.
+- `aside` in `app.js` says whether the user has put a row out of the way: `handled` and `later` are marks on the server (`lib/marks.ts`), `sent` is local, for a row just answered. A mark `later` holds for one question or one state of the branch (`about`).
+- An answer is held for `HOLD` (4 s) because a key pressed in a session cannot be taken back. `flushHeld` sends it as soon as the user moves on, opens something or leaves the page. Before it goes out the menu is read again (`answerMenu`, `reply`).
+- The menu on a session's screen is asked for only for the selected row: `/api/prompt` opens a terminal client on the server.
+- The conversation under the row is a `miniChat` with `unwatched`: it must not count as being read, or the phone gets no push.
+- `newHome()` is the switch back to the previous home page, kept on the device; both draw into `#dash`.
 
 **Coordinated projects on the page:**
 

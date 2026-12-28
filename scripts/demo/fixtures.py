@@ -44,7 +44,7 @@ T_WEB = job("7e5d0001", "Release 3.9 · webhooks", "done", "duplicate delivery f
 T_WEB["wt"] = {"path": f"{H}/code/shop-api/.claude/worktrees/webhooks", "branch": "worktree-webhooks", "origin": f"{H}/code/shop-api"}; T_WEB["ctx"] = {"used": 301000, "limit": 367000, "compactions": 2}
 T_LOAD = job("9a1d0002", "Release 3.9 · load-test", "working", "replaying 40k recorded events against the new handler", "/home/alex/shop-api", 0, phase="working", tempo="active")
 LOCAL_JOBS += [COORD, T_WEB]; GPU_JOBS.insert(0, T_LOAD)
-CODEX = [{"kind": "codex", "id": "01a2b3c4-0000-7000-8000-00000000c0de", "title": "Write regression tests for the webhook handler", "cwd": f"{H}/code/shop-api", "mtime": NOW - 40_000, "state": "working", "version": "0.180.0", "tmux": "cx-7f3a"}]
+CODEX = [{"kind": "codex", "last": "suite written; running it against the fix: 14 of 22 cases", "id": "01a2b3c4-0000-7000-8000-00000000c0de", "title": "Write regression tests for the webhook handler", "cwd": f"{H}/code/shop-api", "mtime": NOW - 40_000, "state": "working", "version": "0.180.0", "tmux": "cx-7f3a"}]
 PROJECT = {"id": "5e1ec7", "name": "Release 3.9", "instructions": "Node 22, TypeScript. Tests with vitest. Nothing ships on a Friday.", "roots": [{"node": "", "cwd": f"{H}/code/shop-api"}, {"node": "gpu", "cwd": "/home/alex/shop-api"}],
            "maxThreads": 4, "paused": "", "notes": 2, "trips": 7, "tripsMax": 40,
            "coordinator": {"id": "c0de0001", "state": "done", "last": "The webhooks fix is **ready to merge**: the duplicate delivery is gone and three tests cover it. `tests` (Codex) is writing the regression suite, and `load-test` is replaying 40k recorded events on the GPU box.\n\nNEEDS YOU: the fix changes the idempotency window from 60 seconds to 72 hours, which means about 2 GB more in the cache. Keep 72 hours, or use 24?"},
@@ -163,12 +163,12 @@ SEARCH = _pj("5ea2c4", "Search rewrite", f"{H}/code/search", "c0de0002", "`ranki
     _th("synonyms", "5e010002", "asking", "The synonym list has no licence. How should I go on?", 7),
     _th("indexer", "5e010003", "working", "rebuilding the index: 61%", 34, land=_wt("indexer", "search", 1, "3 files changed, 64 insertions(+), 12 deletions(-)", "19fe002", []))] + _done("benchmarks", "tokenizer", "stop-words", "api-draft", "query-parser"), 12_700_000)
 STORE = _pj("570123", "Storefront redesign", f"{H}/code/shop-web", "c0de0003", "The review of `checkout-form` found two problems; I will pass them on as soon as the project runs again. `product-page` finishes the step it is in and then waits.", [
-    # `review` is what the page needs from the server and does not get yet: the last review of this thread's work
     _th("checkout-form", "5f010001", "idle", "The address form is split into three steps", 95, overlap=[{"with": "product-page", "n": 2, "files": ["src/components/Field.tsx", "src/styles/forms.css"]}], land=_wt("checkout-form", "shop-web", 3, "9 files changed, 340 insertions(+), 121 deletions(-)", "e02b7d1", []),
-        review={"by": "review-checkout-form", "result": "PROBLEMS", "head": "e02b7d1", "text": "The postcode check rejects valid Irish codes, and the test for it asserts nothing."}),
+        report={"at": NOW - 95 * 60_000, "result": "The address form is split into three steps", "needs": [], "unverified": ["how it behaves with a screen reader"]}),
     _th("product-page", "5f010002", "working", "size table: finishing the step it is in", 26, land=_wt("product-page", "shop-web", 2, "4 files changed, 96 insertions(+), 20 deletions(-)", "b1180fe", [])),
-    _th("review-checkout-form", "", "done", "", 80, agent="codex", codexId="01a2b3c4-0000-7000-8000-00000000ec4e")] + _done("colours", "header"), 20_100_000, paused="today's budget is used up (20.1M of 20.0M tokens)", dailyTokens=20_000_000)
-DOCS = _pj("d0c5d0", "Docs site", f"{H}/code/docs", "c0de0004", "Everything asked for is merged: the new navigation, the search box and the API pages. Nothing is running.", [_th("api-pages", "d0010001", "idle", "42 pages generated; merged", 900, land={**_wt("api-pages", "docs", 0, "", "aa31f09", [])})] + _done("navigation", "search-box", "dead-links", "dark-mode"), 0)
+    _th("review-checkout-form", "", "done", "", 80, agent="codex", codexId="01a2b3c4-0000-7000-8000-00000000ec4e",
+        report={"at": NOW - 80 * 60_000, "result": "REVIEW of checkout-form: PROBLEMS", "needs": [], "unverified": [], "review": {"of": "checkout-form", "verdict": "PROBLEMS", "first": "The postcode check rejects valid Irish codes, and the test for it asserts nothing."}})] + _done("colours", "header"), 20_100_000, paused="today's budget is used up (20.1M of 20.0M tokens)", dailyTokens=20_000_000)
+DOCS = _pj("d0c5d0", "Docs site", f"{H}/code/docs", "c0de0004", "Everything asked for is merged: the new navigation, the search box and the API pages. Nothing is running.", [_th("api-pages", "d0010001", "idle", "42 pages generated; merged", 900, land={**_wt("api-pages", "docs", 0, "", "aa31f09", [])}, report={"at": NOW - 900 * 60_000, "result": "42 API pages generated and merged", "needs": ["The old API pages still get 300 visits a day. Redirect them to the new ones, or keep both for a while?"], "unverified": []})] + _done("navigation", "search-box", "dead-links", "dark-mode"), 0)
 def _members(ps, st):
     out = []
     for p in ps:
@@ -193,14 +193,14 @@ HOME["jobs"] += [_more("ab010001", "invoice template", "comparing the PDF with l
 # what each session said last (the page reads it from the conversation's stream); any other session has nothing to show
 def _said_last(text): return [ev("assistant", 900, 3, text=text)]
 HOME_CHATS = {
-    "a41c07e2": _said_last("The duplicate is fixed and covered by three tests.\n\nOne decision is yours: the retry policy. Stripe gives up on an event after its own schedule, but **our** worker marks a job failed after 3 attempts, one second apart. Twice last month that was shorter than a deploy, and 11 paid orders had to be repaired by hand."),
+    "a41c07e2": CHAT[:-1] + _said_last("The duplicate is fixed and covered by three tests.\n\nOne decision is yours: the retry policy. Stripe gives up on an event after its own schedule, but **our** worker marks a job failed after 3 attempts, one second apart. Twice last month that was shorter than a deploy, and 11 paid orders had to be repaired by hand."),
     "1a9047c3": _said_last("The import script is ready and the dry run is clean: 8,412 customers, 214 of them without a country. 190 of those have a German phone number, the rest have none."),
     "5e010002": _said_last("The word list I was going to use comes without a licence, so we should not ship it. The query log of the last year has about 5,200 terms people actually type, which is enough to build a list of our own."),
-    "5f010001": _said_last("The address form is split into three steps: address, delivery, payment. Each step checks its own fields, and going back keeps what was typed. Nine tests pass."),
+    "5f010001": [ev("user", 901, 140, text="Split the address form of the checkout into steps. Keep what was typed when somebody goes back."), ev("tool", 902, 131, name="Edit", summary="src/components/Field.tsx", input="{}", toolId="u1"), ev("result", 903, 131, toolId="u1", text="updated", isError=False), ev("tool", 904, 120, name="Bash", summary="npm test -- checkout", input="{}", toolId="u2"), ev("result", 905, 120, toolId="u2", text="9 passed", isError=False)] + _said_last("The address form is split into three steps: address, delivery, payment. Each step checks its own fields, and going back keeps what was typed. Nine tests pass."),
     "5e010001": _said_last("Results are now ranked by exact match first, then by freshness. 18 tests pass."),
     "7e5d0001": _said_last("The duplicate is fixed and covered by three tests. Committed as 4c1e9aa on worktree-webhooks."),
 }
-HOME["marks"]["handled"] = {":0b5e55ed": NOW + 1}
+HOME["marks"].update({"handled": {":0b5e55ed": NOW + 1}, "later": {}})
 HOME_FLEET = copy.deepcopy(FLEET)
 HOME_FLEET["nodes"][0]["data"]["machine"]["health"]["disk"].update({"freePct": 6.1, "freeGB": 56.7, "low": True})
 HOME_PROMPTS = {"job:a41c07e2": MENU, "job:5e010002": ASK_SYN}                       # what each asking session shows on its screen; the others show no menu
@@ -214,7 +214,7 @@ _said = {"5e1ec7": "`webhooks` is merged. `tests` (Codex) is finishing the regre
 for _p in QUIET["projects"]:
     _p["paused"] = ""; _p["dailyTokens"] = 0; _p["coordinator"]["last"] = _said.get(_p["id"], _p["coordinator"]["last"])
     for _t in _p["threads"]:
-        _t["overlap"] = []; _t.pop("review", None)
+        _t["overlap"] = []; _t.pop("report", None)
         if _t["name"] in ("webhooks", "ranking", "checkout-form"): _t["state"] = "done"; _t["land"] = None
         elif _t["state"] == "asking" or _t["name"] == "product-page": _t["state"] = "working"; _t["note"] = {"synonyms": "building the word list: 1,900 of 5,200 terms", "product-page": "size table: layout done, wiring the data"}[_t["name"]]
 _st = {t.get("id"): t for p in QUIET["projects"] for t in p["threads"]}

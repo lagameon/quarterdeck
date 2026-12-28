@@ -39,6 +39,9 @@ ctx = playwright.webkit.launch().new_context(viewport={"width": 1180, "height": 
 ctx = playwright.webkit.launch().new_context(viewport={"width": 390, "height": 844}, has_touch=True)   # iPhone
 ```
 
+`python3 scripts/demo/pagecheck.py` does this for the list and the selected row, on fictional data (about 30 seconds):
+run it after a change to `public/app.js`, `public/home.js` or `public/style.css`, and add to it what it does not cover.
+
 Check at both sizes: no page errors, the thing you changed, and what sits next to it (composer, option card, key bar).
 Look at a screenshot before believing a layout. Anything about feel — dragging, the on-screen keyboard, momentum
 scrolling — cannot be settled here: say so and ask for a check on the device.

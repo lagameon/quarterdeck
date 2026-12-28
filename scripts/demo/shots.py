@@ -2,7 +2,7 @@
 """Regenerate the README screenshots and the demo GIF.
 
     python3 scripts/demo/shots.py            (needs: bun, playwright for Python + Chrome, Pillow)
-    python3 scripts/demo/shots.py --home     only the pictures of the new home page (docs/img/home2-*.png)
+    python3 scripts/demo/shots.py --home DIR   only the list and the selected row, in every state, into DIR
 
 Starts a throw-away Quarterdeck on a spare port with an empty config, opens it in a headless browser and answers
 EVERY API call and live connection from scripts/demo/fixtures.py — the pictures can never contain a real session.
@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import fixtures as F
 
 ROOT = Path(__file__).resolve().parents[2]; OUT = ROOT / "docs" / "img"; OUT.mkdir(parents=True, exist_ok=True)
-PORT = 7790; BASE = f"http://127.0.0.1:{PORT}"
+PORT = int(os.environ.get("QD_DEMO_PORT", "7790")); BASE = f"http://127.0.0.1:{PORT}"
 
 def start_server():
     conf = Path(tempfile.mkdtemp(prefix="qd-demo-"))
@@ -62,7 +62,7 @@ def home_state(quiet=False):
     d, f = (F.QUIET, F.QUIET_FLEET) if quiet else (F.HOME, F.HOME_FLEET)
     return {"api": {"/api/sessions": d, "/api/fleet": f, "/api/stats": F.HOME_STATS}, "prompts": {} if quiet else dict(F.HOME_PROMPTS), "chats": F.HOME_CHATS}
 
-def home_shots(b):
+def home_shots(b, out):
     row = lambda key: lambda pg: pg.locator(f'#sideList [data-k="{key}"]').click()
     pay, bad = row("job:/a41c07e2"), row("th:/570123/checkout-form")
     plan = [("desktop-needs", True, False, pay), ("desktop-review", True, False, bad), ("desktop-quiet", True, True, None), ("desktop-by-project", True, False, lambda pg: (pay(pg), pg.keyboard.press("g"))),
@@ -76,7 +76,7 @@ def home_shots(b):
         if not pg.locator("#sideList .lr").count(): raise SystemExit(f"{name}: the list is empty (did `bun install` run in this checkout?) {errors}")
         if act: act(pg)
     open_[-1][2].wait_for_timeout(1200)
-    for name, ctx, pg, act in open_: pg.screenshot(path=str(OUT / f"home2-{name}.png")); ctx.close()
+    for name, ctx, pg, act in open_: pg.screenshot(path=str(out / f"{name}.png")); ctx.close()
     if errors: raise SystemExit("page errors:\n" + "\n".join(errors))
 
 def main():
@@ -84,12 +84,11 @@ def main():
     try:
         with sync_playwright() as p:
             b = p.chromium.launch(channel="chrome")
-            if "--home" in sys.argv: home_shots(b); b.close(); return
-            # 1. dashboard, desktop
-            ctx, pg = page_for(b, 1440, 900, 2, {}); pg.goto(BASE); pg.wait_for_timeout(2500)
+            if "--home" in sys.argv: out = Path(sys.argv[sys.argv.index("--home") + 1]); out.mkdir(parents=True, exist_ok=True); home_shots(b, out); b.close(); return
+            # 1. the list with a question selected, desktop · 2. the list on a phone
+            ctx, pg = page_for(b, 1440, 900, 2, home_state()); pg.goto(BASE); pg.wait_for_timeout(1800); pg.locator('#sideList [data-k="job:/a41c07e2"]').click(); pg.wait_for_timeout(1500)
             pg.screenshot(path=str(OUT / "dashboard-desktop.png")); ctx.close()
-            # 2. dashboard, phone
-            ctx, pg = page_for(b, 390, 844, 3, {}); pg.goto(BASE); pg.wait_for_timeout(2500)
+            ctx, pg = page_for(b, 390, 844, 3, home_state()); pg.goto(BASE); pg.wait_for_timeout(2500)
             pg.screenshot(path=str(OUT / "dashboard-phone.png")); ctx.close()
             # 3. chat with a question as buttons, phone
             st = {"menu": True}; ctx, pg = page_for(b, 390, 844, 3, st); pg.goto(BASE + "/#/job/a41c07e2"); pg.wait_for_timeout(1500)
@@ -104,7 +103,7 @@ def main():
             pg.locator("details.file summary").first.click(); pg.wait_for_timeout(400)
             pg.screenshot(path=str(OUT / "changes-desktop.png")); ctx.close()
             # 6. new session: project picker + the memory the session will load, phone
-            ctx, pg = page_for(b, 390, 844, 3, {}); pg.goto(BASE); pg.wait_for_timeout(1800); pg.click("#newBtn"); pg.wait_for_timeout(1500)
+            ctx, pg = page_for(b, 390, 844, 3, {}); pg.goto(BASE); pg.wait_for_timeout(1800); pg.click("#listHead [data-new]"); pg.wait_for_timeout(1500)
             pg.screenshot(path=str(OUT / "new-session-phone.png")); ctx.close()
             # 6b. a coordinated project: the coordinator with one of its threads beside it (desktop), and its conversation on a phone
             ctx, pg = page_for(b, 1440, 900, 2, {}); pg.goto(BASE); pg.wait_for_timeout(1500); pg.goto(BASE + "/#/job/c0de0001"); pg.wait_for_timeout(3000)

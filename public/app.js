@@ -5,7 +5,7 @@ import { marked } from "/vendor/marked.mjs";
 import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { parseNotice, parseQdOps, parseReport } from "/pjtext.js";
-import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, needsYou, plain } from "/home.js";
+import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, needsYou, plain, reportOf } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -437,7 +437,7 @@ function miniChat(host, o) {
   const connect = () => {
     if (closed || !host.isConnected) return;
     ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${nb(o.node)}/ws/tail?${o.q}&limit=${o.limit || 120}${o.live && o.target ? "&target=" + encodeURIComponent(o.target) : ""}`);
-    ws.onopen = () => ws.send(JSON.stringify({ t: "vis", v: true }));
+    ws.onopen = () => { if (!o.unwatched) ws.send(JSON.stringify({ t: "vis", v: true })); };   // a watched session sends no "finished" push
     ws.onmessage = (m) => {
       let d; try { d = JSON.parse(m.data); } catch { return; } const stick = atEnd();
       if (d.t === "live") { liveEl.hidden = !d.text; liveEl.textContent = (d.text || "").slice(-600); }
@@ -615,7 +615,10 @@ function renderPjStrip(show) {
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
 const landText = (land) => `${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}`;
-const workButtons = (x, soft) => `${x.agent === "claude" ? `<button class="mini" data-diff="${esc(x.id)}" data-node="${esc(x.node || "")}">${t("Changes")}</button>` : ""}<button class="mini" data-review="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""} title="${t("A second look by a session that did not write it; the verdict goes to the coordinator")}">⚖ ${t(x.agent === "claude" ? "Review by Codex" : "Review by Claude")}</button><button class="mini ${soft ? "" : "primary"}" data-land="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>`;
+const diffButton = (x) => (x.agent === "claude" ? `<button class="mini" data-diff="${esc(x.id)}" data-node="${esc(x.node || "")}">${t("Changes")}</button>` : "");
+const reviewButton = (x) => `<button class="mini" data-review="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""} title="${t("A second look by a session that did not write it; the verdict goes to the coordinator")}">⚖ ${t(x.agent === "claude" ? "Review by Codex" : "Review by Claude")}</button>`;
+const mergeButton = (x, soft) => `<button class="mini ${soft ? "" : "primary"}" data-land="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>`;
+const workButtons = (x) => diffButton(x) + reviewButton(x) + mergeButton(x);
 const overlapHtml = (x) => (x.overlap || []).map((o) => `<span class="toverlap">⚠ ${t("{n} files also changed by {w}", { n: o.n, w: o.with })}: ${esc(o.files.join(", "))}${o.n > o.files.length ? " …" : ""}</span>`).join("");
 function coordBlock(pj) {
   const r = pjRec(pj);
@@ -787,7 +790,7 @@ let stats = null;
 async function loadStats() { try { stats = await api("/api/stats?days=14"); } catch (e) { console.warn(e); } }
 function dashSkeleton() {
   if ($("#overview")) return;
-  $("#dash").innerHTML = `<div id="homeA" hidden></div><div id="pjStrip" hidden></div><div id="dashTop" hidden></div><div id="pluginTop"></div><div id="overview"></div><div id="dashBody"></div><div id="pluginPage" hidden></div>`;
+  $("#dash").innerHTML = `<div id="homeA" hidden><div id="paneTop"></div><div id="paneChat" hidden></div></div><div id="pjStrip" hidden></div><div id="dashTop" hidden></div><div id="pluginTop"></div><div id="overview"></div><div id="dashBody"></div><div id="pluginPage" hidden></div>`;
 }
 // Dashboard vs. a plug-in's own page share #dash: show one set of blocks, hide the other.
 function dashMode(page) {
@@ -1062,13 +1065,12 @@ function wireCards(root) {
 // ───────────── the one list, and beside it whatever is selected ─────────────
 // Left: every session and project in exactly one row (home.js decides which group). Right on a wide screen, or in a
 // sheet from the bottom on a phone: the selected row, with what can be done about it. In a conversation the list stays.
-const hn = { sel: null, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), open: new Set(), later: false, undo: null, undoTimer: 0, asking: false };
+const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), open: new Set(), later: false, undo: null, undoTimer: 0, asking: false };
 const byPj = () => store.get("listBy") === "project";
-const snoozes = () => { try { return JSON.parse(store.get("later") || "{}"); } catch { return {}; } };
-const setSnooze = (key, v) => { const s = snoozes(); if (v) s[key] = v; else delete s[key]; for (const k of Object.keys(s)) if (s[k].until < Date.now()) delete s[k]; store.set("later", JSON.stringify(s)); };
+const snoozeOf = (s) => (s ? data.marks?.later?.[markKey(s)] : null);
 function aside(key, about, s) {
   if (hn.held.has(key) || hn.sent.get(key) > Date.now() - 20_000) return "sent";       // just answered: gone at once, back if it still waits
-  const z = snoozes()[key]; if (z && z.until > Date.now() && z.about === about) return "later";   // a new question comes back at once
+  const z = snoozeOf(s); if (z && z.until > Date.now() && z.about === String(about).slice(0, 300)) return "later";   // a new question comes back at once
   return s && isHandled(s) ? "handled" : "";
 }
 const listNow = () => listRows(data, { jobs: listedJobs(), jobState, cxState, cxTmux, cxLinked, tmuxNeeds, needsText, outText, aside });
@@ -1076,16 +1078,18 @@ const rowOf = (key, g = listNow()) => flat(g).find((r) => r.key === key);
 const convHref = (r) => (r.who === "session" ? hrefOf("job", r.id, r.node) : r.who === "codex" ? hrefOf("cx", r.id, r.node) : r.who === "tmux" ? hrefOf("tmux", r.id, r.node) : r.who === "coordinator" ? (r.id ? hrefOf("job", r.id, r.node) : projHref(r.p.roots[0].cwd, r.p.roots[0].node)) : threadHref(r.x));
 const pressable = (r) => (r.who === "session" || r.who === "coordinator" || (r.who === "thread" && r.x.agent === "claude")) && !!r.id;   // its questions can be answered from here
 const markable = (r) => (r.job ? r.job : r.cx);
+const inWords = (r) => (r.who === "coordinator" && !r.menuOnly) || !!r.asks?.length;      // asked in a message or a report, not by a menu on the screen
 const canHandle = (r) => r.kind !== "work" && r.kind !== "paused" && !!markable(r) && !(r.who === "coordinator" && r.kind === "rest");
-const canLater = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
+const canLater = (r) => hot(r) && !!markable(r);
 const hot = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
 const lookOf = (r) => ({ ask: "needs", paused: "needs", problems: "bad", merge: "review", work: "working", rest: "quiet" })[r.kind];
 const rowTitle = (r, inPj) => (r.who === "thread" ? (inPj || !hot(r) ? r.name : `${r.p.name} › ${r.name}`) : r.who === "coordinator" && inPj ? t("Coordinator") : r.name);
-const rowText = (r) => (r.aside === "later" ? t("back at {t}", { t: clock(snoozes()[r.key]?.until) }) : r.kind === "paused" ? `${t("Paused")}: ${t(r.text)}` : r.kind === "problems" ? `${t("review: problems")} — ${r.text}` : r.kind === "merge" && lastReview(r.x)?.result === "OK" ? `${t("review: OK")} — ${r.text}` : r.text);
+const rowText = (r) => (r.aside === "later" ? t("back at {t}", { t: clock(snoozeOf(markable(r))?.until) }) : r.kind === "paused" ? `${t("Paused")}: ${t(r.text)}` : r.kind === "problems" ? [t("review: problems"), r.text].filter(Boolean).join(" — ") : r.kind === "merge" && lastReview(r.p, r.x)?.verdict === "OK" ? [t("review: OK"), r.text].filter(Boolean).join(" — ") : r.text || (r.kind === "work" ? t("working") : r.kind === "rest" ? t("stopped (thread)") : r.kind === "merge" ? t("ready to merge") : ""));
+const waited = (r) => (Date.now() - r.at < 60_000 ? t("asked just now") : t("waiting {t}", { t: ago(r.at) }));
 const clock = (x) => (x ? new Date(x).toLocaleString([], new Date(x).toDateString() === new Date().toDateString() ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "");
 function rowHtml(r, o = {}) {
   const on = o.here ? convHref(r) === o.here : r.key === hn.sel, k = r.kids?.length, open = hn.open.has(r.key);
-  return `<div class="lr ${lookOf(r)} ${on ? "sel" : ""} ${o.kid ? "kid" : ""}" data-k="${esc(r.key)}"><i class="ld"></i><b>${esc(rowTitle(r, o.inPj))}</b><span>${esc(plain(rowText(r)).slice(0, 220))}</span>${k ? `<button class="lk" data-kids title="${t("Its threads")}">${open ? "−" : "+"}${t(k === 1 ? "1 thread" : "{n} threads", { n: k })}</button>` : ""}<em>${r.kind === "ask" && r.at ? t("waiting {t}", { t: ago(r.at) }) : r.kind === "paused" ? "" : r.at ? ago(r.at) : ""}</em></div>` +
+  return `<div class="lr ${lookOf(r)} ${on ? "sel" : ""} ${o.kid ? "kid" : ""}" data-k="${esc(r.key)}"><i class="ld"></i><b>${esc(rowTitle(r, o.inPj))}</b><span>${esc(plain(rowText(r)).slice(0, 220))}</span>${k ? `<button class="lk" data-kids title="${t("Its threads")}">${open ? "−" : "+"}${t(k === 1 ? "1 thread" : "{n} threads", { n: k })}</button>` : ""}<em>${r.kind === "ask" && r.at ? waited(r) : r.kind === "paused" ? "" : r.at ? ago(r.at) : ""}</em></div>` +
     (k && open ? r.kids.map((x) => rowHtml(x, { ...o, kid: true })).join("") : "");
 }
 function renderList() {
@@ -1096,11 +1100,11 @@ function renderList() {
   setBlock($("#listHead"), `<span class="lc"><b class="${n.needs ? "needs" : ""}">${t("{n} need you", { n: n.needs })}</b> · <b class="${n.review ? "review" : ""}">${t("{n} to review", { n: n.review })}</b> · ${t("{n} working", { n: n.working })}</span><a class="lu ${route().view === "usage" ? "on" : ""}" href="#/usage">${t("Usage")}${ms.some((m) => machineTrouble(m)) || data.push?.lost ? `<i title="${t("A machine needs a look")}"></i>` : ""}</a><button class="ln" data-new title="${t("New session (Alt+N)")}">＋</button>`, (el) => { el.querySelector("[data-new]").onclick = openNew; });
   $("#grpBtn").textContent = t(byPj() ? "By project" : "By state"); $("#grpBtn").title = t("Group the list by project or by state (G)");
   let html = "";
-  const fold = (rows, key, label, max, oo) => { const show = q || hn.open.has(key) ? rows : rows.filter((r, i) => i < max || isPinned(markable(r) || {}) || r.key === hn.sel), more = rows.length - show.length;
+  const fold = (rows, key, max, oo) => { const show = q || hn.open.has(key) ? rows : rows.filter((r, i) => i < max || isPinned(markable(r) || {}) || r.key === hn.sel), more = rows.length - show.length;
     return show.map((r) => rowHtml(r, oo)).join("") + (more ? `<button class="lm" data-fold="${key}">… ${t("{n} more", { n: more })}</button>` : hn.open.has(key) && rows.length > max ? `<button class="lm" data-fold="${key}">${t("show fewer")}</button>` : ""); };
   if (q) html = flat(g).filter(hit).map((r) => rowHtml({ ...r, kids: [] }, o)).join("") + searchMore(q);
-  else if (byPj()) html = byProject(g).map((x) => `<div class="lg">${x.p ? `<a href="${projHref(x.p.roots[0].cwd, x.p.roots[0].node)}">${esc(x.p.name)}</a>${x.p.paused ? ` ⏸` : ""}` : t("No project")}</div>` + (x.p ? x.rows.map((r) => rowHtml(r, { ...o, inPj: true })).join("") : fold(x.rows, "solo", "", x.rows.filter((r) => r.kind !== "rest").length, o))).join("");
-  else html = [["needs", "Needs you"], ["review", "To review"], ["working", "Working"]].map(([k, label]) => (g[k].length ? `<div class="lg ${k}">${t(label)}</div>${g[k].map((r) => rowHtml(r, o)).join("")}` : "")).join("") + (g.quiet.length ? `<div class="lg">${t("Quiet")}</div>${fold(g.quiet, "quiet", "", 2, o)}` : "");
+  else if (byPj()) html = byProject(g).map((x) => `<div class="lg">${x.p ? `<a href="${projHref(x.p.roots[0].cwd, x.p.roots[0].node)}">${esc(x.p.name)}</a>${x.p.paused ? ` ⏸` : ""}` : t("No project")}</div>` + (x.p ? x.rows.map((r) => rowHtml(r, { ...o, inPj: true })).join("") : fold(x.rows, "solo", x.rows.filter((r) => r.kind !== "rest").length, o))).join("");
+  else html = [["needs", "Needs you"], ["review", "To review"], ["working", "Working"]].map(([k, label]) => (g[k].length ? `<div class="lg ${k}">${t(label)}</div>${g[k].map((r) => rowHtml(r, o)).join("")}` : "")).join("") + (g.quiet.length ? `<div class="lg">${t("Quiet")}</div>${fold(g.quiet, "quiet", 2, o)}` : "");
   const calm = !sideOn() && !n.needs && !n.review && !q ? `<div class="lcalm"><b>${t("Nothing is waiting for you")}</b></div>` : "";
   const el = $("#sideList"), y = el.scrollTop; setBlock(el, calm + (html || `<div class="empty lm">${t("none")}</div>`)); el.scrollTop = y;
   $("#listHelp").hidden = !wide() || store.get("listHelp") === "0";
@@ -1117,25 +1121,30 @@ function setBlock(el, html, wire) {
 // ── Selection ── null = nothing chosen yet: a wide screen then takes the first row that needs the user. "" = none, on purpose.
 const nextKey = (g, not) => [...g.needs, ...g.review].find((r) => r.key !== not)?.key || "";
 function settle(g) { if (hn.sel === null) hn.sel = sideOn() ? nextKey(g) : ""; else if (hn.sel && !rowOf(hn.sel, g)) hn.sel = nextKey(g); }
-function select(key) { hn.sel = key; hn.later = false; if (!isDashView(route().view) || route().view !== "list") location.hash = "#"; renderList(); renderPane(); lookAtSel(); $("#sideList .lr.sel")?.scrollIntoView({ block: "nearest" }); }
-const goNext = (from) => { hn.later = false; hn.sel = nextKey(listNow(), from); renderList(); renderPane(); lookAtSel(); $("#sideList .lr.sel")?.scrollIntoView({ block: "nearest" }); };
+function select(key) { flushHeld(); hn.sel = key; hn.later = hn.more = false; if (!isDashView(route().view) || route().view !== "list") location.hash = "#"; renderList(); renderPane(); lookAtSel(); $("#sideList .lr.sel")?.scrollIntoView({ block: "nearest" }); }
+const goNext = (from) => { hn.later = hn.more = false; hn.sel = nextKey(listNow(), from); renderList(); renderPane(); lookAtSel(); $("#sideList .lr.sel")?.scrollIntoView({ block: "nearest" }); };
 // ── Undo instead of asking first ──
 // Marks and "later" are done at once and taken back; an answer is held for a few seconds, because a key that has been
 // pressed in a session cannot be taken back. Leaving the page sends what is held.
-const HOLD = 5000;
+const HOLD = 4000;
 function showUndo(text, back) {
   hn.undo = back; clearTimeout(hn.undoTimer); const el = $("#undoBar"); el.innerHTML = `<span>${esc(text)}</span><button>${t("Undo")}<kbd>Z</kbd></button>`; el.hidden = false; el.querySelector("button").onclick = undo;
-  hn.undoTimer = setTimeout(() => { el.hidden = true; hn.undo = null; }, HOLD);
+  hn.undoTimer = setTimeout(hideUndo, HOLD);
 }
-function undo() { const f = hn.undo; hn.undo = null; $("#undoBar").hidden = true; f?.(); }
+const hideUndo = () => { clearTimeout(hn.undoTimer); hn.undo = null; $("#undoBar").hidden = true; };
+function undo() { const f = hn.undo; hideUndo(); f?.(); }
 function hold(r, label, run, back) {
+  flushHeld();
   const send = async () => { if (!hn.held.has(r.key)) return; clearTimeout(timer); hn.sent.set(r.key, Date.now()); hn.held.delete(r.key); try { if ((await run()) === false) hn.sent.delete(r.key); } catch (e) { hn.sent.delete(r.key); toast(`${rowTitle(r)}: ${e.message}`, 8000); } poll(); };
   const timer = setTimeout(send, HOLD); hn.held.set(r.key, send);
   showUndo(label, () => { clearTimeout(timer); hn.held.delete(r.key); back?.(); select(r.key); }); goNext(r.key);
 }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") for (const f of [...hn.held.values()]) f(); });
-const handle = (r) => { const s = markable(r); if (!s || !canHandle(r)) return; const set = (v) => setMark([{ key: markKey(s), handled: v }]); (data.marks ||= {}).handled = { ...data.marks.handled, [markKey(s)]: Date.now() + 5000 }; set(true); showUndo(t("Handled"), async () => { await set(false); select(r.key); }); goNext(r.key); };
-const later = (r, until) => { if (!canLater(r)) return; setSnooze(r.key, { until, about: r.kind === "ask" || r.kind === "paused" ? r.text : r.x.land?.head || "" }); showUndo(t("Back at {t}", { t: clock(until) }), () => { setSnooze(r.key, null); select(r.key); }); goNext(r.key); };
+// Going on to something else is the end of the time to think again: what is held goes out now, and Undo goes with it.
+function flushHeld() { if (!hn.held.size) return; hideUndo(); for (const f of [...hn.held.values()]) f(); }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushHeld(); });
+addEventListener("pagehide", flushHeld); addEventListener("hashchange", flushHeld);
+const handle = (r) => { const s = markable(r); if (!s || !canHandle(r)) return; flushHeld(); (data.marks ||= {}).handled = { ...data.marks.handled, [markKey(s)]: Date.now() + 5000 }; setMark([{ key: markKey(s), handled: true }]); showUndo(t("Handled"), async () => { await setMark([{ key: markKey(s), handled: false }]); select(r.key); }); goNext(r.key); };
+const later = (r, until) => { if (!canLater(r)) return; flushHeld(); const key = markKey(markable(r)), about = String(r.about || "").slice(0, 300); (data.marks ||= {}).later = { ...data.marks.later, [key]: { until, about } }; setMark([{ key, later: { until, about } }]); showUndo(t("Back at {t}", { t: clock(until) }), async () => { await setMark([{ key, later: null }]); select(r.key); }); goNext(r.key); };
 function pick(r, n) {
   const m = hn.menus.get(r.key), o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
   hold(r, `${t("Answered")}: ${o.label}`, async () => { const x = await answerMenu(r.node, r.id, m, n, () => {}); if (x.changed) { hn.menus.set(r.key, x.menu); toast(`${rowTitle(r)}: ${t("The question changed — look again")}`, 8000); return false; } hn.menus.delete(r.key); });
@@ -1156,8 +1165,8 @@ function reply(r, text) {
 // and its last message, read once from the conversation's stream.
 async function lookAtSel() {
   const r = hn.sel && rowOf(hn.sel); if (!r || document.hidden || !newHome() || route().view !== "list") return;
-  readLast(r);
-  if (r.kind !== "ask" || !pressable(r) || (r.who === "coordinator" && !r.menuOnly) || hn.asking) return;
+  if (!sideOn()) readLast(r);
+  if (r.kind !== "ask" || !pressable(r) || inWords(r) || hn.asking) return;
   hn.asking = true; try { hn.menus.set(r.key, (await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` })).menu || null); } catch {} finally { hn.asking = false; }
   if (hn.sel === r.key) { if (!typingNow()) renderPane(); } else lookAtSel();
 }
@@ -1170,37 +1179,40 @@ function readLast(r) {
 }
 const K = (k) => `<kbd>${k}</kbd>`;
 function lastHtml(r, skip = "") {
+  if (sideOn()) return "";      // a wide screen has the conversation itself under this
   const c = r.who === "coordinator" ? beforeNeed(r.p.coordinator?.last) : hn.last.get(r.key)?.text || outText(r.job?.output) || (r.kind === "ask" ? "" : r.job?.detail) || "";
   return c && plain(c) !== plain(skip) ? `<div class="dlast"><h4>${t("What it said last")}</h4><div class="dtext">${md(c.slice(0, 1800))}</div></div>` : "";
 }
 function paneHtml(r) {
   const p = r.p, x = r.x, where = [r.who === "thread" ? p.name : "", multiHost() ? hostLabel(r.node) : "", r.who === "codex" || x?.agent === "codex" ? "Codex" : ""].filter(Boolean).map(esc).join(" · ");
-  const st = { ask: r.at ? t("waiting {t}", { t: ago(r.at) }) : t("asks you"), paused: t("paused"), problems: t("review: problems"), merge: t("ready to merge"), work: r.at ? `${t("working")} ${ago(r.at)}` : t("working"), rest: r.at ? t("quiet for {d}", { d: ago(r.at) }) : t("stopped") }[r.kind];
+  const st = { ask: r.at ? waited(r) : t("asks you"), paused: t("paused"), problems: t("review: problems"), merge: t("ready to merge"), work: r.at ? `${t("working")} ${ago(r.at)}` : t("working"), rest: r.at ? t("quiet for {d}", { d: ago(r.at) }) : t("stopped") }[r.kind];
   let main = "";
-  const acts = [], sec = `${canHandle(r) ? `<button data-e>${t("Handled")}${K("E")}</button>` : ""}${canLater(r) ? `<button data-h class="${hn.later ? "on" : ""}">${t("Later")}${K("H")}</button>` : ""}<a class="btn" href="${convHref(r)}">${t("Open")}${K("⏎")}</a>`;
+  const acts = []; let sec = `${canHandle(r) ? `<button data-e>${t("Handled")}${K("E")}</button>` : ""}${canLater(r) ? `<button data-h class="${hn.later ? "on" : ""}">${t("Later")}${K("H")}</button>` : ""}<a class="btn" href="${convHref(r)}">${t("Open")}${K("⏎")}</a>`;
   if (r.kind === "ask") {
-    const m = pressable(r) ? hn.menus.get(r.key) : undefined, q = simpleMenu(m) ? m.title || r.text : r.text;
-    main = `<div class="dq">${esc(plain(q) || t("waits for your answer"))}</div>`;
+    const m = pressable(r) ? hn.menus.get(r.key) : undefined, q = simpleMenu(m) ? menuQuestion(m.title, r.text) : r.text;
+    main = r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq">${esc(r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
     if (simpleMenu(m)) main += `<div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
     // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
-    else if (pressable(r) && !r.menuOnly && (r.who === "coordinator" || (m === null && r.job?.phase !== "waiting"))) main += `<form class="dreply"><textarea rows="2" enterkeyhint="send" placeholder="${t("Reply…")}"></textarea><button class="primary">${t("Send")}</button></form>`;
-    else if (m !== undefined || !pressable(r) || r.menuOnly) main += `<div class="dnote">${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
-    main += lastHtml(r, q);
+    else if (pressable(r) && !r.menuOnly && (inWords(r) || (m === null && r.job?.phase !== "waiting"))) main += `<form class="dreply"><textarea rows="2" enterkeyhint="send" placeholder="${t("Reply…")}"></textarea><button class="primary">${t("Send")}</button></form>`;
+    else if (m !== undefined || !pressable(r)) main += `<div class="dnote">${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
+    main += unverified(r) + lastHtml(r, q); if (x?.land?.ahead > 0) acts.push(mergeButton(x, true), diffButton(x));
   } else if (r.kind === "paused") {
     main = `<div class="dq">${t("Paused")}: ${esc(t(r.text))}</div><div class="dnote">${t("Nothing is started or sent, and reports wait, until you resume.")}</div>`; acts.push(`<button class="primary" data-resume>${t("Resume")}</button>`); main += lastHtml(r);
   } else if (r.kind === "problems" || r.kind === "merge") {
-    const rv = lastReview(x), by = rv && p.threads.find((y) => y.name === rv.by), bad = r.kind === "problems", land = x.land;
-    main = `<div class="dq">${esc(plain(x.note) || t("ready to merge"))}</div>${rv ? `<div class="dv ${bad ? "bad" : "ok"}"><b>${t(bad ? "Review: problems" : "Review: OK")}</b> ${esc(rv.text || "")}${by ? ` <a href="${threadHref(by)}">${t("Read the review")} ›</a>` : ""}</div>` : `<div class="dnote">${t("Not reviewed yet")}</div>`}` +
-      (land?.ahead > 0 ? `<div class="dnote">${esc(land.stat || "")}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</div>` : "") + (x.overlap?.length ? `<div class="dover">${overlapHtml(x)}</div>` : "") + lastHtml(r, x.note);
-    if (land?.ahead > 0) acts.push(workButtons(x, bad));
+    const rv = lastReview(p, x), by = rv && p.threads.find((y) => y.name === rv.by), bad = r.kind === "problems", land = x.land, title = reportOf(x)?.result || plain(x.note);
+    main = `<div class="dq">${esc(title || t("ready to merge"))}</div>${rv ? `<div class="dv ${bad ? "bad" : "ok"}"><b>${t(bad ? "Review: problems" : "Review: OK")}</b> ${esc(rv.finding)}</div>` : `<div class="dnote">${t("Not reviewed yet")}</div>`}` +
+      (land?.ahead > 0 ? `<div class="dnote">${esc(land.stat || "")}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</div>` : "") + (x.overlap?.length ? `<div class="dover">${overlapHtml(x)}</div>` : "") + unverified(r) + lastHtml(r, title);
+    const read = by ? `<a class="btn ${bad ? "primary" : ""}" href="${threadHref(by)}">${t("Read the review")}</a>` : "";
+    acts.push(bad ? read : "", land?.ahead > 0 ? mergeButton(x, bad) : "", bad ? "" : read, land?.ahead > 0 ? diffButton(x) : ""); sec = reviewButton(x) + sec;
   } else if (r.who === "coordinator") {
     const xs = flat(listNow()).filter((y) => y.who === "thread" && y.p === p);
     main = `<div class="dsaid">${md(beforeNeed(p.coordinator?.last) || t("the coordinator has not said anything yet"))}</div>` + (xs.length ? `<div class="dths">${xs.map((y) => `<div class="lr ${lookOf(y)}" data-k="${esc(y.key)}"><i class="ld"></i><b>${esc(y.name)}</b><span>${esc(plain(rowText(y)))}</span><em>${ago(y.at)}</em></div>`).join("")}</div>` : "");
   } else main = `<div class="dsaid">${esc(r.text)}</div>${lastHtml(r, r.text)}`;
   const pjLine = r.who === "coordinator" ? `<div class="dfoot"><a href="${projHref(p.roots[0].cwd, p.roots[0].node)}">${t("Project page")}</a>${p.use?.d ? ` · ${t("today {d}", { d: fmtTok(p.use.d) })}` : ""} · ${t("{n} finished", { n: p.threads.filter((y) => y.state === "done").length })}</div>` : "";
   return `<div class="dp ${lookOf(r)}" data-k="${esc(r.key)}"><div class="dh"><i class="ld"></i><b>${esc(r.name)}</b><span>${where}</span><em>${st}</em></div>${main}` +
-    `<div class="dact">${acts.join("")}<span class="dsec">${sec}</span></div>${hn.later ? `<div class="dlater"><span>${t("Come back in")}</span>${laterTimes().map(([l, u], i) => `<button data-until="${u}">${K(i + 1)}${t(l)}<small>${clock(u)}</small></button>`).join("")}</div>` : ""}${pjLine}</div>`;
+    `<div class="dact">${acts.join("")}${!sideOn() && !hn.more && (r.kind === "problems" || r.kind === "merge") ? `<button data-more-acts>${t("More")}</button>` : `<span class="dsec">${sec}</span>`}</div>${hn.later ? `<div class="dlater"><span>${t("Come back in")}</span>${laterTimes().map(([l, u], i) => `<button data-until="${u}">${K(i + 1)}${t(l)}<small>${clock(u)}</small></button>`).join("")}</div>` : ""}${pjLine}</div>`;
 }
+const unverified = (r) => { const u = (r.x && reportOf(r.x)?.unverified) || []; return u.length ? `<div class="dnote"><b>${t("Not verified")}:</b> ${esc(u.join(" · "))}</div>` : ""; };
 // Nothing selected: one calm line, and each project's latest word.
 function calmHtml(g) {
   const n = g.needs.length, m = g.review.length;
@@ -1209,19 +1221,28 @@ function calmHtml(g) {
 function wirePane(el) {
   const r = () => rowOf(el.querySelector(".dp").dataset.k), on = (sel, f) => el.querySelectorAll(sel).forEach((b) => (b.onclick = (e) => { const x = r(); if (x || b.matches("[data-k]")) f(x, b, e); }));
   wireWork(el, () => r()?.p);
-  on("[data-e]", handle); on("[data-h]", () => { hn.later = !hn.later; renderPane(); }); on("[data-until]", (x, b) => later(x, +b.dataset.until)); on("[data-n]", (x, b) => pick(x, +b.dataset.n));
+  on("[data-e]", handle); on("[data-more-acts]", () => { hn.more = true; renderPane(); }); on("[data-h]", () => { hn.later = !hn.later; renderPane(); }); on("[data-until]", (x, b) => later(x, +b.dataset.until)); on("[data-n]", (x, b) => pick(x, +b.dataset.n));
   on("[data-resume]", (x, b) => { b.disabled = true; projectOp(x.p, "resume"); }); on(".lr[data-k], .cw[data-k]", (_, b) => select(b.dataset.k));
   const f = el.querySelector(".dreply"); if (!f) return; const ta = f.querySelector("textarea"), k = hn.sel; ta.value = hn.drafts.get(k) || ""; ta.oninput = () => hn.drafts.set(k, ta.value);
   ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); f.requestSubmit(); } };
   f.onsubmit = (e) => { e.preventDefault(); const x = r(), v = ta.value.trim(); if (x && v) { ta.blur(); typedAt = 0; reply(x, v); } };
 }
 function renderPane() {
-  if (route().view !== "list") { if ($("#sheet")) $("#sheet").hidden = true; return; }
+  if (route().view !== "list") { $("#sheet").hidden = true; paneChat(null); return; }
   const g = listNow(); settle(g); const r = hn.sel && rowOf(hn.sel, g), side = sideOn();
   for (const k of ["#pjStrip", "#dashTop", "#overview", "#dashBody"]) $(k).hidden = true;
-  $("#homeA").hidden = !side; $("#pluginTop").hidden = !side || !!r; const host = side ? $("#homeA") : $("#sheetBody"), sh = $("#sheet"); sh.hidden = side || !r;
-  if (!side && !r) { $("#sheetBody").innerHTML = ""; $("#sheetBody")._html = ""; return; }
-  const was = host._for; setBlock(host, r ? paneHtml(r) : calmHtml(g), wirePane); host._for = hn.sel; if (was !== hn.sel) (side ? $("#dash") : host).scrollTop = 0;
+  $("#homeA").hidden = !side; $("#pluginTop").hidden = !side || !!r; const host = side ? $("#paneTop") : $("#sheetBody"), sh = $("#sheet"); sh.hidden = side || !r;
+  if (!side && !r) { paneChat(null); $("#sheetBody").innerHTML = ""; $("#sheetBody")._html = ""; return; }
+  const was = host._for; setBlock(host, r ? paneHtml(r) : calmHtml(g), wirePane); host._for = hn.sel; if (was !== hn.sel) host.scrollTop = 0;
+  paneChat(side ? r : null);
+}
+// The lower part of a wide screen: the selected session's conversation, as it goes on. Opened a moment after the row was
+// selected, so that running through the list with the keys does not open a stream for each; it does not count as watched.
+const pc = { key: "", chat: null, timer: 0 };
+function paneChat(r) {
+  const box = $("#paneChat"), q = r && (r.job?.sessionId ? `session=${encodeURIComponent(r.job.sessionId)}` : r.cx ? `codex=${encodeURIComponent(r.cx.id)}` : ""), key = q ? `${r.node}|${q}` : "";
+  if (pc.key === key) return; pc.key = key; clearTimeout(pc.timer); pc.chat?.close(); pc.chat = null; if (!box) return; box.innerHTML = ""; box.hidden = !key; $("#homeA").classList.toggle("withchat", !!key);
+  if (key) pc.timer = setTimeout(() => { pc.chat = miniChat(box, { node: r.node, q, name: r.name, limit: 60, unwatched: true }); }, 220);
 }
 // ── Taps, swipes, keys ──
 $("#sideList").addEventListener("click", (e) => {
@@ -1237,7 +1258,7 @@ $("#sideList").addEventListener("click", (e) => {
   list.addEventListener("touchend", () => { const x = s; done(); if (!x?.on) return; x.el._swiped = true; setTimeout(() => (x.el._swiped = false), 400); if (!x.ok || Math.abs(x.dx) < 80) return; x.dx > 0 ? handle(x.r) : later(x.r, Date.now() + 3600_000); hn.sel = ""; renderPane(); });
   list.addEventListener("touchcancel", done);
 }
-const closeSheet = () => { hn.sel = ""; hn.later = false; renderList(); renderPane(); };
+const closeSheet = () => { hn.sel = ""; hn.later = hn.more = false; renderList(); renderPane(); };
 $("#sheetBack").onclick = closeSheet; $("#sheetX").onclick = closeSheet;
 { let y0 = null; const c = $("#sheetCard"), grip = $("#sheetGrip"); grip.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; }, { passive: true }); grip.addEventListener("touchmove", (e) => { if (y0 !== null) c.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - y0)}px)`; }, { passive: true });
   grip.addEventListener("touchend", (e) => { const d = e.changedTouches[0].clientY - y0; y0 = null; c.style.transform = ""; if (d > 70) closeSheet(); }); }
@@ -1296,6 +1317,7 @@ function go() {
   const r = route(); const inSession = !isDashView(r.view);
   $("#dash").hidden = inSession; $("#session").hidden = !inSession;
   $("#tabs").hidden = !inSession; document.body.classList.toggle("in-session", inSession); applyLayout();
+  if (inSession) paneChat(null);
   if (!inSession) {
     if (r.view !== lastDashView) { $("#dash").scrollTop = 0; lastDashView = r.view; } renderSide();
     if (plug.pages[r.view]) { renderPage(r.view); refreshPlugins().then(() => route().view === r.view && renderPage(r.view)); return; }

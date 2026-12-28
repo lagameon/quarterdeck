@@ -6,6 +6,15 @@ What changed for someone who uses Quarterdeck, newest first. Written from the co
 
 Changes since 0.4.0, up to 2026-12-28.
 
+### Home page
+
+- The home page and the sidebar are now one list: every session and project in exactly one row, grouped by *Needs you*, *To review*, *Working* and *Quiet*, or by project (`G`). Beside it — on a phone in a sheet — is the selected row, with the question, its choices or a reply box, the work to merge, and the conversation as it goes on.
+- After an answer the next one that waits is selected. An answer goes out after four seconds, or at once when you move on; until then *Undo* takes it back. *Handled* and *later* can be undone too. Merging still asks first.
+- *Later* puts a row off for an hour, until this evening or until tomorrow morning, the same on every device. A new question comes back at once.
+- Keys for all of it on a wide screen, swipes on a phone.
+- Statistics, accounts, machines, language and quiet hours have a page of their own, *Usage*. A red dot beside it means a machine needs a look. The previous home page is still there: the switch is at the bottom of that page.
+- Interactive sessions to resume and terminals are no longer listed; they turn up in the filter and with `⌘K`.
+
 ### Sessions
 
 - Each project (a folder on a machine) has a page of its own: its sessions by state, the memory a session there loads, *New session here* and a button to stop the running ones.
