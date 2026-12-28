@@ -267,6 +267,7 @@ type Job = {
   detail: string; needs: unknown; output: unknown; intent: string; cwd: string;
   createdAt: string; updatedAt: string; pid?: number; profile: string;
   phase?: "working" | "idle" | "waiting"; activityAt?: number;
+  use?: { d: number; w: number };                               // tokens used today and in the last 7 days
   wt?: { path: string; branch: string; origin: string };       // the git worktree a session works in, and the folder it came from
   ctx?: { used: number; limit?: number; compactions?: number }; // how full its context is; where it compacted last time; how often it has
 };
@@ -553,8 +554,6 @@ const codexById = new Map<string, CodexFile>();
 const codexTmux: Record<string, string> = confRead("codex_tmux.json", {});   // session id → the tmux session it runs in
 let codexPending: { tmux: string; cwd: string; at: number }[] = [];         // started from here, session id not known yet
 let codexScanAt = 0;
-function readHead(path: string, n: number): string { const fd = openSync(path, "r"); try { const b = Buffer.alloc(n); const k = readSync(fd, b, 0, n, 0); return b.subarray(0, k).toString("utf8"); } finally { closeSync(fd); } }
-function readTail(path: string, n: number): string { const fd = openSync(path, "r"); try { const size = statSync(path).size; const k = Math.min(n, size); const b = Buffer.alloc(k); readSync(fd, b, 0, k, size - k); return b.toString("utf8"); } finally { closeSync(fd); } }
 function codexScan() {
   if (Date.now() - codexScanAt < 8000) return; codexScanAt = Date.now();
   const ls = (d: string) => { try { return readdirSync(d).sort().reverse(); } catch { return [] as string[]; } };
@@ -1109,7 +1108,7 @@ async function actStop(body: any) {
 }
 
 // ───────────────────────────── per-session changes ─────────────────────────────
-// Files this session edited (from its own Edit/Write tool calls, incl. subagents), each with
+// Files this session edited (from its own Edit/Write tool calls; what its sub-agents edited is not included), each with
 // its current git diff vs HEAD. Session-scoped on purpose: many sessions share one dirty tree.
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const repoRootCache = new Map<string, string | null>();
