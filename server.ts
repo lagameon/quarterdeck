@@ -724,7 +724,7 @@ const openSockets = new Set<ServerWebSocket<WsData>>();
 const RING = 400_000;
 class Pty {
   proc: any; chunks: Uint8Array[] = []; bytes = 0; clients = new Set<ServerWebSocket<WsData>>();
-  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false; ready?: Promise<void>;
+  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false; ready: Promise<void> = Promise.resolve();   // set by getPty
   // Server-side mirror of the screen, so the Chat view can see menus that only exist in the TUI.
   screen = new HeadlessTerm({ cols: 120, rows: 36, allowProposedApi: true, scrollback: 0 });
   constructor(public key: string, cmd: string[], cwd: string, extraEnv: Record<string, string> = {}) {
@@ -863,7 +863,7 @@ function getPty(key: string): Pty | null {
     const idle = [...ptys.values()].filter((x) => x.clients.size === 0).sort((x, y) => x.lastClientAt - y.lastClientAt)[0];
     if (!idle) return null; idle.kill(); ptys.delete(idle.key);
   }
-  p = new Pty(key, t.cmd, t.cwd, t.env); ptys.set(key, p);
+  p = new Pty(key, t.cmd, t.cwd, t.env); ptys.set(key, p); p.ready = whenReady(p);
   console.log(`[pty] spawn ${key}: ${t.cmd.join(" ")}`);
   return p;
 }
@@ -872,9 +872,18 @@ setInterval(() => {
   for (const [k, p] of ptys) if (p.clients.size === 0 && Date.now() - p.lastClientAt > 30 * 60_000) { console.log(`[pty] reap ${k}`); p.kill(); ptys.delete(k); }
 }, 60_000);
 
-async function waitQuiet(p: Pty, quietMs = 1200, maxMs = 10000) {
-  const start = Date.now();
-  while (Date.now() - start < maxMs) { if (Date.now() - p.lastOut > quietMs) return; await Bun.sleep(150); }
+// A terminal that has just been opened drops what is typed while it starts. Whoever opened it — a key, a message, the menu
+// check, a page — it is ready once Claude Code's input box or a menu stands on its screen for half a second (a session at
+// work never falls quiet), or when nothing has been printed for a while. Everything that types for the user waits for this one promise,
+// and so keeps its order. Only the Terminal view does not: what is typed there goes to the screen the person sees.
+async function whenReady(p: Pty) {
+  const start = Date.now(); let drawn = 0;
+  while (!p.exited && Date.now() - start < 12_000) {
+    if (Date.now() - p.lastOut > 1500) return;
+    const lines = p.lines(); drawn = inputBox(lines) !== null || parseMenu(lines) ? drawn || Date.now() : 0;
+    if (drawn && Date.now() - drawn >= 500) return;
+    await Bun.sleep(100);
+  }
 }
 
 
@@ -975,10 +984,8 @@ async function actUpload(req: Request, url: URL) {
 }
 async function actSend(body: any) {
   const key = normKey(String(body.target || "")); const text = String(body.text ?? "");
-  const fresh = !ptys.get(key) || ptys.get(key)!.exited;
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   agentCleared(key);
-  if (fresh) p.ready = waitQuiet(p, 1500, 12000);
   await p.ready;
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
   let stuck = false, retries = 0;
@@ -1010,11 +1017,9 @@ function opensOverview(key: string, p: Pty, data: string): boolean {
   return !!prompt && /^\s*[❯>]\s*$/.test(prompt);                               // empty → Left would open the overview
 }
 async function actKeys(body: any) {
-  const key = normKey(String(body.target || "")), fresh = !ptys.get(key) || ptys.get(key)!.exited;
+  const key = normKey(String(body.target || ""));
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   const data = String(body.data || "");
-  // A terminal opened by this very key is not listening yet and would drop it. Keys that follow meanwhile wait too, so they keep their order.
-  if (fresh) p.ready = waitQuiet(p, 1500, 5000);
   await p.ready;
   if (opensOverview(key, p, data)) return json({ ok: true, blocked: "overview" });
   p.write(data); return json({ ok: true });
@@ -2092,10 +2097,9 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
         // Ensures an attach client exists so the screen mirror is live, then reports the current menu (if any).
         const key = normKey(String(body.target || ""));
         if (!targetCommand(key)) return json({ error: "bad target" }, 400);
-        const fresh = !ptys.get(key) || ptys.get(key)!.exited;
         const p = getPty(key); if (!p) return json({ error: "too many open terminals" }, 429);
         p.lastClientAt = Date.now();
-        if (fresh) await waitQuiet(p, 800, 6000);
+        await p.ready;
         return json({ menu: parseMenu(p.lines()) });
       }
       if (path === "/api/new") return actNew(body);
