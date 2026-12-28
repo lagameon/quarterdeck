@@ -5,12 +5,12 @@
 //   bun scripts/pjcheck.ts [--cwd <folder>] [--no-codex] [--json]
 //
 // <folder>: an empty folder you have trusted in Claude Code (run `claude` there once); without --cwd, the folder of
-// "selfCheck" in config.json. It is a git repository only while the check runs.
+// "selfCheck" in config.json. It is a git repository only while the check runs. Only what the check made is removed from it.
 // The server is this checkout's, on a free port, with a temporary config and data folder; the one you use is never
 // contacted. Claude sessions run on Haiku. With Codex installed, one Codex thread and one Codex review run as well.
 // Exit code 0 = nothing failed; 1 = something failed; 2 = it could not start.
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { SELF_NAME, isSelfCheck } from "../lib/selfname";
 
@@ -23,10 +23,10 @@ const readJson = (p: string): any => { try { return JSON.parse(readFileSync(p, "
 const refuse = (s: string): never => { console.error(s); process.exit(2); };
 
 // A session started from inside another Claude Code session must not inherit that session's variables.
-const ENV: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/^(CLAUDE|QUARTERDECK_|TMUX)/.test(k))) as Record<string, string>;
+const ENV: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/^(CLAUDE|QUARTERDECK_|TMUX$|TMUX_PANE$)/.test(k))) as Record<string, string>;
 const CLAUDE = [join(HOME, ".local/bin/claude"), Bun.which("claude") || ""].find((f) => f && existsSync(f)) || "";
 async function sh(cmd: string[], cwd = HOME, secs = 60, env: Record<string, string> = {}): Promise<{ code: number; out: string }> {
-  const p = Bun.spawn(cmd, { cwd, env: { ...ENV, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: secs * 1000 });
+  let p; try { p = Bun.spawn(cmd, { cwd, env: { ...ENV, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: secs * 1000 }); } catch (e: any) { return { code: -1, out: String(e?.message || e) }; }
   const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code: code ?? -1, out: (o + e).trim() };
 }
@@ -53,14 +53,24 @@ async function until<T>(what: string, secs: number, f: () => Promise<T | null | 
 const expect = (ok: unknown, why: string) => { if (!ok) throw new Error(why); };
 
 // ───────────────────────────── what this run created ─────────────────────────────
-// Kept in the folder's .git while the check runs, so that the next run can clean up after one that was killed.
-type Made = { pid: number; name: string; dir: string; temp: string; server: number; port: number; ids: string[]; sids: string[]; tmux: string[]; codex: string[]; codexTrusted: boolean; slugs: string[]; started: number };
-const markerOf = (dir: string) => join(dir, ".git", "qd-pjcheck.json");
+// The manifest: every file, session and terminal of the check, written down before or as it is made, in the folder itself
+// (.qd-pjcheck.json), so that the next run can clean up after one that was killed. Only what it names is removed, file by
+// file; anything else in the folder is somebody's and stays. The repository's data lives in the temp folder, so that the
+// folder holds nothing but small files that can be recognised by their content, and what git and Claude Code put under .claude/worktrees.
+type Made = { files: { path: string; text: string }[]; trees: string[]; pid: number; name: string; dir: string; temp: string; server: number; port: number; ids: string[]; sids: string[]; tmux: string[]; codex: string[]; codexTrusted: boolean; slugs: string[]; started: number };
+const markerOf = (dir: string) => join(dir, ".qd-pjcheck.json");
 let made: Made | null = null;
-const keep = () => { if (made && existsSync(join(made.dir, ".git"))) writeFileSync(markerOf(made.dir), JSON.stringify(made)); };
+const keep = () => { if (made && existsSync(markerOf(made.dir))) writeFileSync(markerOf(made.dir), JSON.stringify(made)); };
 const note = (list: string[], v?: string) => { if (v && !list.includes(v)) { list.push(v); keep(); } };
 const JOBS = join(HOME, ".claude", "jobs"), TRANSCRIPTS = join(HOME, ".claude", "projects"), CODEX_CONF = join(HOME, ".codex", "config.toml");
 const ls = (d: string) => { try { return readdirSync(d); } catch { return [] as string[]; } };
+/** What is in the folder, as paths below it (asked before the check has made anything, and after all of it is removed). */
+function foreign(dir: string): string[] {
+  const walk = (rel: string): string[] => ls(join(dir, rel)).filter((n) => n !== ".DS_Store").flatMap((n) => {
+    const r = rel ? `${rel}/${n}` : n; if (!lstatSync(join(dir, r)).isDirectory()) return [r]; const below = walk(r); return below.length ? below : [r + "/"];
+  });
+  return walk("");
+}
 const slugsOf = (dir: string) => { const s = dir.replace(/[^a-zA-Z0-9]/g, "-"); return ls(TRANSCRIPTS).filter((x) => x === s || x.startsWith(s + "--claude-worktrees-")); };
 const codexTrusts = (dir: string) => { try { return readFileSync(CODEX_CONF, "utf8").split("\n").includes(`[projects.${JSON.stringify(dir)}]`); } catch { return false; } };
 
@@ -71,7 +81,7 @@ function collect(m: Made) {
   for (const id of ls(JOBS)) {
     const s = readJson(join(JOBS, id, "state.json")); if (!s) continue;
     if (String(s.name || "").startsWith(m.name + " · ")) note(m.ids, id);
-    if (m.ids.includes(id)) { note(m.sids, s.sessionId); note(m.sids, s.resumeSessionId); }
+    if (m.ids.includes(id)) { if (String(s.worktreePath || "").startsWith(join(m.dir, ".claude", "worktrees") + "/")) note(m.trees, String(s.worktreePath)); note(m.sids, s.sessionId); note(m.sids, s.resumeSessionId); }
   }
 }
 function codexRecords(m: Made): string[] {                      // by id, or — one that never got listed — by the run's name in its first message
@@ -83,13 +93,15 @@ function codexRecords(m: Made): string[] {                      // by id, or —
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-/** Remove everything `m` names, and nothing else. Returns what is still there. */
+const ours = async (m: Made) => alive(m.server) && (await sh(["ps", "-o", "command=", "-p", String(m.server)])).out.includes("server.ts") &&
+  (await fetch(`http://127.0.0.1:${m.port}/api/hello`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json(), () => null) as any)?.node?.id === "pjcheck";
+
+/** Remove everything `m` names, and nothing else. Returns what of it is still there. */
 async function cleanup(m: Made): Promise<string[]> {
   const left: string[] = [];
   collect(m);
-  if (m.server && alive(m.server)) {                            // only if it is still the process that listens on our port
-    const who = (await sh(["lsof", "-nP", `-iTCP:${m.port}`, "-sTCP:LISTEN", "-t"])).out.split("\n");
-    if (srv?.pid === m.server || who.includes(String(m.server))) {
+  if (m.server && alive(m.server)) {                            // only if it is still our server, not a later process with its number
+    if (srv?.pid === m.server || (await ours(m))) {
       try { process.kill(m.server, "SIGTERM"); } catch {}
       for (let i = 0; i < 20 && alive(m.server); i++) await sleep(250);
       if (alive(m.server)) { try { process.kill(m.server, "SIGKILL"); } catch {} await sleep(300); }
@@ -118,9 +130,14 @@ async function cleanup(m: Made): Promise<string[]> {
     lines.splice(a, b - a); writeFileSync(CODEX_CONF, lines.join("\n"));
   }
   const tm = (await sh(["tmux", "list-sessions", "-F", "#{session_name}"])).out.split("\n"); for (const t of m.tmux) if (tm.includes(t)) left.push(`tmux session ${t}`);
-  // The folder was empty when the check began. While something of ours is still in it, it stays, for the next run to finish.
-  if (!left.length && existsSync(markerOf(m.dir))) for (const n of ls(m.dir)) rmSync(join(m.dir, n), { recursive: true, force: true });
-  if (!left.length && m.temp.includes("qd-pjcheck-")) rmSync(m.temp, { recursive: true, force: true });
+  // `claude rm` takes a worktree away with its session. One that is left: git removes it, but not when it holds something git does not know.
+  for (const t of m.trees) if (existsSync(t)) { await sh(["git", "worktree", "remove", t], m.dir); if (existsSync(t)) left.push(`${t} (git would not remove it: it holds changes or files that are not committed)`); }
+  // While something of ours is still there, the manifest and the repository stay, for the next run to finish.
+  if (left.length) return left;
+  for (const f of m.files) { try { if (readFileSync(f.path, "utf8") === f.text) unlinkSync(f.path); } catch {} }
+  for (const d of [join(m.dir, ".claude", "worktrees"), join(m.dir, ".claude")]) { try { rmdirSync(d); } catch {} }   // rmdir: only when empty
+  if (basename(m.temp).startsWith("qd-pjcheck-") && dirname(m.temp) === tmpdir()) rmSync(m.temp, { recursive: true, force: true });   // made by this check with mkdtemp, outside the folder
+  rmSync(markerOf(m.dir), { force: true });
   return left;
 }
 
@@ -307,11 +324,13 @@ async function prepare(): Promise<Made> {
     if (alive(old.pid)) refuse(`Another pjcheck (pid ${old.pid}) is running in ${dir}.`);
     log("An earlier run was cut off; removing what it left."); const left = await cleanup(old); if (left.length) refuse("Could not remove: " + left.join("; "));
   }
-  if (ls(dir).some((n) => n !== ".DS_Store")) refuse(`${dir} is not empty. The check empties the folder when it ends, so give it one with nothing in it.`);
-  const m: Made = { pid: process.pid, name: `${SELF_NAME} ${Math.random().toString(16).slice(2, 6)}`, dir, temp: mkdtempSync(join(tmpdir(), "qd-pjcheck-")), server: 0, port: await freePort(), ids: [], sids: [], tmux: [], codex: [], codexTrusted: codexTrusts(dir), slugs: slugsOf(dir), started: Date.now() };
-  mkdirSync(join(dir, ".git")); made = m; keep();
-  for (const c of [["init", "-q", "-b", "main"], ["config", "user.name", "Alex"], ["config", "user.email", "alex@example.com"], ["config", "commit.gpgsign", "false"]]) await sh(["git", ...c], dir);
-  writeFileSync(join(dir, "README.md"), "A throw-away repository of Quarterdeck's project check.\n"); appendFileSync(join(dir, ".git", "info", "exclude"), ".claude/\n.quarterdeck/\n");
+  const others = foreign(dir);
+  if (others.length) refuse(`${dir} is not empty. The check needs a folder with nothing of yours in it, and has left these alone: ${others.slice(0, 10).join(", ")}${others.length > 10 ? ` and ${others.length - 10} more` : ""}`);
+  const temp = mkdtempSync(join(tmpdir(), "qd-pjcheck-")), repo = join(temp, "repo.git"), readme = "A throw-away repository of Quarterdeck's project check.\n";
+  const m: Made = { files: [{ path: join(dir, ".git"), text: `gitdir: ${repo}\n` }, { path: join(dir, "README.md"), text: readme }], trees: [], pid: process.pid, name: `${SELF_NAME} ${Math.random().toString(16).slice(2, 6)}`, dir, temp, server: 0, port: await freePort(), ids: [], sids: [], tmux: [], codex: [], codexTrusted: codexTrusts(dir), slugs: slugsOf(dir), started: Date.now() };
+  writeFileSync(markerOf(dir), JSON.stringify(m), { flag: "wx" }); made = m;
+  for (const c of [["init", "-q", "-b", "main", `--separate-git-dir=${repo}`], ["config", "user.name", "Alex"], ["config", "user.email", "alex@example.com"], ["config", "commit.gpgsign", "false"]]) await sh(["git", ...c], dir);
+  writeFileSync(join(dir, "README.md"), readme, { flag: "wx" }); appendFileSync(join(repo, "info", "exclude"), ".claude/\n.quarterdeck/\n.qd-pjcheck.json\n");
   await sh(["git", "add", "README.md"], dir); const c = await sh(["git", "commit", "-q", "-m", "Start"], dir); if (c.code) { await cleanup(m); refuse("git commit failed: " + c.out); }
   return m;
 }
@@ -321,7 +340,7 @@ if (import.meta.main) {
   const end = () => (ended ||= (async () => {
     stopping = true; try { ws?.close(); } catch {}
     if (results.some((r) => !r.ok)) log("\n  the test server's last lines:\n" + (() => { try { return readFileSync(join(m.temp, "server.log"), "utf8").trim().split("\n").filter((l) => !l.includes("[notify]")).slice(-25).map((l) => "    " + l).join("\n"); } catch { return ""; } })() + "\n");
-    await step("everything the check created is removed", async () => { const left = await cleanup(m); expect(!left.length, "still there: " + left.join("; ")); return `${m.ids.length} Claude sessions, ${m.tmux.length} Codex terminals, the server and its folder`; }, true);
+    await step("everything the check created is removed", async () => { const left = await cleanup(m); expect(!left.length, "still there: " + left.join("; ")); const others = foreign(m.dir); expect(!others.length, `${m.dir} holds files the check did not make; they were left alone: ` + others.slice(0, 10).join(", ")); return `${m.ids.length} Claude sessions, ${m.tmux.length} Codex terminals, the server and its folder`; }, true);
   })());
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => { log(`\n${s}: cleaning up`); end().then(() => process.exit(130)); });
   log(`Quarterdeck project check in ${m.dir}, as "${m.name}"`);
