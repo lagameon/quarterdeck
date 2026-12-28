@@ -100,6 +100,7 @@ const ZH: Record<string, string> = {
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   "Paused": "已暂停",
+  "Paused: too many round trips between the coordinator and its threads. Look at it, then resume.": "已暂停：协调者和对话串之间来回太多次。看一下情况，再点继续。",
   "today's budget is used up ({u} of {m} tokens)": "今天的预算用完了（已用 {u}，上限 {m} token）",
   "the account's quota is at {n}% (the project stops at {m}%)": "账号额度已用到 {n}%（项目设定到 {m}% 暂停）",
   " (only a folder above it is trusted, which background sessions don't accept)": "（只有上级文件夹被信任，后台会话不认）",
