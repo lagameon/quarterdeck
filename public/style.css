@@ -676,7 +676,8 @@ details.tgrp.done > summary { cursor: pointer; list-style: none; } details.tgrp.
 .onelist kbd { border-color: var(--line); }
 .dp { max-width: 720px; padding: 18px 20px 30px; } .onelist #dash > #homeA { max-width: none; margin: 0; }
 .dh { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--dim); min-width: 0; } .dh b { color: var(--text); font-weight: 600; } .dh b, .dh span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .dh em { margin-left: auto; font-style: normal; flex: none; } .needs .dh em { color: var(--warn); } .bad .dh em { color: var(--bad); } .review .dh em { color: var(--ok); }
-.dq { font-size: 22px; line-height: 1.35; font-weight: 550; margin: 16px 0 14px; overflow-wrap: anywhere; text-wrap: pretty; } .dsaid { font-size: 15.5px; line-height: 1.55; margin: 14px 0; overflow-wrap: anywhere; }
+/* the question in the panel of the selected row — a direct child only: ".dq" is also the name of the small label in a coordinator's command lines */
+.dp > .dq { font-size: 22px; line-height: 1.35; font-weight: 550; margin: 16px 0 14px; overflow-wrap: anywhere; text-wrap: pretty; } .dsaid { font-size: 15.5px; line-height: 1.55; margin: 14px 0; overflow-wrap: anywhere; }
 .dopts { display: flex; flex-direction: column; gap: 7px; } .dopts button { display: flex; align-items: baseline; gap: 12px; text-align: left; padding: 10px 13px; font-size: 15px; } .dopts button:hover { border-color: #4a5264; } .dopts small { display: block; color: var(--dim); font-size: 13px; margin-top: 1px; }
 .dreply { display: flex; gap: 8px; align-items: flex-end; } .dreply textarea { resize: vertical; font-size: 15px; } .dreply button, .dact button, .dact .btn { white-space: nowrap; flex: none; }
 .dp .primary { background: var(--text); border-color: var(--text); color: #14161b; }
@@ -695,7 +696,7 @@ details.tgrp.done > summary { cursor: pointer; list-style: none; } details.tgrp.
   .onelist #sideList { padding: 0 0 calc(28px + env(safe-area-inset-bottom)); } .lg { padding: 12px 14px 4px; }
   /* a row has to be tall enough for a finger; that height holds the question on a line of its own */
   .lr { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto auto; gap: 2px 10px; height: 50px; align-content: center; line-height: 1.32; padding: 0 14px; border-radius: 0; touch-action: pan-y; background: var(--bg); font-size: 14.5px; } .lr .ld { grid-row: 1; align-self: center; } .lr b { max-width: none; font-size: 13.5px; } .lr > span { grid-row: 2; grid-column: 2 / -1; } .lr .lk { grid-row: 1; grid-column: 3; } .lr em { grid-row: 1; grid-column: 4; }
-  .lr.quiet { height: 38px; } .lr.quiet > span { display: none; } .lr.kid { padding-left: 32px; } .lm { padding: 11px 14px 11px 31px; } #grpBtn { min-height: 36px; } .ln { width: 36px; height: 34px; }
+  .lr.quiet { height: 38px; } .lr.quiet > span { display: none; } .lr.kid { padding-left: 32px; } #sideList .lm { padding: 11px 14px 11px 31px; } #grpBtn { min-height: 36px; } .ln { width: 36px; height: 34px; }
   .lr.swh, .lr.swl { background: var(--panel2); } .lr.swh::before, .lr.swl::after { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; color: var(--text); font-size: 14px; } .lr.swh::before { content: "✓"; right: 100%; padding-right: 18px; } .lr.swl::after { content: "⏾ 1 h"; left: 100%; padding-left: 18px; white-space: nowrap; } .lr { position: relative; } #sideList { overflow-x: hidden; }
   .lcalm { padding: 26px 16px 14px; font-size: 20px; } .lcalm b { font-weight: 550; } .dths .lr { background: none; padding: 0 10px; }
 }
