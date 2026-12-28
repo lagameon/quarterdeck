@@ -1789,7 +1789,7 @@ async function pjAct(b: any) {
     const cwd = String(b.cwd || "").replace(/\/+$/, ""); if (!cwd || !existsSync(cwd)) return json({ error: `folder not found on ${FLEET.self.label}: ${cwd}` }, 400);
     if (pj.projects.some((x) => x.roots[0].node === "" && x.roots[0].cwd === cwd)) return json({ error: "this folder has a coordinator already" }, 409);
     const np: Project = { id: Math.random().toString(16).slice(2, 8), name: String(b.name || basename(cwd)).slice(0, 60), instructions: String(b.instructions || "").slice(0, 16000), roots: [{ node: "", cwd }, ...cleanRoots(b.roots).filter((r) => r.node !== "")],
-      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: pjMode(b.mode), dailyTokens: Math.max(0, Math.min(5e9, Math.round(Number(b.dailyTokens) || 0))), quotaStop: Math.max(0, Math.min(100, Math.round(Number(b.quotaStop) || 0))), coordinator: null, threads: [], notes: [], created: Date.now() };
+      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: pjMode(b.mode), dailyTokens: Math.max(0, Math.min(5e9, Math.round(Number(b.dailyTokens) || 0))), quotaStop: Math.max(0, Math.min(100, Math.round(Number(b.quotaStop) || 0))), ...(b.checkMinutes !== undefined ? { checkMinutes: Math.max(0, Math.min(1440, Math.round(Number(b.checkMinutes) || 0))) } : {}), coordinator: null, threads: [], notes: [], created: Date.now() };
     // Sessions that exist already can be taken in: one becomes the coordinator, others its threads. They keep running as
     // they are; the coordinator is sent the rules as a message, the threads are not sent anything.
     const jobsNow = listJobs(), adoptId = String(b.coordinatorId || "");
