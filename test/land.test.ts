@@ -94,12 +94,34 @@ for (const ff of [true, false]) for (const [what, theirs, mine] of [["an ignored
     const r = adding([theirs, "fine.txt"], ff); mkdirSync(join(r.d, mine, ".."), { recursive: true }); r.put(mine, "mine\n"); const was = r.all();
     const m = await mergeBranch(run, join(r.d, "sub"), "adds"); expect(r.all()).toBe(was); expect(r.get(mine)).toBe("mine\n"); expect(m.ok).toBe(false); expect(m.out).toContain(`(untracked or ignored): ${mine}.`);
   });
-test("an ignored file whose name differs only in case is not replaced where the disk ignores case", async () => {
-  const r = adding(["Notes.log"], false); r.put("notes.log", "mine\n"); if (!existsSync(join(r.d, "Notes.log"))) return;   // a disk that tells them apart: both can exist
-  expect((await mergeBranch(run, r.d, "adds")).out).toContain(": notes.log."); expect(r.get("notes.log")).toBe("mine\n");
-});
+for (const [theirs, mine] of [["Notes.log", "notes.log"], ["Ä.log", "ä.log"], ["\u00c4.log", "a\u0308.log"], ["Über/x.log", "über"]])
+  test(`${theirs} is not written over the user's ignored ${mine} where the disk takes them for one`, async () => {
+    const r = adding([theirs], false); r.put(".git/info/exclude", mine + "\n"); r.put(mine, "mine\n"); const m = await mergeBranch(run, r.d, "adds");
+    expect(r.get(mine)).toBe("mine\n");
+    if (!existsSync(join(r.d, theirs.split("/")[0])) || m.ok) { console.log(`skipped: this disk tells ${theirs} and ${mine} apart, both can exist`); return; }
+    expect(m.out.normalize("NFC")).toContain(`(untracked or ignored): ${mine.normalize("NFC")}.`);
+  });
 test("ignored files elsewhere are no reason to refuse", async () => {
   const r = adding(["sub/new.txt"], false); r.put("sub/other.log", "mine\n"); expect((await mergeBranch(run, r.d, "adds")).ok).toBe(true); expect(r.get("sub/other.log")).toBe("mine\n");
+});
+
+// ── exactly the commit that was checked ──
+test("a tag with the branch's name is not what gets merged", async () => {
+  const r = repo(); r.g("tag", "clean", "other"); const m = await mergeBranch(run, r.d, "clean");
+  expect(m.ok).toBe(true); expect(r.get("b.txt")).toBe("b\n"); expect(r.g("merge-base", "--is-ancestor", "refs/tags/clean", "HEAD").exitCode).toBe(1);
+  expect(m.tip).toBe(r.g("rev-parse", "refs/heads/clean").stdout.toString().trim()); expect(r.g("log", "-1", "--format=%s").stdout.toString()).toBe("Merge branch 'clean'\n");
+});
+test("only a tag of that name, no branch: refused", async () => {
+  const r = repo(); r.g("tag", "gone", "clean"); const was = r.all(); expect((await mergeBranch(run, r.d, "gone")).ok).toBe(false); expect(r.all()).toBe(was);
+});
+test("a branch that moves on after the checks: only the commit that was checked is merged", async () => {
+  const r = repo(), checked = r.g("rev-parse", "clean").stdout.toString().trim();
+  const m = await mergeBranch(async (c) => { if (real(c)) r.g("branch", "-f", "clean", r.g("commit-tree", "clean^{tree}", "-p", "clean", "-p", "other", "-m", "later").stdout.toString().trim()); return run(c); }, r.d, "clean");
+  expect(m.ok).toBe(true); expect(m.tip).toBe(checked); expect(r.g("merge-base", "--is-ancestor", checked, "HEAD").exitCode).toBe(0); expect(r.g("merge-base", "--is-ancestor", "clean", "HEAD").exitCode).toBe(1);
+});
+test("a folder on no branch (detached HEAD): refused", async () => {
+  const r = repo(); r.g("checkout", "-q", "--detach"); const was = r.all(), m = await mergeBranch(run, r.d, "clean");
+  expect(m.ok).toBe(false); expect(m.out).toContain("is not on a branch (detached HEAD)"); expect(r.all()).toBe(was);
 });
 
 // ── what changes meanwhile, and what counts as merged ──

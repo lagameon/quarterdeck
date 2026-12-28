@@ -107,7 +107,8 @@ const ZH: Record<string, string> = {
   "git could not merge {branch}: {said}": "git 没能合并 {branch}：{said}",
   "{dir} is now in the middle of a merge: finish it there (git commit) or abort it (git merge --abort).": "{dir} 现在停在一个没做完的合并里：请在那里完成它（git commit）或中止它（git merge --abort）。",
   "{branch} brings files that exist in {dir} but are not in git there (untracked or ignored): {files}. Merging would replace them. Move or rename them first. Nothing was merged.": "{branch} 带来的文件在 {dir} 里已经有同名的，但没有进 git（未跟踪或被忽略）：{files}。合并会把它们覆盖掉。请先移走或改名。没有合并任何内容。",
-  "{dir} or {branch} changed while the merge was being checked. Nothing was merged: look at it and try again.": "检查期间 {dir} 或 {branch} 有了变化。没有合并任何内容：请看一下再试。",
+  "{dir} changed while the merge was being checked. Nothing was merged: look at it and try again.": "检查期间 {dir} 有了变化。没有合并任何内容：请看一下再试。",
+  "{dir} is not on a branch (detached HEAD), so there is nothing to merge into: switch to a branch there first. Nothing was merged.": "{dir} 现在不在任何分支上（detached HEAD），没有可以并入的分支：请先在那里切换到一个分支。没有合并任何内容。",
   "no branch": "（没有分支）", "{dir} is now on {now}, not on {was}": "{dir} 现在在 {now} 上，不在 {was} 上", "{branch} is not part of what is checked out there": "那里当前的内容不包含 {branch}",
   "git reported no error, but {branch} is not merged as it should be. Everything was left as it is": "git 没有报错，但 {branch} 并没有正常合并。一切保持原样",
   "{branch} conflicts with the folder in: {files}. Nothing in the folder was touched. The thread's work has to be brought up to date with the folder first (merge the folder's branch into {branch} there), then merge again.": "{branch} 和项目目录有冲突：{files}。目录里什么都没动。要先让这个对话串把目录的最新内容并进 {branch}，再来合并。",
@@ -1869,10 +1870,11 @@ async function landInfo(id: string) {
   if (!/^[0-9a-f]{6,12}$/.test(id)) return null;
   const j = listJobs().find((x) => x.id === id); if (!j?.wt?.origin || !j.wt.branch) return null;
   const g = (args: string[], cwd = j.wt!.origin) => run(["git", "-C", cwd, ...args], { timeoutMs: 15000 });
-  const ahead = await g(["rev-list", "--count", `HEAD..${j.wt.branch}`]); if (ahead.code !== 0) return null;
-  const stat = await g(["diff", "--shortstat", `HEAD...${j.wt.branch}`]); const dirty = await g(["status", "--porcelain"], j.wt.path);
-  const head = await g(["rev-parse", "--short", j.wt.branch]);
-  const names = Number(ahead.out.trim()) > 0 ? await g(["diff", "--name-only", `HEAD...${j.wt.branch}`]) : null;
+  const ref = `refs/heads/${j.wt.branch}`;                      // in full: a tag of the same name would be taken first
+  const ahead = await g(["rev-list", "--count", `HEAD..${ref}`]); if (ahead.code !== 0) return null;
+  const stat = await g(["diff", "--shortstat", `HEAD...${ref}`]); const dirty = await g(["status", "--porcelain"], j.wt.path);
+  const head = await g(["rev-parse", "--short", ref]);
+  const names = Number(ahead.out.trim()) > 0 ? await g(["diff", "--name-only", `HEAD...${ref}`]) : null;
   return { branch: j.wt.branch, root: j.wt.origin, ahead: Number(ahead.out.trim()) || 0, stat: stat.out.trim(), files: names?.code === 0 ? names.out.split("\n").filter(Boolean).slice(0, 400) : [], uncommitted: dirty.code === 0 ? dirty.out.split("\n").filter(Boolean).length : 0, head: head.out.trim() };
 }
 async function actLand(b: any) {
@@ -1881,7 +1883,7 @@ async function actLand(b: any) {
   const m = await mergeBranch(run, info.root, info.branch, tr);
   if (!m.ok) return json({ ok: false, error: m.out, ...info }, 409);
   console.log(`[land] merged ${info.branch} into ${info.root}`);
-  return json({ ok: true, ...info, out: m.out.split("\n").slice(-2).join(" · ").slice(0, 300) });
+  return json({ ok: true, ...info, head: m.tip!.slice(0, info.head.length), out: m.out.split("\n").slice(-2).join(" · ").slice(0, 300) });
 }
 
 // ───────────────────────────── server ─────────────────────────────
@@ -1955,7 +1957,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
     if (path === "/api/land" && req.method === "GET") {
       const info: any = await landInfo(url.searchParams.get("id") || ""); if (!info) return json({ error: "no branch" }, 404);
       if (url.searchParams.get("diff")) {                       // what merging would bring in, for reading before the merge
-        const d = await run(["git", "-C", info.root, "diff", `HEAD...${info.branch}`], { timeoutMs: 20000 });
+        const d = await run(["git", "-C", info.root, "diff", `HEAD...refs/heads/${info.branch}`], { timeoutMs: 20000 });
         info.diff = d.code === 0 ? d.out.slice(0, 400_000) : ""; info.cut = d.out.length > 400_000;
       }
       return json(info);
