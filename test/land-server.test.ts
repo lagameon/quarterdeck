@@ -26,7 +26,7 @@ beforeAll(async () => {
   g("config", "branch.main.mergeoptions", "--no-commit --no-ff");
   const job = (id: string, more = {}) => put(join(H, ".claude/jobs", id, "state.json"), JSON.stringify({ sessionId: "", name: id, state: "done", tempo: "idle", cwd: P, originCwd: P, ...more }));
   job("aaaa1111"); job("cccc3333", { worktreePath: P, worktreeBranch: "thread-b" });
-  put(join(T, "claude"), '#!/bin/sh\ncase "$1" in agents) echo "[]";; attach) exec cat >/dev/null;; esac\n'); chmodSync(join(T, "claude"), 0o755);
+  put(join(T, "claude"), '#!/bin/sh\ncase "$1" in agents) echo "[]";; attach) exec cat >/dev/null;; -p) exit 1;; esac\n'); chmodSync(join(T, "claude"), 0o755);
   put(join(conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "demo", instructions: "", roots: [{ node: "", cwd: P }], maxThreads: 4, mode: "auto", coordinator: { id: "aaaa1111", at: 1 }, notes: [], created: 1, threads: [{ name: "ready", agent: "claude", node: "", at: 1, id: "cccc3333", state: "idle" }] }] }));
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
   put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(T, "claude") }));
@@ -49,5 +49,5 @@ portTest("not merged, not marked, nobody told — then merged, marked and told o
   // nothing in the way: the user's mergeoptions and the tag of the same name change nothing
   const { status, d } = await press(); expect(d.ok).toBe(true); expect(status).toBe(200); expect(tip.startsWith(d.head)).toBe(true);
   expect(g("rev-parse", "HEAD^2")).toBe(tip); expect(existsSync(join(P, ".git/MERGE_HEAD"))).toBe(false); expect(landed()).toBe(d.head);
-  expect(await until(() => told() === 1, 3000)).toBe(true);
+  expect(await until(() => told() === 1, 10_000)).toBe(true); await Bun.sleep(3500); expect(told()).toBe(1);
 }, 30_000);

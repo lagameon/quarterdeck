@@ -2,16 +2,9 @@
 import { expect, test } from "bun:test";
 // @ts-ignore — a plain browser module
 import { parseNotice, parseQdOps, parseReport } from "../public/pjtext.js";
-import { reportText } from "../lib/projects";
 
 const QD = '"/usr/local/bin/bun" "/srv/quarterdeck/scripts/qd" --port 7690 -p 39a538';
-test("a report, exactly as the server writes it", () => {
-  const t = { name: "固件", agent: "claude" as const, node: "", at: 0 };
-  expect(parseReport(reportText(t, "idle", "候选版 13 通过过夜测试。\n下一步：发布。"))).toEqual({ name: "固件", agent: "claude", kind: "stopped", body: "候选版 13 通过过夜测试。\n下一步：发布。" });
-  expect(parseReport(reportText(t, "asking", "", "Which router?"))).toEqual({ name: "固件", agent: "claude", kind: "asking", body: "Which router?" });
-  expect(parseReport(reportText({ ...t, agent: "codex" }, "gone", ""))).toMatchObject({ agent: "codex", kind: "closed" });
-  expect(parseReport("a message from the user about a [report from thread x (claude)]")).toBeNull();
-});
+test("text that mentions a report is not one", () => { expect(parseReport("a message from the user about a [report from thread x (claude)]")).toBeNull(); });   // the real ones: reports.test.ts
 test("a notice from Quarterdeck", () => {
   expect(parseNotice("[from Quarterdeck] The user merged thread fix's branch.")).toBe("The user merged thread fix's branch.");
   expect(parseNotice("hello")).toBeNull();
@@ -25,6 +18,7 @@ test("qd calls in a command", () => {
 test("qd through a shell variable", () => {
   expect(parseQdOps(`Q='"/usr/local/bin/bun" "/srv/quarterdeck/scripts/qd" --port 7690 -p 39a538'; $Q read fix; echo ----; $Q threads`).map((o: any) => o.cmd)).toEqual(["read", "threads"]);
 });
+test("qd report and qd reports", () => { expect(parseQdOps(`${QD} reports; ${QD} report fix 12`)).toEqual([{ cmd: "reports" }, { cmd: "report", name: "fix", text: "12" }]); });
 test("other commands are not qd calls", () => {
   expect(parseQdOps("git send-email --to x; $HOME/bin/tool start now")).toEqual([]);
   expect(parseQdOps("")).toEqual([]);

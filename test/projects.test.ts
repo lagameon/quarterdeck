@@ -1,6 +1,6 @@
 // Coordinated projects: the parts that need no server (lib/projects.ts).
 import { expect, test } from "bun:test";
-import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, reviewTask, stillWorkingText, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
+import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reviewTask, stillWorkingText, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
 
 const p: Project = { id: "ab12cd", name: "Word counter", instructions: "Python 3.11, no dependencies.", roots: [{ node: "", cwd: "/home/me/wc" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: ["tests use unittest"], created: 0 };
 const label = (n: string) => (n ? n.toUpperCase() : "Desk");
@@ -52,13 +52,6 @@ test("a thread gets the project's instructions, its notes and its task", () => {
   const s = threadBrief(p, "tests", "Write tests for count_words.");
   expect(s).toContain('worker thread "tests"'); expect(s).toContain("- tests use unittest"); expect(s).toContain("Your task:\nWrite tests for count_words.");
   expect(s).toContain("do not use a question tool");
-});
-test("reports say what happened and, for a stopped thread, what it said last", () => {
-  const t: Thread = { name: "tests", agent: "codex", node: "", at: 0 };
-  expect(reportText(t, "idle", "All five pass.")).toBe("[report from thread tests (codex)] It has stopped. Its last message:\nAll five pass.");
-  expect(reportText(t, "asking", "", "Which runner?")).toContain("the user answers it");
-  expect(reportText(t, "gone", "")).toContain("has been closed");
-  expect(reportText(t, "idle", "x".repeat(5000)).length).toBeLessThan(1300);
 });
 test("only a message that asks for the user is worth a push", () => {
   expect(needsUser("Both threads finished.\n\nNEEDS YOU: should top() be fixed?")).toBe(true);

@@ -25,7 +25,7 @@ const userText = (e: any): string => {
 };
 
 /** `lines`: the end of a transcript, oldest first. `sidechain`: the file is a sub-agent's own (all its entries are sidechain). */
-export function phaseOfLines(lines: string[], sidechain = false): { phase: Phase; soft?: boolean } {
+export function phaseOfLines(lines: string[], sidechain = false): { phase: Phase; soft?: boolean; none?: boolean } {
   let localOut = false;       // a local command's output was just skipped: the <command-name> line before it is that command
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i]; if (!l.startsWith("{")) continue;
@@ -39,7 +39,7 @@ export function phaseOfLines(lines: string[], sidechain = false): { phase: Phase
       return { phase: tool && tool.name === "AskUserQuestion" ? "waiting" : "working" };
     }
     if (e.type === "user") {
-      if (e.isMeta) continue;
+      if (e.isMeta && e.origin?.kind !== "peer") continue;                  // a message from another session is written as "meta" and starts a turn all the same
       if (e.isCompactSummary) return { phase: "working", soft: true };
       const text = userText(e);
       if (NO_TURN.test(text)) { localOut = localOut || LOCAL_OUT.test(text); continue; }
@@ -48,7 +48,7 @@ export function phaseOfLines(lines: string[], sidechain = false): { phase: Phase
       return { phase: "working" };
     }
   }
-  return { phase: "idle" };
+  return { phase: "idle", none: true };                                       // nothing was said yet: it is only being started
 }
 
 // A question that is waiting for its answer. Claude Code (2.1.35x) writes the assistant's tool call to the transcript

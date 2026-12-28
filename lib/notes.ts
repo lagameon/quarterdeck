@@ -2,12 +2,18 @@
 // therefore left out: a recap after you have been away, "conversation compacted", notices from Claude Code, a message
 // from another session, a shell command you ran yourself with "!", and the task list.
 // One transcript line in, zero or more events out. Shapes are those of Claude Code 2.1.33x transcripts.
+import { unwrap } from "./reports";
 export type Note =
   | { k: "note"; kind: "recap" | "compact" | "info" | "warn" | "peer" | "shell"; text: string; from?: string }
   | { k: "user"; text: string }
   | { k: "tasks"; items: { id: string; subject: string; status: string }[] }
   | { k: "task"; id: string; subject?: string; status?: string };
 
+/** What Quarterdeck itself sends a coordinator as a message from another session (a report, a notice): its text, shown like one that was typed. */
+function fromQuarterdeck(raw: string): string | null {
+  if (!/<cross-session-message\b[^>]*\bfrom-name="Quarterdeck"/.test(raw)) return null;
+  const text = unwrap(raw).replace(/\n?<\/cross-session-message>[\s\S]*$/, "").trim(); return /^\[(?:report from thread |from Quarterdeck\])/.test(text) ? text : null;
+}
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…" : s);
 const kTok = (n: unknown) => (typeof n === "number" ? `${Math.round(n / 1000)}k` : "");
 
@@ -29,6 +35,7 @@ export function notesOf(d: any): Note[] {
       return [{ k: "tasks", items: a.content.filter((t: any) => t && t.id != null).map((t: any) => ({ id: String(t.id), subject: String(t.subject || ""), status: String(t.status || "pending") })) }];
     const origin = typeof a.origin === "string" ? a.origin : a.origin?.kind;
     if (a.type === "queued_command" && origin === "peer" && typeof a.prompt === "string") {
+      const own = fromQuarterdeck(a.prompt); if (own) return [{ k: "user", text: own }];
       const m = a.prompt.match(/^<cross-session-message\b([^>]*)>\n?([\s\S]*?)\n?(?:<\/cross-session-message>\s*)?$/);
       if (m) return [{ k: "note", kind: "peer", from: (m[1].match(/from-name="([^"]*)"/) || [])[1] || "another session", text: clip(m[2].trim(), 2000) }];
     }
@@ -36,6 +43,10 @@ export function notesOf(d: any): Note[] {
   }
   if (d.type === "user") {
     const c = d.message?.content;
+    if (typeof c === "string" && d.isMeta && d.origin?.kind === "peer") {                 // …the same, when it came while nothing was running
+      const own = fromQuarterdeck(c); if (own) return [{ k: "user", text: own }];
+      return [{ k: "note", kind: "peer", from: d.origin.name || "another session", text: clip(String(d.origin.body ?? unwrap(c)).trim(), 2000) }];
+    }
     if (typeof c === "string" && !d.isMeta) {
       const cmd = c.match(/^<bash-input>([\s\S]*?)<\/bash-input>\s*$/);
       if (cmd) return [{ k: "user", text: "! " + cmd[1].trim() }];                       // a command you ran yourself with "!"
@@ -66,4 +77,15 @@ export function inputBox(lines: string[]): string | null {
   const body = L.slice(rules[rules.length - 2] + 1, rules[rules.length - 1]);
   if (!body.length || !/^\s*❯/.test(body[0])) return null;
   return body.map((l, i) => (i === 0 ? l.replace(/^\s*❯\s?/, "") : l.trim())).join("\n").trim();
+}
+/** One cell of a terminal line. */
+export type Cell = { ch: string; dim: boolean; inverse: boolean };
+/** Has somebody written in the input box without sending it? Claude Code draws a suggestion of its own there, dim, with the cursor (inverse)
+ *  on its first letter: that is not text. `cells`: the same lines as inputBox reads. */
+export function draftIn(cells: Cell[][]): boolean {
+  const lines = cells.map((l) => l.map((c) => c.ch || " ").join("")); if (!inputBox(lines)) return false;
+  const rules: number[] = []; lines.forEach((l, i) => { if (/^[─━]{20,}/.test(l)) rules.push(i); });
+  const body = cells.slice(rules[rules.length - 2] + 1, rules[rules.length - 1]).flat(), text = body.slice(body.findIndex((c) => c.ch === "❯") + 1).filter((c) => c.ch.trim());
+  if (text.some((c) => !c.dim && !c.inverse)) return true;
+  return text.length > 0 && !text.some((c) => c.dim);                          // only the letter under the cursor: written, unless it begins a dim suggestion
 }

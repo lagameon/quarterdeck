@@ -126,7 +126,13 @@ export const codexAsks = (screen: string) => ASKS.test(screen);
 // `quietMs`: how long ago the file was last written. A turn whose start marker lies further back than the tail that was
 // read still counts as running while the file is being written.
 export function codexState(tail: string, quietMs = Infinity): "working" | "done" {
+  const mark = codexMark(tail); if (mark) return mark;
+  return quietMs < 20_000 ? "working" : "done";
+}
+/** The last word of a stretch of a record on whether a turn runs; "" = it says nothing about it. A turn is often longer than what is read
+ *  of its record (86 of 275 on one machine passed 400 kB), so a reader that finds nothing has to look further back, not at the clock. */
+export function codexMark(tail: string): "working" | "done" | "" {
   const a = tail.lastIndexOf('"type":"task_started"'), b = Math.max(tail.lastIndexOf('"type":"task_complete"'), tail.lastIndexOf('"type":"turn_aborted"'));
-  if (a < 0 && b < 0) return quietMs < 20_000 ? "working" : "done";
+  if (a < 0 && b < 0) return "";
   return a > b ? "working" : "done";
 }

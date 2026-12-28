@@ -5,11 +5,11 @@
 /** "[report from thread NAME (agent)] …" → who, what happened, and what the thread said last. */
 export function parseReport(text) {
   const m = /^\[report from thread (.+?) \((claude|codex)\)\]\s*([\s\S]*)$/.exec(String(text || "").trim()); if (!m) return null;
-  const rest = m[3];
-  if (/^It has stopped\. Its last message:/.test(rest)) return { name: m[1], agent: m[2], kind: "stopped", body: rest.replace(/^It has stopped\. Its last message:\s*/, "") };
-  if (/^It is waiting for the user/.test(rest)) return { name: m[1], agent: m[2], kind: "asking", body: (rest.match(/own view: ([\s\S]*?)\. This is for your information/) || [])[1] || "" };
-  if (/session has been closed/.test(rest)) return { name: m[1], agent: m[2], kind: "closed", body: "" };
-  return { name: m[1], agent: m[2], kind: "stopped", body: rest };
+  const rest = m[3], no = /^[^\n]*?\(report #(\d+)\)/.exec(rest), who = { name: m[1], agent: m[2], ...(no ? { n: Number(no[1]) } : {}) };   // n: its number in the ledger; reports from before there was one have none
+  if (/^It has stopped\. Its last message:/.test(rest)) return { ...who, kind: "stopped", body: rest.replace(/^It has stopped\. Its last message:[ \t]*(?:\(report #\d+\))?\s*/, "") };
+  if (/^It is waiting for the user/.test(rest)) return { ...who, kind: "asking", body: (rest.match(/own view: ([\s\S]*?)\. This is for your information/) || [])[1] || "" };
+  if (/session has been closed/.test(rest)) return { ...who, kind: "closed", body: "" };
+  return { ...who, kind: "stopped", body: rest };
 }
 /** "[from Quarterdeck] …" (instructions on adoption, a merge, a request for a handoff note) → its text. */
 export function parseNotice(text) {
@@ -46,13 +46,13 @@ export function parseQdOps(input) {
   const vars = {}; for (const m of s.matchAll(/(?:^|[;\n]\s*)(?:export\s+)?([A-Za-z_]\w*)=(?:'([^']*)'|"((?:[^"\\]|\\.)*)")/g)) vars[m[1]] = m[2] ?? m[3].replace(/\\(.)/g, "$1");
   const toolVars = Object.keys(vars).filter((k) => /scripts\/qd/.test(vars[k]));
   const callers = ['scripts\\/qd"?', ...toolVars.map((v) => `\\$\\{?${v}\\}?`), ...fns.map((f) => `(?:^|[;&|\\n])\\s*${f}`)];   // a function is called at the start of a statement (no look-behind: older Safari has none)
-  const re = new RegExp(`(?:${callers.join("|")})((?:\\s+(?:--port\\s+\\d+|-p\\s+\\w+))*)\\s+(threads|start|send|read|note|rename|done|reopen|review)\\b`, "gm"); let m;
+  const re = new RegExp(`(?:${callers.join("|")})((?:\\s+(?:--port\\s+\\d+|-p\\s+\\w+))*)\\s+(threads|start|send|reports|report|read|note|rename|done|reopen|review)\\b`, "gm"); let m;
   const expand = (t) => t.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, k) => (k in vars && !toolVars.includes(k) ? vars[k] : all));
   while ((m = re.exec(s))) {
     let [w] = words(s.slice(m.index + m[0].length)); const op = { cmd: m[2] }; const rest = [];
     { const cut = w.findIndex((x) => /^\d?>{1,2}/.test(x)); if (cut >= 0) w = w.slice(0, cut); }   // "2>&1", "> file": the shell's, not the command's
     for (let i = 0; i < w.length; i++) { const f = /^--(agent|name|on)$/.exec(w[i]); if (f && i + 1 < w.length) op[f[1]] = w[++i]; else rest.push(w[i]); }
-    if (op.cmd === "send" || op.cmd === "read" || op.cmd === "rename" || op.cmd === "done" || op.cmd === "reopen" || op.cmd === "review") { op.name = rest.shift() || ""; }
+    if (op.cmd === "send" || op.cmd === "read" || op.cmd === "report" || op.cmd === "rename" || op.cmd === "done" || op.cmd === "reopen" || op.cmd === "review") { op.name = rest.shift() || ""; }
     if (rest.length) op.text = expand(rest.join(" "));
     ops.push(op);
   }

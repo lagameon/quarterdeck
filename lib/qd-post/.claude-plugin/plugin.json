@@ -1,0 +1,1 @@
+{ "name": "qd-post", "version": "1.0.0", "description": "Quarterdeck hands a message to one of your sessions: /qd-post <session id> <file>", "author": { "name": "Quarterdeck" } }
