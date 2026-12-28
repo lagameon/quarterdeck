@@ -622,8 +622,7 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 #dash .pjcard-th.run i { background: var(--accent2); animation: af-pulse2 1.2s ease-in-out infinite; } #dash .pjcard-th.ask i { background: var(--warn); } #dash .pjcard-th.merge i { background: var(--ok); }
 #dash .pjcard-th.rest { color: var(--dim); }
 #dash .pjcard-more { position: relative; z-index: 1; padding: 5px 4px; font-size: 13.5px; color: var(--accent2); text-decoration: none; }
-/* a dot before every figure; the one that begins a line is clipped away (clipping lifts the line above the card's link: taps go through) */
-#dash .pjcard-foot span { display: inline-block; white-space: nowrap; } #dash .pjcard-foot span::before { content: "·"; display: inline-block; width: 11px; text-align: center; } #dash .pjcard-foot { margin-left: -11px; clip-path: inset(0 0 0 11px); pointer-events: none; color: var(--dim); font-size: 11.5px; margin-top: auto; padding-top: 2px; font-variant-numeric: tabular-nums; }
+#dash .pjcard-foot { color: var(--dim); font-size: 11.5px; margin-top: auto; padding-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 @media (hover: hover) { #dash .pjcard:hover { background: var(--panel2); } #dash .pjcard-th:hover > span:first-of-type { text-decoration: underline; } }
 @media (prefers-reduced-motion: reduce) { #dash .pjcard-th.run i { animation: none; } }
 /* statistics: the activity map (a row per day, a column per hour) and three groups under it. The blue steps were computed for the dark

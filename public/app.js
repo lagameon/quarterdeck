@@ -645,7 +645,7 @@ function bigCard(r, { live, cls, href, said, marks, need }) {
   const home = r.roots[0].node || "", done = r.threads.filter((x) => x.state === "done").length, rest = !cls && !live.some((x) => threadGroup(x) !== "rest");
   const dot = (x) => { const g = threadGroup(x), state = g === "merge" ? "Ready to merge" : TSTATE[x.state] || x.state;
     return `<a class="pjcard-th ${g}" href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
-  const foot = [r.use ? t("{n} tokens today", { n: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : "", t("{n} round trips this hour", { n: r.trips || 0 })].filter(Boolean).map((x) => `<span>${x}</span>`).join(" ");
+  const foot = [r.use ? t("today {d}", { d: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : ""].filter(Boolean).join(" · ") || "&nbsp;";
   return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"><div class="pjcard-top"><a class="pjcard-name" href="${href}">${esc(r.name)}</a>${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}<a class="pjcard-more" href="${href}" hidden></a></div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
