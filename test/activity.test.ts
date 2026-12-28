@@ -1,11 +1,11 @@
-// The activity grid: tokens per hour from the transcripts to the shade of a square, across machines; and the quota bars.
+// The activity block: tokens per hour from the transcripts to the shade of a cell, across machines; the comparison, quota and ranking beside it.
 import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addHours, dayHours, hasHours } from "../lib/hours";
 // @ts-ignore — a plain browser module
-import { STEPS, activityColumns, quotaBar, shadeScale } from "../public/activity.js";
+import { STEPS, activityRows, compareDay, quotaBar, ranked, shadeScale, withoutHours } from "../public/activity.js";
 
 /** Runs the real lib/stats.ts on one transcript, in a time zone. Dates near now: older files' days are dropped after 35 days. */
 function bucket(tz: string, at: [string, number][], first?: object) {
@@ -47,18 +47,37 @@ test("machines are added hour by hour; one without figures is no zero and takes 
 });
 
 test("shades: by quantile, so that one huge hour does not flatten the rest", () => {
-  const xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], s = shadeScale(xs), huge = shadeScale([...xs.slice(0, 11), 1e9]);
-  expect(xs.map(s)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]); expect(xs.slice(0, 11).map(huge)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6]); expect(huge(1e9)).toBe(STEPS);
-  expect(s(0)).toBe(0); expect(shadeScale([0, 0, null])(0)).toBe(0); expect(shadeScale([0, 0, 0, 5])(5)).toBe(STEPS);      // zeros do not take part
-  const same = shadeScale([4, 4, 4, 9]); expect(same(4)).toBe(5); expect(same(9)).toBe(6);
+  const xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], s = shadeScale(xs), huge = shadeScale([...xs.slice(0, 9), 1e9]);
+  expect(xs.map(s)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5]); expect(xs.slice(0, 9).map(huge)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5]); expect(huge(1e9)).toBe(STEPS);
+  expect(s(0)).toBe(0); expect(shadeScale([0, 0, null])(0)).toBe(0); expect(shadeScale([0, 0, 0, 5, 9])(5)).toBe(3);      // zeros do not take part
+  const same = shadeScale([4, 4, 4, 9]); expect(same(4)).toBe(4); expect(same(9)).toBe(5);
 });
-test("columns: weekends, a day without figures, hours to come", () => {
-  const c = activityColumns([{ date: "2026-12-11", hours: null }, { date: "2026-12-12", hours: H({ 3: 9 }) }, { date: "2026-12-14", hours: H({ 1: 5, 20: null }) }]);
-  expect(c.map((x: any) => [x.weekend, x.known, x.cells.length])).toEqual([[false, false, 0], [true, true, 24], [false, true, 24]]);
-  expect([c[1].cells[3].shade, c[2].cells[1].shade, c[2].cells[2].shade, c[2].cells[20].shade]).toEqual([6, 3, 0, -1]);
+test("rows: weekends, a day without figures, hours to come have no cell, the day's share of the largest", () => {
+  const c = activityRows([{ date: "2026-12-11", out: 0, hours: null }, { date: "2026-12-12", out: 50, hours: H({ 3: 9 }) }, { date: "2026-12-14", out: 200, hours: H({ 1: 5, 20: null, 21: null, 22: null, 23: null }) }]);
+  expect(c.map((x: any) => [x.weekend, x.known, x.cells.length, x.share])).toEqual([[false, false, 0, 0], [true, true, 24, 25], [false, true, 20, 100]]);
+  expect([c[1].cells[3].shade, c[2].cells[1].shade, c[2].cells[2].shade, c[2].cells.at(-1).hour]).toEqual([5, 3, 0, 19]);
 });
-test("quota bars: amber from 80 %, an old snapshot says so, a figure that cannot be trusted is not shown", () => {
-  expect([79, 80].map((w) => quotaBar({ label: "a", state: "ok", w, h: 10 }).near)).toEqual([false, true]); expect(quotaBar({ label: "a", state: "ok", w: 5, h: 85 })).toMatchObject({ w: 5, h: 85, near: false, hNear: true });
+test("today against a usual day: the average of the days before, today not among them, idle days counted", () => {
+  const of = (today: number, before: number[] = Array(13).fill(100)) => compareDay([...before, today].map((out) => ({ out })));
+  expect([of(180), of(124), of(125), of(75), of(74), of(0), of(1234)]).toEqual([{ kind: "more", times: "1.8" }, { kind: "usual", times: "1.2" }, { kind: "more", times: "1.3" }, { kind: "usual", times: "0.8" }, { kind: "quiet", times: "0.7" }, { kind: "quiet", times: "0.0" }, { kind: "more", times: "12" }]);
+  expect(of(100, [...Array(8).fill(0), ...Array(5).fill(130)])).toEqual({ kind: "more", times: "2.0" });
+  expect(of(100, [...Array(11).fill(0), 5, 5])).toBeNull(); expect(of(100, Array(13).fill(0))).toBeNull();      // too little to compare with
+});
+test("machines that are not in the map: no answer, or no hourly figures", () => {
+  expect(withoutHours([{ label: "a", ok: true, hours: true }, { label: "b", ok: true, hours: false }, { label: "c", ok: true }, { label: "d", ok: false }])).toEqual(["b", "c", "d"]); expect(withoutHours(undefined)).toEqual([]);
+});
+test("quota: high from 80 %, very high from 95 %, an old snapshot says so, a figure that cannot be trusted is not shown", () => {
+  expect([79, 80, 94, 95].map((w) => quotaBar({ label: "a", state: "ok", w, h: 10 }).level)).toEqual(["", "high", "high", "full"]); expect(quotaBar({ label: "a", state: "ok", w: 5, h: 85 })).toMatchObject({ w: 5, h: 85, level: "", hLevel: "high" });
   expect(quotaBar({ label: "c", codex: true, state: "stale", w: 41, h: 50, ageHours: 30 })).toMatchObject({ w: 41, h: null, note: "old", age: 30 }); expect(quotaBar({ label: "c", codex: true, state: "ok", w: 41, h: null, ageHours: 0 })).toMatchObject({ h: null, note: "" });
-  expect(quotaBar({ label: "a", state: "auth", w: 28 })).toMatchObject({ w: null, note: "auth" }); expect(quotaBar({ label: "a", state: "stale", w: 28 })).toMatchObject({ w: null, note: "bad" });
+  expect(quotaBar({ label: "a", state: "auth", w: 98 })).toMatchObject({ w: null, level: "", note: "out" }); expect(quotaBar({ label: "a", state: "stale", w: 28 })).toMatchObject({ w: null, note: "bad" });
+});
+test("the ranked list: largest first, five at most, shares of the largest, the list it came from unchanged", () => {
+  const xs = [["a", 10], ["b", 40], ["c", 0], ["d", 20], ["e", 5], ["f", 1], ["g", 2]].map(([name, tokens]) => ({ name, tokens }));
+  expect(ranked(xs).map((x: any) => [x.name, x.share])).toEqual([["b", 100], ["d", 50], ["a", 25], ["e", 12.5], ["g", 5]]); expect(xs[0].name).toBe("a"); expect(ranked([])).toEqual([]); expect(ranked(undefined)).toEqual([]);
+});
+test("the blue steps: each clearly lighter than the one before, the darkest visible on the page, an empty hour hardly", () => {
+  const css = readFileSync(join(import.meta.dir, "../public/style.css"), "utf8"), hex = (n: string) => new RegExp(`--${n}: (#[0-9a-f]{6})`).exec(css)![1];
+  const lum = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const on = (n: string) => (lum(hex(n)) + 0.05) / (lum(hex("bg")) + 0.05), steps = Array.from({ length: STEPS }, (_, i) => on(`s${i + 1}`));
+  expect(steps[0]).toBeGreaterThan(2); for (let i = 1; i < STEPS; i++) expect(steps[i] / steps[i - 1]).toBeGreaterThan(1.25); expect(on("s0")).toBeGreaterThan(1.05); expect(on("s0")).toBeLessThan(1.3);
 });

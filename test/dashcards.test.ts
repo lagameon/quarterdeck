@@ -39,5 +39,5 @@ test("every style rule of the cards starts from the dashboard", () => {
   const css = read("../public/style.css"), part = css.slice(css.indexOf("/* @project-cards"), css.indexOf("/* @end */")).replace(/\/\*[\s\S]*?\*\//g, "");
   const sel = [...part.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((s) => !s.startsWith("@")).flatMap((s) => s.split(",")).map((s) => s.trim());
   expect(sel.length).toBeGreaterThan(25); expect(sel.filter((s) => !s.startsWith("#dash "))).toEqual([]);
-  expect((css.match(/\.pjcard|\.actg/g) || []).length).toBe((part.match(/\.pjcard|\.actg/g) || []).length);      // and none of them stands outside this part
+  expect((css.match(/\.pjcard|\.actm/g) || []).length).toBe((part.match(/\.pjcard|\.actm/g) || []).length);      // and none of them stands outside this part
 });

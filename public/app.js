@@ -5,7 +5,7 @@ import { marked } from "/vendor/marked.mjs";
 import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
-import { STEPS, activityColumns, quotaBar } from "/activity.js";
+import { STEPS, activityRows, compareDay, quotaBar, ranked, withoutHours } from "/activity.js";
 import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, reportOf } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
@@ -915,27 +915,31 @@ function renderOverview() {
     b.addEventListener("mouseleave", hideTip); b.addEventListener("click", (e) => showTip(b.dataset.tip, e));
   });
 }
-// The home page's statistics: the activity grid and the quota bars, always; the numbers in words under them once unfolded.
+// The home page's statistics: the activity map, and beside it today, quota and the busiest sessions; further numbers in words once unfolded.
+const dayWords = (date) => { const d = new Date(date + "T12:00"), zh = getLang() === "zh", f = (o) => d.toLocaleDateString(zh ? "zh-CN" : "en-GB", o); return zh ? `${f({ month: "long", day: "numeric" })}${f({ weekday: "short" })}` : `${f({ weekday: "short" })} ${d.getDate()} ${f({ month: "short" })}`; };
 function drawActivity(el, st, { done, models, byMachine, signedIn }) {
-  const td = st.days[st.days.length - 1], cols = activityColumns(st.days), some = cols.some((c) => c.known), open = ovOpen(), wd = (d) => new Date(d + "T12:00").toLocaleDateString(getLang() === "zh" ? "zh-CN" : "en-GB", { weekday: "short" });
-  const when = (d) => `${wd(d)} ${d.slice(5).replace("-", "/")}`, h2 = (n) => String(n).padStart(2, "0");
-  const total = (d) => `${when(d.date)}<br>${t("output {o} · input {i}", { o: fmtTok(d.out), i: fmtTok(d.inp + d.cr) })}<br>${t("{t} turns · {n} tool calls", { t: d.turns, n: d.tools })}<br>${t("{s} active sessions · {p} messages from you", { s: d.sessions, p: d.prompts })}`;
-  const grid = cols.map((c, i) => { const d = st.days[i];
-    return `<div class="actg-day${c.weekend ? " we" : ""}${c.known ? "" : " none"}">${c.known ? c.cells.map((x) => x.shade < 0 ? `<i class="next"></i>` : `<i class="s${x.shade}" data-tip="${esc(`${when(c.date)} · ${h2(x.hour)}:00–${h2((x.hour + 1) % 24)}:00<br>${t("{n} output tokens", { n: fmtTok(x.value) })}`)}"></i>`).join("") : ""}<b data-tip="${esc(total(d))}">${(cols.length - 1 - i) % 2 ? "" : Number(c.date.slice(8))}</b></div>`; }).join("");
-  const lacking = (st.machines || []).filter((m) => m.ok && !m.hours).map((m) => m.label), q = st.quota;
-  const bars = !q ? "" : !q.ok || !q.bars.length ? `<div class="actg-warn">⚠ ${t(q.bars.length ? "Quota unavailable" : "Quota")}${q.err ? `: ${esc(q.err)}` : q.ageHours ? `: ${t("data is {h}h old", { h: q.ageHours })}` : ""}</div>` : q.bars.map((raw) => { const b = quotaBar(raw);
-    const note = b.note === "auth" ? t("login expired — sign in to this account again") : b.note === "bad" ? raw.note || raw.state : b.note === "old" ? t("snapshot {h}h old", { h: b.age }) : b.h === null ? "" : t("5-hour window {p}%", { p: b.h });
-    return `<div class="actg-q"><span class="actg-ql">${esc(b.label)}</span>${b.w === null && !b.near ? "<span>–</span>" : b.w === null ? `<span class="actg-warn">⚠ ${esc(note)}</span>` : `<span class="actg-qb"><i class="${b.near ? "near" : ""}" style="width:${b.w}%"></i>${b.h === null ? "" : `<i class="five ${b.hNear ? "near" : ""}" style="width:${b.h}%"></i>`}</span><b class="${b.near ? "near" : ""}">${b.w}%</b><small>${esc(note)}</small>`}</div>`; }).join("");
-  const line = (...xs) => `<p>${xs.filter(Boolean).join(" · ")}</p>`, n = (key, v) => t(key, { n: `<b>${v}</b>` });
-  const words = !open ? "" : `<div class="actg-words">${line(n("{n} finished today", done), n("{n} active sessions today", td.sessions), n("{n} messages from you", td.prompts), n("{n} turns", td.turns), n("{n} tool calls", td.tools))}
-    ${line(n("{n} output tokens today", fmtTok(td.out)) + (models ? ` (${models})` : ""), n("{n} input tokens", fmtTok(td.inp + td.cr)) + ` (${t("{n} from cache", { n: fmtTok(td.cr) })})`)}${byMachine}
-    ${multiAccount() && signedIn.length ? line(`${t("Accounts")}: ${signedIn.map((a) => `<span title="${esc(a.email || a.id)}">${esc(acctLabel(a.id))}${a.planTier ? ` (${esc(a.planTier)})` : ""}${a.loginExpiresAt ? t(" · until {d}", { d: esc(a.loginExpiresAt.slice(5, 10)) }) : ""}</span>`).join(", ")}`) : ""}
-    ${st.top.length ? line(`${t("Top sessions by tokens today")}: ${st.top.map((x) => `<a href="${x.href}">${x.node ? `${esc(x.node)} › ` : ""}${esc(x.name)}</a> ${fmtTok(x.tokens)}`).join(", ")}`) : ""}${line(ago(st.updatedAt) === "now" ? t("stats updated just now") : t("stats updated {t} ago", { t: ago(st.updatedAt) }))}</div>`;
-  el.innerHTML = `<div class="actg"><div class="actg-main"><div class="actg-grid" role="img" aria-label="${t("Output tokens by the hour, last {n} days", { n: cols.length })}"><div class="actg-hours">${[0, 6, 12, 18].map((h) => `<span style="top:calc(var(--cell) * ${h})">${h}</span>`).join("")}</div>${grid}</div>
-    <div class="actg-side"><div class="actg-cap">${t("Output tokens by the hour, last {n} days", { n: cols.length })}</div>${some ? `<div class="actg-legend">${t("less")} ${Array.from({ length: STEPS + 1 }, (_, k) => `<i class="s${k}"></i>`).join("")} ${t("more")}</div>` : `<div class="actg-cap">${t("The hourly figures are being worked out…")}</div>`}
-      ${some && lacking.length ? `<div class="actg-warn">${t("no hourly figures from: {m}", { m: esc(lacking.join(", ")) })}</div>` : ""}${bars ? `<div class="actg-qs"><div class="actg-cap">${t("Quota (7d)")}</div>${bars}</div>` : ""}<button class="actg-all" id="ovToggle" aria-expanded="${open}">${open ? `${t("Collapse")} ▴` : `${t("All statistics")} ▾`}</button></div></div>${words}</div>`;
+  const td = st.days[st.days.length - 1], rows = activityRows(st.days), some = rows.some((r) => r.known), open = ovOpen(), narrow = !wide(), zh = getLang() === "zh", last = rows.length - 1;
+  const letter = (d) => new Date(d + "T12:00").toLocaleDateString(zh ? "zh-CN" : "en-GB", { weekday: "narrow" }), figures = (d) => [t("{n} output tokens", { n: fmtTok(d.out) }), t("{n} active sessions", { n: d.sessions }), t("{n} turns", { n: d.turns })].join(" · ");
+  const map = rows.map((r, i) => { const d = st.days[i];
+    return `<div class="actm-row${r.weekend ? " we" : ""}${i === last ? " today" : ""}"><span class="actm-day">${i === last ? t("today") : `${Number(r.date.slice(8))} <i>${letter(r.date)}</i>`}</span><div class="actm-cells">${r.cells.map((c) => `<i class="s${c.shade}" data-tip="${esc(t("{d}, {a}–{b}: {n} tokens", { d: dayWords(r.date), a: c.hour, b: c.hour + 1, n: fmtTok(c.value) }))}"></i>`).join("")}</div>` +
+      `<span class="actm-total" data-tip="${esc(`${dayWords(r.date)}: ${figures(d)}`)}"><i style="width:${r.share * 0.8}px"></i><b>${fmtTok(d.out)}</b></span></div>`; }).join("");
+  const lacking = withoutHours(st.machines), what = !some ? t("The hourly figures are being worked out…") : t("tokens written per hour") + (lacking.length ? ` · ${t("without {m}", { m: esc(lacking.join(", ")) })}` : (st.machines || []).length > 1 ? ` · ${t("all machines")}` : "");
+  const cmp = compareDay(st.days), than = !cmp ? "" : cmp.kind === "more" ? t("about {n}× a usual day", { n: cmp.times }) : t(cmp.kind === "quiet" ? "a quiet day so far" : "about a usual day");
+  const q = st.quota, words = { high: t("high"), full: t("very high") };
+  const quota = !q ? "" : `<section class="${q.ok && q.bars.some((b) => quotaBar(b).level) ? "words" : ""}"><h3>${t("Quota (7d)")}</h3>${!q.ok || !q.bars.length ? `<p>${t("Quota unavailable")}: ${q.err ? esc(q.err) : q.bars.length ? t("data is {h}h old", { h: q.ageHours }) : t("no data")}</p>` : q.bars.map((raw) => {
+    const b = quotaBar(raw), why = b.note === "out" ? t("signed out") : b.note === "bad" ? raw.note || raw.state : b.w === null ? t("no data") : "";
+    const notes = [b.hLevel ? `${t("5-hour window {p}%", { p: b.h })}, ${words[b.hLevel]}` : "", b.note === "old" ? t("snapshot is {h} hours old", { h: b.age }) : ""].filter(Boolean).join(" · ");
+    return `<div class="actm-q" title="${b.h === null ? "" : esc(t("5-hour window {p}%", { p: b.h }))}"><span class="actm-name">${esc(b.label)}</span>${why ? `<span class="actm-why">${esc(why)}</span>` : `<span class="actm-meter"><span><i class="${b.level}" style="width:${b.w}%"></i></span>${b.h === null ? "" : `<span class="five"><i class="${b.hLevel}" style="width:${b.h}%"></i></span>`}</span><span class="actm-pct ${b.level}">${b.w}%</span><span class="actm-word ${b.level}">${b.level ? words[b.level] : ""}</span>`}${notes ? `<small>${esc(notes)}</small>` : ""}</div>`; }).join("")}</section>`;
+  const tops = ranked(st.top), top = !tops.length ? "" : `<section><h3>${t("Top today")} · ${t("written and newly read")}</h3>${tops.map((x) => `<a class="actm-top" href="${x.href}"><span class="actm-name">${esc(x.name)}</span>${x.node ? `<span class="chip host">${esc(x.node)}</span>` : ""}<span class="actm-bar"><i style="width:${x.share}%"></i></span><span class="actm-n">${fmtTok(x.tokens)}</span></a>`).join("")}</section>`;
+  const line = (...xs) => `<p>${xs.filter(Boolean).join(" · ")}</p>`;
+  const more = !open ? "" : `<div class="actm-words">${byMachine}${line(t("{n} turns", { n: td.turns }), t("{n} tool calls", { n: td.tools }))}${line(t("{n} input tokens", { n: fmtTok(td.inp + td.cr) }), t("{n} from cache", { n: fmtTok(td.cr) }))}${models ? line(`${t("Models")}: ${models}`) : ""}
+    ${multiAccount() && signedIn.length ? line(`${t("Accounts")}: ${signedIn.map((a) => `<span title="${esc(a.email || a.id)}">${esc(acctLabel(a.id))}${a.planTier ? ` (${esc(a.planTier)})` : ""}${a.loginExpiresAt ? t(" · until {d}", { d: esc(a.loginExpiresAt.slice(5, 10)) }) : ""}</span>`).join(", ")}`) : ""}${line(ago(st.updatedAt) === "now" ? t("stats updated just now") : t("stats updated {t} ago", { t: ago(st.updatedAt) }))}</div>`;
+  el.innerHTML = `<div class="actm"><h3>${t("Activity · last {n} days", { n: rows.length })}</h3><div class="actm-cols"><div class="actm-left"><div class="actm-map"><div class="actm-hours">${[0, 6, 12, 18, 24].map((h) => `<span style="left:${(h / 24) * 100}%">${h}</span>`).join("")}</div>${map}</div>
+      ${narrow ? `<p class="actm-now">${t("Today")}: ${figures(td)}</p>` : ""}<div class="actm-legend"><span>${t("less")}${Array.from({ length: STEPS }, (_, k) => `<i class="s${k + 1}"></i>`).join("")}${t("more")}</span><span>${what}</span></div></div>
+    <div class="actm-right"><section><h3>${t("Today")}</h3><div class="actm-big">${fmtTok(td.out)} <small>${t("tokens written")}</small></div>${than ? `<p>${than}</p>` : ""}<p class="actm-few">${[t("{n} finished", { n: done }), t("{n} active sessions", { n: td.sessions }), t("{n} messages from you", { n: td.prompts })].join(" · ")}</p></section>${quota}${top}</div></div>
+    <div class="actm-end"><button id="ovToggle" aria-expanded="${open}">${open ? `${t("Collapse")} ▴` : `${t("All statistics")} ▾`}</button></div>${more}</div>`;
   $("#ovToggle").onclick = () => { store.set("ovOpen", open ? "0" : "1"); overviewSig = ""; hideTip(); renderOverview(); };
-  const g = el.querySelector(".actg-grid"), tip = (e) => { const c = e.target.closest("[data-tip]"); c ? showTip(c.dataset.tip, e) : hideTip(); };
+  const g = el.firstElementChild, tip = (e) => { const c = e.target.closest("[data-tip]"); c ? showTip(c.dataset.tip, e) : hideTip(); };
   g.addEventListener("mousemove", tip); g.addEventListener("click", tip); g.addEventListener("mouseleave", hideTip);
 }
 // Single-series column chart: thin columns (≤24px), 4px rounded top, hairline baseline, peak labelled, tooltip per column.

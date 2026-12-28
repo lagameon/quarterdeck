@@ -114,8 +114,10 @@ const zh = {
   // a thread's report
   "machine offline": "机器离线", "Result:": "结果：", "Needs you:": "需要你决定：", "Not verified:": "没验证：", "Show all": "显示全部", "Show less": "收起", "Files ({n})": "文件（{n}）",
   // the previous home page beside the sidebar: project cards, the statistics in one line
-  "{n} tokens today": "今天 {n} tokens", "{n} round trips this hour": "这小时往返 {n} 次", "{n} finished today": "今天完成 {n}", "{n} output tokens today": "今天输出 {n} tokens", "Quota (7d)": "额度（7 天）", "Output tokens by the hour, last {n} days": "最近 {n} 天每小时输出的 tokens", "less": "少", "more": "多", "{n} output tokens": "输出 {n} tokens", "The hourly figures are being worked out…": "正在计算每小时的数字…", "no hourly figures from: {m}": "没有每小时数字：{m}", "snapshot {h}h old": "快照是 {h} 小时前的",
-  "{n} active sessions today": "今天活跃会话 {n} 个", "{n} messages from you": "你发了 {n} 条消息", "{n} turns": "{n} 个回合", "{n} input tokens": "读入 {n} tokens", "All statistics": "全部统计",
+  "{n} tokens today": "今天 {n} tokens", "{n} round trips this hour": "这小时往返 {n} 次", "Quota (7d)": "额度（7 天）", "Activity · last {n} days": "活动 · 最近 {n} 天", "less": "少", "more": "多", "{n} output tokens": "输出 {n} tokens", "The hourly figures are being worked out…": "正在计算每小时的数字…",
+  "{d}, {a}–{b}: {n} tokens": "{d} {a}–{b} 点：{n} tokens", "tokens written per hour": "每小时输出的 tokens", "all machines": "所有机器", "without {m}": "不含 {m}", "tokens written": "tokens 输出",
+  "about {n}× a usual day": "约为平常一天的 {n} 倍", "about a usual day": "和平常差不多", "a quiet day so far": "到现在比平常少", "high": "偏高", "very high": "很高", "signed out": "已退出登录", "snapshot is {h} hours old": "快照是 {h} 小时前的",
+  "Top today": "今天最多", "written and newly read": "输出加新读入", "Models": "模型", "{n} active sessions": "{n} 个活跃会话", "{n} messages from you": "你发了 {n} 条消息", "{n} turns": "{n} 个回合", "{n} input tokens": "读入 {n} tokens", "All statistics": "全部统计",
   // the one list and what is selected in it
   "1 thread": "1 条对话串", "{n} need you": "{n} 件等你", "{n} to review": "{n} 件待审查", "{n} more": "还有 {n} 条", "show fewer": "收起", "{n} finished": "已完成 {n} 条",
   "To review": "待审查", "Quiet": "安静", "No project": "不属于项目", "By state": "按状态", "By project": "按项目", "Group the list by project or by state (G)": "按项目或按状态分组（G）", "Its threads": "它的对话串", "Earlier sessions, terminals": "以前的会话、终端",

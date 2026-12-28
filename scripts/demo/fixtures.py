@@ -222,6 +222,7 @@ def _hours():
     return out
 DASH_STATS = copy.deepcopy(HOME_STATS)
 for _d, _h in zip(DASH_STATS["days"], _hours()): _d.update({"hours": _h, "out": sum(v or 0 for v in _h)}); _d["models"] = {"opus": _d["out"] * 4 // 5, "haiku": _d["out"] // 5}
+DASH_STATS["top"] = [{"name": "nightly eval sweep over all checkpoints of the spring release", "href": "#/job/9f00d1e5/gpu", "tokens": 1_240_000, "node": "GPU box"}] + DASH_STATS["top"][1:] + [{"name": "log rotation", "href": "#/job/ab010003", "tokens": 96_000}]
 DASH_STATS["machines"] = [{"id": i, "label": l, "ok": True, "hours": True, "out": DASH_STATS["days"][-1]["out"] * p // 10, "inp": 9_000_000 * p} for i, l, p in (("desk", "Desk", 6), ("laptop", "Laptop", 3), ("gpu", "GPU box", 1))]
 DASH_STATS["quota"]["bars"][0]["w"] = 91; DASH_STATS["quota"]["bars"][1].update({"state": "auth", "w": 28})
 DASH_STATS["quota"]["bars"][2].update({"state": "stale", "ageHours": 30})
