@@ -38,7 +38,7 @@ export function threadState(t: Thread, job: { phase?: string; state?: string; te
 /** Too many round trips (reports in, instructions out) within an hour means the project is spinning: it gets paused. */
 export class Limiter {
   private at: number[] = [];
-  constructor(private max: number, private windowMs = 3600_000) {}
+  constructor(public max: number, private windowMs = 3600_000) {}
   hit(now = Date.now()): boolean { this.at = this.at.filter((x) => now - x < this.windowMs); this.at.push(now); return this.at.length <= this.max; }
   count(now = Date.now()) { return this.at.filter((x) => now - x < this.windowMs).length; }
 }

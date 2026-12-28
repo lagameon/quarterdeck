@@ -1528,11 +1528,14 @@ setInterval(() => handoffTick().catch((e) => console.warn(`[handoff] ${e?.messag
 //   landing     a Claude thread works on a branch of its own; merging it into the folder is the user's click (/api/land)
 const pj: { projects: Project[] } = { projects: [], ...(confRead("projects.json", {}) || {}) };
 const pjSave = () => confWrite("projects.json", pj);
-const PJ_TRIPS_PER_HOUR = Number(CONFIG.projectTripsPerHour ?? 40);
+// The hourly limit is a guard against a project that spins (coordinator and thread answering each other without end), not a
+// budget for honest work: four busy threads reach 40 reports and instructions in an hour easily. So it grows with the number
+// of threads the project may have — 30 for each, at least 40 — unless config.json sets "projectTripsPerHour" for all projects.
+const tripsMax = (p: Project) => (CONFIG.projectTripsPerHour != null ? Number(CONFIG.projectTripsPerHour) || 40 : Math.max(40, 30 * (p.maxThreads || MAX_THREADS_DEFAULT)));
 const pjLimiter = new Map<string, Limiter>(), pjPending = new Map<string, number>(), pjLandCache = new Map<string, { key: string; info: any }>();
 const pjCoord = new Map<string, { stamp: string; text: string; state: string }>();
 let pjCodexLocal: any[] = [];
-const limiterOf = (id: string) => pjLimiter.get(id) || (pjLimiter.set(id, new Limiter(PJ_TRIPS_PER_HOUR)), pjLimiter.get(id)!);
+const limiterOf = (p: Project) => { let l = pjLimiter.get(p.id); if (!l) pjLimiter.set(p.id, (l = new Limiter(tripsMax(p)))); l.max = tripsMax(p); return l; };
 const nodeLabel = (n: string) => (n ? FLEET.nodes.find((x) => x.id === n)?.label || n : FLEET.self.label);
 const nodeByName = (s: string) => { const k = String(s || "").toLowerCase(); if (!k || k === FLEET.self.label.toLowerCase() || k === FLEET.self.id?.toLowerCase?.()) return ""; return FLEET.nodes.find((n) => n.id.toLowerCase() === k || n.label.toLowerCase() === k)?.id ?? null; };
 // One way to reach a machine's own API, this one included (loopback).
@@ -1567,7 +1570,7 @@ function pjView() {
   const snap = pjSnapshot();
   return pj.projects.map((p) => {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
-    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p.id).count(), tripsMax: PJ_TRIPS_PER_HOUR,
+    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap);
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
@@ -1616,7 +1619,7 @@ async function pjTick() {
         if (!pjPending.has(key)) { pjPending.set(key, Date.now()); continue; }
         if (Date.now() - pjPending.get(key)! < 2500) continue; // give the record a moment to get the last message
         pjPending.delete(key); t.state = st; dirty = true;
-        if (!limiterOf(p.id).hit()) { p.paused = `more than ${PJ_TRIPS_PER_HOUR} round trips in an hour`; console.warn(`[project] ${p.name} paused: ${p.paused}`); sendAll({ title: `⚠ ${p.name}`, body: tr("Paused: too many round trips between the coordinator and its threads. Look at it, then resume."), url: "/", tag: `pj:${p.id}` }); continue; }
+        if (!limiterOf(p).hit()) { p.paused = `more than ${tripsMax(p)} round trips in an hour`; console.warn(`[project] ${p.name} paused: ${p.paused}`); sendAll({ title: `⚠ ${p.name}`, body: tr("Paused: too many round trips between the coordinator and its threads. Look at it, then resume."), url: "/", tag: `pj:${p.id}` }); continue; }
         const last = st === "idle" ? (await threadLast(t, snap)).pop() || "" : "";
         try { await machine("", "/api/send", { target: `job:${p.coordinator!.id}`, text: reportText(t, st, last, j ? textOf(j.needs) : "") }); console.log(`[project] ${p.name}: report ${t.name} (${st})`); }
         catch (e: any) { console.warn(`[project] ${p.name}: report ${t.name} not delivered: ${e?.message || e}`); t.state = was; }
@@ -1653,7 +1656,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   }
   if (cmd !== "start" && cmd !== "send") return 'commands: threads | rename <name>|coordinator "New name" | start --agent claude|codex --name <short-name> [--on <machine>] "task" | send <name> "message" | read <name> | note "text"';
   if (p.paused) return `The project is paused (${p.paused}). Nothing was sent. Tell the user; they resume it in Quarterdeck.`;
-  if (!limiterOf(p.id).hit()) { p.paused = `more than ${PJ_TRIPS_PER_HOUR} round trips in an hour`; pjSave(); return `Limit reached: the project is now paused (${p.paused}). Tell the user.`; }
+  if (!limiterOf(p).hit()) { p.paused = `more than ${tripsMax(p)} round trips in an hour`; pjSave(); return `Limit reached: the project is now paused (${p.paused}). Tell the user.`; }
   if (cmd === "send") {
     const t = find(rest[0] || ""); const text = rest.slice(1).join(" ").trim(); if (!t || !text) return "usage: send <name> \"message\" — see: threads";
     const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "gone") return `${t.name} is closed; start a new thread instead`;
