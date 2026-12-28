@@ -2,6 +2,7 @@
 """Regenerate the README screenshots and the demo GIF.
 
     python3 scripts/demo/shots.py            (needs: bun, playwright for Python + Chrome, Pillow)
+    python3 scripts/demo/shots.py --home     only the pictures of the new home page (docs/img/home-new-*.png)
 
 Starts a throw-away Quarterdeck on a spare port with an empty config, opens it in a headless browser and answers
 EVERY API call and live connection from scripts/demo/fixtures.py — the pictures can never contain a real session.
@@ -36,8 +37,8 @@ def wire(page, state):
         path = route.request.url.split("?")[0].split(str(PORT))[1]
         for pre in ("/n/laptop", "/n/gpu"):
             if path.startswith(pre): path = path[len(pre):]
-        body = API.get(path, {})                                  # anything not listed gets an empty answer, never real data
-        if path == "/api/prompt": body = {"menu": F.MENU if state.get("menu") else None}
+        body = {**API, **state.get("api", {})}.get(path, {})                                  # anything not listed gets an empty answer, never real data
+        if path == "/api/prompt": body = {"menu": state["prompts"].get((route.request.post_data_json or {}).get("target")) if "prompts" in state else F.MENU if state.get("menu") else None}
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     page.route("**/api/**", api)
     def tail(ws):
@@ -52,15 +53,33 @@ def wire(page, state):
         ws.on_message(lambda m: None)
     page.route_web_socket("**/ws/pty**", pty)
 
-def page_for(browser, w, h, scale, state):
-    ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, service_workers="block")
+def page_for(browser, w, h, scale, state, **kw):
+    ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, service_workers="block", **kw)
     pg = ctx.new_page(); wire(pg, state); return ctx, pg
+
+def home_shots(b):
+    busy = {"api": {"/api/sessions": F.HOME, "/api/fleet": F.HOME_FLEET, "/api/stats": F.HOME_STATS}, "prompts": F.HOME_PROMPTS}
+    quiet = {"api": {"/api/sessions": F.QUIET, "/api/fleet": F.QUIET_FLEET, "/api/stats": F.HOME_STATS}, "prompts": {}}
+    errors, open_ = [], []
+    def load(name, w, h, scale, state, view="", scroll=False):
+        ctx, pg = page_for(b, w, h, scale, state, has_touch=w < 900); pg.on("pageerror", lambda e: errors.append(f"{name}: {e}"))
+        pg.goto(f"{BASE}/#/{view}" if view else BASE); open_.append((name, ctx, pg, scroll))
+    load("desktop-waiting", 1440, 900, 2, busy); load("desktop-waiting-2", 1440, 900, 2, busy, scroll=True); load("phone-waiting-2", 390, 844, 3, busy, scroll=True)      # the rest of the list: paused, reviewed, to merge
+    load("desktop-quiet", 1440, 900, 2, quiet); load("desktop-usage", 1440, 900, 2, busy, "usage")
+    for name, view in (("waiting", ""), ("projects", "projects"), ("all", "all"), ("usage", "usage")): load(f"phone-{name}", 390, 844, 3, busy, view)
+    open_[-1][2].wait_for_timeout(2500)                          # all pages settle together: one wait, not seven
+    for name, ctx, pg, scroll in open_:
+        if scroll: pg.evaluate("document.querySelector('.wrow.paused').scrollIntoView()"); pg.wait_for_timeout(200)
+        if not pg.evaluate("document.querySelector('#dash')?.innerText.trim().length > 40"): raise SystemExit(f"{name}: the page is empty (did `bun install` run in this checkout?)")
+        pg.screenshot(path=str(OUT / f"home-new-{name}.png")); ctx.close()
+    if errors: raise SystemExit("page errors:\n" + "\n".join(errors))
 
 def main():
     srv = start_server()
     try:
         with sync_playwright() as p:
             b = p.chromium.launch(channel="chrome")
+            if "--home" in sys.argv: home_shots(b); b.close(); return
             # 1. dashboard, desktop
             ctx, pg = page_for(b, 1440, 900, 2, {}); pg.goto(BASE); pg.wait_for_timeout(2500)
             pg.screenshot(path=str(OUT / "dashboard-desktop.png")); ctx.close()

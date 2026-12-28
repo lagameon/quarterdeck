@@ -2,7 +2,7 @@
 // files (never data) so the app opens at once on a slow link.
 const SHELL = "qd-shell-v1";
 // Only the page itself: HTML, scripts, styles, icons, vendor and plug-in files. Never /api/ or /ws/.
-const isShell = (u) => u.origin === self.location.origin && (u.pathname === "/" || /^\/(app\.js|i18n\.js|style\.css|manifest\.webmanifest|icon[\w.-]*|vendor\/[\w.-]+|plugins\/[\w.-]+)$/.test(u.pathname));
+const isShell = (u) => u.origin === self.location.origin && (u.pathname === "/" || /^\/(app\.js|i18n\.js|home\.js|style\.css|manifest\.webmanifest|icon[\w.-]*|vendor\/[\w.-]+|plugins\/[\w.-]+)$/.test(u.pathname));
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (k.startsWith("qd-shell-") && k !== SHELL) await caches.delete(k);
