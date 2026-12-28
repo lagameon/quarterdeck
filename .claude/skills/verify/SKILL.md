@@ -66,9 +66,9 @@ After a change to coordinated projects — `lib/projects.ts`, the "coordinated p
 bun scripts/pjcheck.ts --cwd <an empty folder trusted in Claude Code> [--no-codex]
 ```
 
-It brings its own server, port, config and sessions, and removes them; no test server is needed. It must end with
-"nothing failed". A step that is reported as skipped was not checked: say so. After a run that was killed, start it again
-with the same folder: it first removes what the earlier run left.
+It brings its own server, port, config and sessions, and ends exactly those; no test server is needed. It must end with
+"nothing failed". A step that is reported as skipped was not checked: say so (the Codex steps need a folder Codex trusts). It does not
+cover branches and merging: those have `test/land*.test.ts`. After a run that was killed, the next one lists what to remove by hand.
 
 ## 6. Before pushing
 

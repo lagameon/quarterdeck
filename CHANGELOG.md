@@ -56,7 +56,7 @@ Changes since 0.4.0, up to 2026-12-28.
 - A thread shows its session's current name, and the coordinator can rename threads and itself.
 - A project in a folder below a trusted one can start threads.
 - `projectThreadModel` in the config sets the model of the Claude threads a coordinator starts, reviewers included.
-- `scripts/pjcheck.ts` checks all of this end to end with a server and throw-away sessions of its own (about two minutes).
+- `scripts/pjcheck.ts` checks this end to end with a server and throw-away sessions of its own (about a minute; merging excepted).
 
 ### Long sessions
 
