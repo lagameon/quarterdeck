@@ -2,6 +2,7 @@
 """Regenerate the README screenshots and the demo GIF.
 
     python3 scripts/demo/shots.py            (needs: bun, playwright for Python + Chrome, Pillow)
+    python3 scripts/demo/shots.py --home DIR   only the list and the selected row, in every state, into DIR
 
 Starts a throw-away Quarterdeck on a spare port with an empty config, opens it in a headless browser and answers
 EVERY API call and live connection from scripts/demo/fixtures.py — the pictures can never contain a real session.
@@ -15,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import fixtures as F
 
 ROOT = Path(__file__).resolve().parents[2]; OUT = ROOT / "docs" / "img"; OUT.mkdir(parents=True, exist_ok=True)
-PORT = 7790; BASE = f"http://127.0.0.1:{PORT}"
+PORT = int(os.environ.get("QD_DEMO_PORT", "7790")); BASE = f"http://127.0.0.1:{PORT}"
 
 def start_server():
     conf = Path(tempfile.mkdtemp(prefix="qd-demo-"))
@@ -36,12 +37,13 @@ def wire(page, state):
         path = route.request.url.split("?")[0].split(str(PORT))[1]
         for pre in ("/n/laptop", "/n/gpu"):
             if path.startswith(pre): path = path[len(pre):]
-        body = API.get(path, {})                                  # anything not listed gets an empty answer, never real data
-        if path == "/api/prompt": body = {"menu": F.MENU if state.get("menu") else None}
+        body = {**API, **state.get("api", {})}.get(path, {})                                  # anything not listed gets an empty answer, never real data
+        if path == "/api/prompt": body = {"menu": state["prompts"].get((route.request.post_data_json or {}).get("target")) if "prompts" in state else F.MENU if state.get("menu") else None}
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     page.route("**/api/**", api)
     def tail(ws):
         chat = F.COORD_CHAT if "c0de0001" in ws.url else F.CHAT          # the coordinator's conversation; any other session shows the webhook fix
+        if "chats" in state: chat = next((c for k, c in state["chats"].items() if k in ws.url), F.COORD_CHAT if "c0de0001" in ws.url else [])
         ws.send(json.dumps({"t": "events", "evs": chat if not state.get("short") else chat[:1], "initial": True, "truncated": False}))
         if state.get("menu") and "c0de0001" not in ws.url: ws.send(json.dumps({"t": "menu", "menu": F.MENU}))
         state["tail"] = ws
@@ -52,20 +54,41 @@ def wire(page, state):
         ws.on_message(lambda m: None)
     page.route_web_socket("**/ws/pty**", pty)
 
-def page_for(browser, w, h, scale, state):
-    ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, service_workers="block")
+def page_for(browser, w, h, scale, state, **kw):
+    ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, service_workers="block", **kw)
     pg = ctx.new_page(); wire(pg, state); return ctx, pg
+
+def home_state(quiet=False):
+    d, f = (F.QUIET, F.QUIET_FLEET) if quiet else (F.HOME, F.HOME_FLEET)
+    return {"api": {"/api/sessions": d, "/api/fleet": f, "/api/stats": F.HOME_STATS}, "prompts": {} if quiet else dict(F.HOME_PROMPTS), "chats": F.HOME_CHATS}
+
+def home_shots(b, out):
+    row = lambda key: lambda pg: pg.locator(f'#sideList [data-k="{key}"]').click()
+    pay, bad = row("job:/a41c07e2"), row("th:/570123/checkout-form")
+    plan = [("desktop-needs", True, False, pay), ("desktop-review", True, False, bad), ("desktop-quiet", True, True, None), ("desktop-by-project", True, False, lambda pg: (pay(pg), pg.keyboard.press("g"))),
+            ("phone-list", False, False, None), ("phone-question", False, False, pay), ("phone-review", False, False, bad), ("phone-quiet", False, True, None)]
+    errors, open_ = [], []
+    for name, desk, quiet, act in plan:
+        ctx, pg = page_for(b, 1440 if desk else 390, 900 if desk else 844, 2 if desk else 3, home_state(quiet), has_touch=not desk); pg.on("pageerror", lambda e, n=name: errors.append(f"{n}: {e}"))
+        pg.goto(BASE); open_.append((name, ctx, pg, act))
+    open_[-1][2].wait_for_timeout(1800)                          # all pages settle together: one wait, not eight
+    for name, ctx, pg, act in open_:
+        if not pg.locator("#sideList .lr").count(): raise SystemExit(f"{name}: the list is empty (did `bun install` run in this checkout?) {errors}")
+        if act: act(pg)
+    open_[-1][2].wait_for_timeout(1200)
+    for name, ctx, pg, act in open_: pg.screenshot(path=str(out / f"{name}.png")); ctx.close()
+    if errors: raise SystemExit("page errors:\n" + "\n".join(errors))
 
 def main():
     srv = start_server()
     try:
         with sync_playwright() as p:
             b = p.chromium.launch(channel="chrome")
-            # 1. dashboard, desktop
-            ctx, pg = page_for(b, 1440, 900, 2, {}); pg.goto(BASE); pg.wait_for_timeout(2500)
+            if "--home" in sys.argv: out = Path(sys.argv[sys.argv.index("--home") + 1]); out.mkdir(parents=True, exist_ok=True); home_shots(b, out); b.close(); return
+            # 1. the list with a question selected, desktop · 2. the list on a phone
+            ctx, pg = page_for(b, 1440, 900, 2, home_state()); pg.goto(BASE); pg.wait_for_timeout(1800); pg.locator('#sideList [data-k="job:/a41c07e2"]').click(); pg.wait_for_timeout(1500)
             pg.screenshot(path=str(OUT / "dashboard-desktop.png")); ctx.close()
-            # 2. dashboard, phone
-            ctx, pg = page_for(b, 390, 844, 3, {}); pg.goto(BASE); pg.wait_for_timeout(2500)
+            ctx, pg = page_for(b, 390, 844, 3, home_state()); pg.goto(BASE); pg.wait_for_timeout(2500)
             pg.screenshot(path=str(OUT / "dashboard-phone.png")); ctx.close()
             # 3. chat with a question as buttons, phone
             st = {"menu": True}; ctx, pg = page_for(b, 390, 844, 3, st); pg.goto(BASE + "/#/job/a41c07e2"); pg.wait_for_timeout(1500)
@@ -80,7 +103,7 @@ def main():
             pg.locator("details.file summary").first.click(); pg.wait_for_timeout(400)
             pg.screenshot(path=str(OUT / "changes-desktop.png")); ctx.close()
             # 6. new session: project picker + the memory the session will load, phone
-            ctx, pg = page_for(b, 390, 844, 3, {}); pg.goto(BASE); pg.wait_for_timeout(1800); pg.click("#newBtn"); pg.wait_for_timeout(1500)
+            ctx, pg = page_for(b, 390, 844, 3, {}); pg.goto(BASE); pg.wait_for_timeout(1800); pg.click("#listHead [data-new]"); pg.wait_for_timeout(1500)
             pg.screenshot(path=str(OUT / "new-session-phone.png")); ctx.close()
             # 6b. a coordinated project: the coordinator with one of its threads beside it (desktop), and its conversation on a phone
             ctx, pg = page_for(b, 1440, 900, 2, {}); pg.goto(BASE); pg.wait_for_timeout(1500); pg.goto(BASE + "/#/job/c0de0001"); pg.wait_for_timeout(3000)

@@ -10,8 +10,11 @@ import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { boxState, inputBox, notesOf, type Cell } from "./lib/notes";
 import { BLIND_MS, Ledger, REPORT_LIMIT_DEFAULT, changedSince, claudeSaid, codexSaid, deliveryStep, isNews, isPicture, isReport, msgMark, paced, parseBlock, parseReview, readPicture, reportText, settleMs, statusFiles, type Report, type Said } from "./lib/reports";
-import { pendingQuestion, phaseOfLines } from "./lib/phase";
+import { pendingQuestion, lastMessageAt, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
+import { applyMarks, dropLater, type Marks } from "./lib/marks";
+import { askedElse, type Last, type Shown } from "./lib/asked";
+import { activity } from "./public/home.js";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { isSelfCheck } from "./lib/selfname";
@@ -99,6 +102,9 @@ const BIND_TS = (process.env.QUARTERDECK_BIND_TS ?? (CONFIG.bindTailscale === fa
 // the texts the server writes itself (push notifications, a few error messages). English text is the key.
 const LANG: string = ["en", "zh"].includes(CONFIG.lang) ? CONFIG.lang : "en";
 const ZH: Record<string, string> = {
+  "not sent: it is waiting at a question — answer that first": "没有发出：它正停在一个问题上，请先回答那个问题",
+  "not sent: it began to ask something just then. The text may still be in the session's input box — look there first": "没有发出：它刚好开始问问题。文字可能还留在那个会话的输入框里，请先去看一下",
+  "{branch} has changed since it was shown (now {now}). Nothing was merged: look at it again.": "{branch} 在显示之后又变了（现在是 {now}）。没有合并，请再看一下。",
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   "Paused": "已暂停",
@@ -286,7 +292,7 @@ type Job = {
   kind: "job"; id: string; sessionId: string; name: string; state: string; tempo: string;
   detail: string; needs: unknown; output: unknown; intent: string; cwd: string;
   createdAt: string; updatedAt: string; pid?: number; profile: string;
-  phase?: "working" | "idle" | "waiting"; activityAt?: number;
+  phase?: "working" | "idle" | "waiting"; activityAt?: number; saidAt?: number;   // the record last written · its last message
   fresh?: boolean;                                              // nothing has been said in it yet
   bg?: number;                                                  // background commands and sub-agents of its own that still run
   use?: { d: number; w: number };                               // tokens used today and in the last 7 days
@@ -297,7 +303,7 @@ type Job = {
 // state.json lags in both directions (seen: "working" 80 s after the turn ended; "blocked" while Claude was
 // already answering the user's reply). The transcript is the truth: its last main-chain entry says whether
 // a turn is in progress. Cached per file by mtime, so polling stays cheap.
-const phaseCache = new Map<string, { mtime: number; phase: "working" | "idle" | "waiting"; soft?: boolean; none?: boolean; used?: number; pre?: number }>();
+const phaseCache = new Map<string, { mtime: number; phase: "working" | "idle" | "waiting"; soft?: boolean; none?: boolean; used?: number; pre?: number; said?: number }>();
 // How often a session has compacted, and how full it was the last time: counted over the whole transcript (they are
 // large — a search program does it, off the server's thread), refreshed now and then.
 const compCache = new Map<string, { at: number; count: number; pre: number; busy?: boolean }>();
@@ -312,18 +318,18 @@ function compactionsOf(file: string): { count: number; pre: number } | null {
   }
   return c && c.at ? { count: c.count, pre: c.pre } : null;
 }
-function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; none?: boolean; at: number; used?: number; pre?: number } | null {
+function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; none?: boolean; at: number; used?: number; pre?: number; said?: number } | null {
   let st; try { st = statSync(file); } catch { return null; }
   const ck = sidechain ? file + "#side" : file;
   let c2 = phaseCache.get(ck);
-  if (!c2 || c2.mtime !== st.mtimeMs) { const tail = readTail(file, 1_500_000), lines = tail.split("\n"); c2 = { mtime: st.mtimeMs, ...phaseOfLines(lines, sidechain), ...(sidechain ? {} : { used: usageOfLines(lines)?.used, pre: lastCompaction(tail)?.pre }) }; phaseCache.set(ck, c2); }
+  if (!c2 || c2.mtime !== st.mtimeMs) { const tail = readTail(file, 1_500_000), lines = tail.split("\n"); c2 = { mtime: st.mtimeMs, ...phaseOfLines(lines, sidechain), ...(sidechain ? {} : { said: lastMessageAt(lines), used: usageOfLines(lines)?.used, pre: lastCompaction(tail)?.pre }) }; phaseCache.set(ck, c2); }
   let phase = c2.phase;
   // Weak evidence (a compaction summary at the end) counts only while the file is still being written, or the session says it is active:
   // after a compaction in the middle of a turn Claude may think for minutes without writing a line.
   if (phase === "working" && c2.soft && Date.now() - st.mtimeMs > 90_000 && tempo !== "active") phase = "idle";
   // A crashed/abandoned turn must not look busy forever: no writes for 20 min and not active → idle.
   if (phase === "working" && Date.now() - st.mtimeMs > 20 * 60_000 && tempo !== "active") phase = "idle";
-  return { phase, ...(c2.none ? { none: true } : {}), at: st.mtimeMs, used: c2.used, pre: c2.pre };
+  return { phase, ...(c2.none ? { none: true } : {}), at: st.mtimeMs, used: c2.used, pre: c2.pre, said: c2.said };
 }
 // `claude agents` only adds process ids, so it is refreshed in the background and never holds up a listing.
 const agentsCache = swr(15_000, async () => {
@@ -375,7 +381,7 @@ function scanJobs(): Job[] {
       ...(s.worktreePath && s.worktreeBranch ? { wt: { path: String(s.worktreePath), branch: String(s.worktreeBranch), origin: String(s.originCwd || s.cwd || "") } } : {}),
     });
     const job = out[out.length - 1]; const tf = job.sessionId ? findSessionFile(job.sessionId) : null;
-    const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; if (ph.none) job.fresh = true; }
+    const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; if (ph.said) job.saidAt = ph.said; if (ph.none) job.fresh = true; }
     { const bg = backgroundWork(s); if (bg) job.bg = bg; }
     { const u = job.sessionId ? usageMap().get(job.sessionId) : null; if (u) job.use = u; }   // tokens today and in the last 7 days (stats cache, a few minutes old)
     if (ph?.used && tf) { const cm = compactionsOf(tf); const limit = ctxLimit(ph.used, ph.pre || cm?.pre); job.ctx = { used: ph.used, ...(limit ? { limit } : {}), ...(cm ? { compactions: cm.count } : {}) }; }
@@ -762,7 +768,7 @@ const openSockets = new Set<ServerWebSocket<WsData>>();
 const RING = 400_000;
 class Pty {
   proc: any; chunks: Uint8Array[] = []; bytes = 0; clients = new Set<ServerWebSocket<WsData>>();
-  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false; ready: Promise<void> = Promise.resolve();   // set by getPty
+  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false; last?: Last; ready: Promise<void> = Promise.resolve();   // set by getPty
   // Server-side mirror of the screen, so the Chat view can see menus that only exist in the TUI.
   screen = new HeadlessTerm({ cols: 120, rows: 36, allowProposedApi: true, scrollback: 0 });
   constructor(public key: string, cmd: string[], cwd: string, extraEnv: Record<string, string> = {}) {
@@ -778,6 +784,9 @@ class Pty {
     while (this.bytes > RING && this.chunks.length > 1) this.bytes -= this.chunks.shift()!.length;
     for (const c of this.clients) { try { c.sendBinary(copy); } catch {} }
   }
+  /** One message at a time: text, Enter and the look at the box belong together. Two sent at the same moment would otherwise become one. */
+  private queue: Promise<unknown> = Promise.resolve();
+  alone<T>(f: () => Promise<T>): Promise<T> { const r = this.queue.then(f); this.queue = r.catch(() => {}); return r; }
   write(s: string) { if (!this.exited) this.proc.terminal.write(s); }
   resize(cols: number, rows: number) {
     cols = Math.max(20, Math.min(400, cols | 0)); rows = Math.max(5, Math.min(200, rows | 0));
@@ -1026,14 +1035,22 @@ async function actSend(body: any) {
   const key = normKey(String(body.target || "")); const text = String(body.text ?? "");
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   agentCleared(key);
-  await p.ready;
-  // `guard`: only into a session that is clear — no menu open that the keys would answer, nothing half-written that they would be added to.
-  const held = () => { const l = p.lines(); return parseMenu(l) && inputBox(l) === null ? "menu" : ""; };
-  if (body.guard) { const h = held() || boxState(p.cells()); if (h !== "empty") return json({ ok: false, held: h }); }
+  await p.ready; return p.alone(() => sendInto(p, key, text, body));
+}
+async function sendInto(p: Pty, key: string, text: string, body: any) {
+  // `guard`: only into a session that is clear — no menu open that the keys would answer (below), nothing half-written that they would be added to.
+  const no = await elseAsked(key, p, body.shown); if (no) return no;
+  // An Enter into a question would answer it. Looked at before the text goes in, and again right before the Enter.
+  const asks = () => { const l = p.lines(); return !!parseMenu(l) && inputBox(l) === null; };
+  if (asks()) return json({ error: tr("not sent: it is waiting at a question — answer that first"), held: "menu" }, 409);
+  if (body.guard) { const box = boxState(p.cells()); if (box !== "empty") return json({ ok: false, held: box }); }
+  if (!body.guard) wrote(p, body);                                             // a report is no answer: it must not make the user's own, sent at the same moment, look late
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
   let stuck = false, retries = 0;
   if (body.enter !== false) {
-    await Bun.sleep(text ? 250 : 0); if (body.guard && held()) return json({ ok: true, stuck: true });
+    await Bun.sleep(text ? 250 : 0);
+    // Not cleared: what a key does in a question that has just come up is not known.
+    if (asks()) { console.log(`[send] ${key}: a question came up, Enter not pressed`); return json({ error: tr("not sent: it began to ask something just then. The text may still be in the session's input box — look there first"), held: "menu", pasted: true }, 409); }
     p.write("\r");
     // Claude Code sometimes swallows an Enter that comes right after a paste: the text then sits in its input box,
     // unsent, while the page says "sent". Look at the box; while the text is still there, press Enter again.
@@ -1043,7 +1060,7 @@ async function actSend(body: any) {
     if (key16) for (let i = 0; i < 4; i++) {
       await Bun.sleep(450 + i * 350);
       if (!inBox()) { stuck = false; break; }
-      stuck = true; if (i < 3 && !(body.guard && held())) { p.write("\r"); retries++; }
+      stuck = true; if (i < 3 && !asks()) { p.write("\r"); retries++; }
     }
     if (retries) console.log(`[send] ${key}: Enter repeated ${retries}×${stuck ? " — still not submitted" : ""}`);
   }
@@ -1060,13 +1077,25 @@ function opensOverview(key: string, p: Pty, data: string): boolean {
   const prompt = [...lines].reverse().find((l) => /^\s*[❯>]/.test(l));           // the input line: "❯" + what was typed
   return !!prompt && /^\s*[❯>]\s*$/.test(prompt);                               // empty → Left would open the overview
 }
+// An answer that says which question it is for (`shown`): is that still what the session asks? Looked at right before writing, with nothing
+// in between. A menu can be missing for a moment while the program repaints: then once more.
+async function elseAsked(key: string, p: Pty, shown: Shown | undefined) {
+  if (!shown || typeof shown !== "object") return null;
+  for (let i = 0; i < 4 && shown.menu && !parseMenu(p.lines()); i++) await Bun.sleep(150);
+  const job = key.startsWith("job:") ? listJobs().find((j) => j.id === key.slice(4)) : undefined, f = job?.sessionId ? findSessionFile(job.sessionId) : null;
+  const act = f ? statSync(f).mtimeMs : job ? activity(job) : 0, why = askedElse(shown, { menu: parseMenu(p.lines()), act, tail: () => (f ? readTail(f, 400_000) : ""), last: p.last });
+  if (!why) return null;
+  console.log(`[act] ${key}: not sent, it was meant for another question (${why})`); return json({ error: "the question has changed", changed: true }, 409);
+}
+const wrote = (p: Pty, body: any) => { p.last = { at: Date.now(), token: String(body.shown?.token || "") }; };
 async function actKeys(body: any) {
   const key = normKey(String(body.target || ""));
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   const data = String(body.data || "");
   await p.ready;
   if (opensOverview(key, p, data)) return json({ ok: true, blocked: "overview" });
-  p.write(data); return json({ ok: true });
+  const no = await elseAsked(key, p, body.shown); if (no) return no;
+  wrote(p, body); p.write(data); return json({ ok: true });
 }
 async function actRm(body: any) {
   // "×" in the UI: remove a background session from the list. `claude rm` keeps the transcript, so the
@@ -1494,21 +1523,17 @@ function heldDone(key: string): string {                       // "" = send it
   if (DONE_GAP_MS && Date.now() - (lastDonePush.get(key) || 0) < DONE_GAP_MS) return "too soon after the last one";
   return "";
 }
-// Marks on sessions, shared by every device: pinned (kept at the top) and handled (a finished session you have dealt
-// with — it leaves the "to look at" pile until it does something again). Keys: "<node>:<id>" for Claude Code sessions,
-// "<node>:cx:<id>" for Codex; the value of `handled` is the time it was marked.
-const marks: { pinned: Record<string, number>; handled: Record<string, number> } = { pinned: {}, handled: {}, ...(confRead("marks.json", {}) || {}) };
-function setMarks(b: any) {
-  const now = Date.now();
-  for (const it of Array.isArray(b?.items) ? b.items.slice(0, 500) : [b]) {
-    const key = String(it?.key || ""); if (!/^[\w.-]*:(cx:)?[0-9a-f-]{6,40}$/.test(key)) continue;
-    if (typeof it.pinned === "boolean") { if (it.pinned) marks.pinned[key] = now; else delete marks.pinned[key]; }
-    if (typeof it.handled === "boolean") { if (it.handled) marks.handled[key] = now; else delete marks.handled[key]; }
-  }
-  for (const m of [marks.pinned, marks.handled]) { const ks = Object.keys(m); if (ks.length > 2000) for (const k of ks.sort((a, c) => m[a] - m[c]).slice(0, ks.length - 2000)) delete m[k]; }
-  confWrite("marks.json", marks);
-  return json(marks);
-}
+// Marks on sessions, shared by every device: pinned, handled, later (lib/marks.ts).
+const marks: Marks = { pinned: {}, handled: {}, later: {}, ...(confRead("marks.json", {}) || {}) };
+let markedAt = 0;
+function setMarks(b: any) { markedAt = Date.now(); applyMarks(marks, Array.isArray(b?.items) ? b.items : [b]); confWrite("marks.json", marks); return json(marks); }
+// "Later" ends when the session goes on, also while no page is open to see it. Not right after a mark was set: the listings used
+// here are up to a few seconds old and may still show the session at work before it began to ask.
+setInterval(() => {
+  if (!Object.keys(marks.later).length || Date.now() - markedAt < 6000) return;
+  const busy = (node: string, jobs: any[]) => jobs.filter((j) => jobStateOf(j) === "working").map((j) => `${node}:${j.id}`);
+  if (dropLater(marks, [...busy("", listJobs()), ...FLEET.nodes.flatMap((n) => busy(n.id, nodeState.get(n.id)?.data?.jobs || []))])) confWrite("marks.json", marks);
+}, 2000);
 function setNotifyPrefs(b: any) {
   if (typeof b?.key === "string" && /^[\w-]{0,24}:[0-9a-f]{6,12}$/.test(b.key) && ["all", "needs", "mute"].includes(b.mode)) {
     if (b.mode === "all") delete notifyPrefs.sessions[b.key]; else notifyPrefs.sessions[b.key] = b.mode;
@@ -1658,7 +1683,7 @@ async function machine(node: string, path: string, body?: unknown): Promise<any>
   if (path === "/api/send") body = { ...(body as object), by: "qd" };        // not the user's words: see userSaid
   const r = await fetch(base + path, body !== undefined ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(90_000) } : { signal: AbortSignal.timeout(20_000) });
   const d: any = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || d.out || `${nodeLabel(node)} answered ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(d.error || d.out || `${nodeLabel(node)} answered ${r.status}`), { status: r.status, held: d.held, pasted: d.pasted });
   return d;
 }
 function pjSnapshot() {
@@ -1870,7 +1895,9 @@ async function coordSend(p: Project, cj: Job, text: string, preferTyped: boolean
   let why = Date.now() <= courier.offUntil ? NO_MESSAGES : "";                    // why it was not sent as a message
   if (!preferTyped && Date.now() > courier.offUntil) { why = await peerSend(p, cj, text); if (!why) return { via: "message" }; }
   if (inTheWay(s, true)) return { held: true, why: inTheWay(s, true), refused: why };
-  const r = await machine("", "/api/send", { target: `job:${cj.id}`, text: text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""), guard: true });   // no control characters: they would be keys
+  // 409 with `held`: a question came up in between. Not a failure: later again — or, when the text is already in the box, look out for it as for one that was sent.
+  const r = await machine("", "/api/send", { target: `job:${cj.id}`, text: text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""), guard: true })   // no control characters: they would be keys
+    .catch((e: any) => { if (e.status !== 409 || !e.held) throw e; return e.pasted ? { stuck: true } : { held: e.held }; });
   if (r.held) return { held: true, why: inTheWay({ menu: r.held === "menu", box: r.held }, true), refused: why };
   return r.stuck ? { via: "typed", why: "it stayed in the input box" } : { via: "typed", ...(why ? { why } : {}) };
 }
@@ -1900,10 +1927,10 @@ async function pjDeliver(p: Project) {
       ledger.mark(r, { state: "delivered", tries: d.tries, sentAt: d.sentAt, at: Date.now(), via: d.via, to: d.to, ...(d.why ? { why: d.why } : {}) }); console.log(`[project] ${p.name}: report #${r.n} of ${r.thread} delivered (${d.via})`);
       if (!limiterOf(p).hit()) pjSpinning(p);
       const t = p.threads.find((x) => x.name === r.thread);
-      // A reviewer has one thing to say: once its verdict has arrived, it is out of the way — if that is still the last thing it did. An old report
+      // A reviewer has one thing to say: once its verdict has arrived, it is out of the way — unless it asks the user to decide something (a finished thread is not in the list), and if that is still the last thing it did. An old report
       // that arrives late says nothing about a reviewer that was given more to do, or that has asked something since.
       const sn = pjSnapshot(), moved = t ? jobOfThread(t, sn)?.activityAt ?? cxOfThread(t, sn)?.mtime ?? 0 : 0;
-      if (t && r.review && /^review-/.test(t.name) && ledger.latest(p.id, t.name)?.n === r.n && stateOf(t, sn) === "idle" && t.state === "idle" && moved <= r.at) {
+      if (t && r.review && !r.block?.needs.length && /^review-/.test(t.name) && ledger.latest(p.id, t.name)?.n === r.n && stateOf(t, sn) === "idle" && t.state === "idle" && moved <= r.at) {
         t.done = Date.now(); if (t.agent === "codex" && t.tmux) machine(t.node, "/api/codex/close", { tmux: t.tmux, id: t.codexId }).then(() => console.log(`[project] ${p.name}: closed the terminal of ${t.name} (${t.tmux})`)).catch(() => {});
       }
       pjSave(); return;
@@ -1993,7 +2020,10 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     const st = stateOf(t, snap); if (st === "gone") return `${t.name} is closed; start a new thread instead`; if (st === "offline") return away(t);
     if (t.said === undefined) t.said = msgMark((await threadSaid(t, snap))?.said.pop());   // what it said before is not an answer to this
     const back = !!t.done;                                    // asked before: pjTick may see it at work, and open, before the message is confirmed
-    const r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text });
+    const asks = `NOT sent: ${t.name} is waiting at a question that only the user can answer, in the thread's own view. Tell the user, and send this again when they have answered.`;
+    if (st === "asking") return asks;
+    let r: any; try { r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text }); }
+    catch (e: any) { if (e.status === 409 && e.held) return e.pasted ? `${asks} (The question came up while this was being sent: the text may still be in its input box.)` : asks; throw e; }
     if (r.stuck) return `NOT delivered to ${t.name}: the text stayed in its input box`;
     delete t.done; t.state = "working"; pjSave(); return `sent to ${t.name}${back ? " (it was marked finished and is open again)" : ""}`;
   }
@@ -2095,7 +2125,7 @@ async function pjAct(b: any) {
   if (b.op === "remove") { pj.projects = pj.projects.filter((x) => x !== p); pjSave(); return json({ ok: true }); }   // the sessions stay; they are ordinary sessions
   if (b.op === "land") {
     const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t || t.agent !== "claude" || !t.id) return json({ error: "no such Claude thread" }, 404);
-    let r: any; try { r = await machine(t.node, "/api/land", { id: t.id }); } catch (e: any) { return json({ error: e?.message || String(e) }, 409); }
+    let r: any; try { r = await machine(t.node, "/api/land", { id: t.id, head: b.head }); } catch (e: any) { return json({ error: e?.message || String(e) }, 409); }
     if (r.ok) {
       t.landed = r.head || "merged"; pjLandCache.delete(`${p.id}/${t.name}`); pjSave(); console.log(`[project] ${p.name}: merged ${t.name} (${r.branch})`);
       if (p.coordinator && !p.paused) tellCoordinator(p, `[from Quarterdeck] The user merged thread ${t.name}'s branch (${r.branch}, ${r.head}) into the project folder. If that thread's task is finished, mark it with: done ${t.name}`);
@@ -2129,7 +2159,7 @@ async function landInfo(id: string) {
 async function actLand(b: any) {
   const info = await landInfo(String(b.id || "")); if (!info) return json({ error: "this session has no branch of its own to merge" }, 400);
   if (!info.ahead) return json({ ok: false, error: "nothing to merge: the folder already has this branch's commits", ...info }, 409);
-  const m = await mergeBranch(run, info.root, info.branch, tr);
+  const m = await mergeBranch(run, info.root, info.branch, tr, b.head === undefined ? undefined : String(b.head));
   if (!m.ok) return json({ ok: false, error: m.out, ...info }, 409);
   console.log(`[land] merged ${info.branch} into ${info.root}`);
   return json({ ok: true, ...info, head: m.tip!.slice(0, info.head.length), out: m.out.split("\n").slice(-2).join(" · ").slice(0, 300) });

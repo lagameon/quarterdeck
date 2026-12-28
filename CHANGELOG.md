@@ -6,6 +6,20 @@ What changed for someone who uses Quarterdeck, newest first. Written from the co
 
 Changes since 0.4.0, up to 2026-12-28.
 
+### Home page
+
+- The home page and the sidebar are now one list: every session and project in exactly one row, grouped by *Needs you*, *To review*, *Working* and *Quiet*, or by project (`G`). Beside it — on a phone in a sheet — is the selected row, with the question, its choices or a reply box, the work to merge, and the conversation as it goes on.
+- After an answer the next one that waits is selected. An answer goes out after four seconds, or at once when you move on; until then *Undo* takes it back. If the question has changed by then, the answer is not sent and the new question is shown. Closing the page sends it, too. *Handled* and *later* can be undone too. Merging still asks first, and merges only the commit that was shown.
+- *Later* puts a row off for an hour, until this evening or until tomorrow morning, the same on every device. A new question comes back at once.
+- Keys for all of it on a wide screen, swipes on a phone.
+- Statistics, accounts, machines, language and quiet hours have a page of their own, *Usage*. A red dot beside it means a machine needs a look. The previous home page is still there: the switch is at the bottom of that page.
+- Interactive sessions to resume and terminals are no longer listed; they turn up in the filter and with `⌘K`.
+
+### In a conversation
+
+- A message with files goes to the conversation it was written in, also when another one is open by the time the files are there; the page then says so. One that could not be sent waits there with its files. A half-written message stays with its conversation when you look at another one.
+- The choice card's buttons, typed answers and *Submit* stop, and say so, when the question changes or you leave the conversation halfway.
+
 ### Sessions
 
 - Each project (a folder on a machine) has a page of its own: its sessions by state, the memory a session there loads, *New session here* and a button to stop the running ones.
@@ -61,6 +75,9 @@ Changes since 0.4.0, up to 2026-12-28.
 - A thread on a machine that cannot be reached is shown as *machine offline*, not as closed.
 - "It has stopped" is no longer reported while a background command or sub-agent of a thread runs, in the middle of a long Codex turn, or for a thread that has not said anything yet.
 - Every thread begins its final message with three lines: the result, what only you can decide, and what it did not verify. The report's card shows them apart, with the whole text, the files and the pictures the thread made.
+- A reviewer that needs a decision from you stays in the list instead of being marked finished, and a thread's decisions stay there while its machine is offline.
+- Two messages sent to one session at the same moment no longer run into one.
+- `send` of a coordinator to a thread that waits at a question says that you have to answer it.
 - What you write to a thread directly is passed on to the coordinator with that thread's next report.
 - The terminal of a Codex reviewer closes when its verdict has arrived, and a branch you merged by hand is no longer shown as ready to merge.
 - `projectThreadModel` in the config sets the model of the Claude threads a coordinator starts, reviewers included.

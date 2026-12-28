@@ -1,0 +1,35 @@
+// An answer belongs to the question it was given to. The page sends along what was on the screen (`Shown`); the server looks
+// again at the moment it writes into the session's terminal, and writes nothing if that is no longer what is asked.
+import { menuSig } from "../public/home.js";
+import { unwrap } from "./reports";
+import type { Menu } from "../menu";
+
+export type Shown = {
+  menu?: string;            // the menu that was shown, as menuSig(); "" = none was. Absent = not compared
+  input?: number | null;    // which of its options is the text field, as far as the page knew
+  act?: number;             // how far the session's record had come (its time)
+  token?: string;           // the same for everything one card does about one question: several ticks, the keys of a typed answer
+};
+/** What was last put into the session's terminal through this server, and when. */
+export type Last = { at: number; token: string };
+
+/** A report or notice that Quarterdeck typed into a coordinator's conversation: nobody has answered anything by it. */
+const fromUs = (e: any) => { const c = e.message?.content, t = typeof c === "string" ? c : Array.isArray(c) ? String(c.find((b: any) => b?.type === "text")?.text || "") : ""; return e.type === "user" && /^\[(?:report from thread |from Quarterdeck\])/.test(unwrap(t)); };
+/** Has a message been written to the record after `act`? By the messages' own time: the record also grows by other lines (a recap, the end of a turn). */
+export function spokenSince(tail: string, act: number): boolean {
+  for (const l of tail.split("\n")) {
+    if (!l.startsWith("{") || !/"type":"(user|assistant)"/.test(l)) continue;
+    try { const e = JSON.parse(l); if ((e.type === "user" || e.type === "assistant") && !e.isMeta && !e.isSidechain && Date.parse(e.timestamp) > act && !fromUs(e)) return true; } catch {}
+  }
+  return false;
+}
+/** So long after something went in, the record (or the screen) shows it; until then only `last` knows. */
+export const JUST_MS = 4000;
+/** Why the answer must not be given now, or "". `now`: the menu on the screen, how far the record is (0 = unknown), the end of the record (asked for only when needed), and the last thing written. */
+export function askedElse(shown: Shown, now: { menu: Menu | null; act: number; tail: () => string; last?: Last; time?: number }): "" | "menu" | "moved" {
+  if (typeof shown.menu === "string" && menuSig(now.menu && { ...now.menu, input: shown.input === undefined ? now.menu.input : shown.input }) !== shown.menu) return "menu";
+  if (typeof shown.act !== "number" || !shown.act) return "";
+  if (now.last && now.last.at > shown.act && (now.time ?? Date.now()) - now.last.at < JUST_MS && now.last.token !== (shown.token || "-")) return "moved";      // another answer or message has just gone in: the record does not show it yet
+  if (!now.act || now.act === shown.act) return "";
+  return shown.menu || spokenSince(now.tail(), shown.act) ? "moved" : "";      // while a menu waits nothing is written: any growth means it is another one
+}

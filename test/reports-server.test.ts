@@ -5,6 +5,8 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { canListen, portTest } from "./port";
+// @ts-ignore — a plain browser module
+import { listRows } from "../public/home.js";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-reports-server-"))), H = join(T, "home"), P = join(H, "proj"), W = join(H, "work-tree"), REPO = join(P, "repo"), conf = join(T, "conf"), JOBS = join(H, ".claude/jobs"), SESS = join(H, ".claude/projects/p"), bin = join(H, ".local/bin"), log = join(T, "log");
 const env: Record<string, string> = { PATH: process.env.PATH || "", HOME: H, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -32,7 +34,7 @@ const qd = async (p: string, ...a: string[]) => { const x = Bun.spawn([process.e
 const g = (dir: string, ...a: string[]) => { const p = Bun.spawnSync(["git", "-C", dir, ...a], { env, stdout: "pipe", stderr: "pipe" }); if (p.exitCode) throw new Error(p.stderr.toString()); return p.stdout.toString().trim(); };
 
 // project id → its coordinator and its thread
-const ids = { a1: ["aaaa0001", "bbbb0001"], a2: ["aaaa0002", "bbbb0002"], a3: ["aaaa0003", "bbbb0003"], a4: ["aaaa0004", "bbbb0004"], a5: ["aaaa0005", "bbbb0005"], a6: ["aaaa0006", "bbbb0006"], a7: ["aaaa0007", "bbbb0007"], a8: ["aaaa0008", "bbbb0008"], a9: ["aaaa0009", "bbbb0009"], b1: ["aaaa0010", "bbbb0010"], b2: ["aaaa0012", "bbbb0012"], d1: ["aaaa0013", "bbbb0013"], d2: ["aaaa0014", "bbbb0014"], d3: ["aaaa0015", "bbbb0015"], c2: ["aaaa0016", "bbbb0016"], d4: ["aaaa0017", "bbbb0017"] } as const;
+const ids = { a1: ["aaaa0001", "bbbb0001"], a2: ["aaaa0002", "bbbb0002"], a3: ["aaaa0003", "bbbb0003"], a4: ["aaaa0004", "bbbb0004"], a5: ["aaaa0005", "bbbb0005"], a6: ["aaaa0006", "bbbb0006"], a7: ["aaaa0007", "bbbb0007"], a8: ["aaaa0008", "bbbb0008"], a9: ["aaaa0009", "bbbb0009"], b1: ["aaaa0010", "bbbb0010"], b2: ["aaaa0012", "bbbb0012"], d1: ["aaaa0013", "bbbb0013"], d2: ["aaaa0014", "bbbb0014"], d3: ["aaaa0015", "bbbb0015"], c2: ["aaaa0016", "bbbb0016"], d4: ["aaaa0017", "bbbb0017"], e1: ["aaaa0018", "bbbb0018"], e2: ["aaaa0019", "bbbb0019"], e3: ["aaaa0020", "bbbb0020"] } as const;
 const boot = async () => {
   const out = Bun.file(log); server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { ...env, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf }, stdout: out, stderr: out });
   if (!(await until(() => fetch(url("/api/hello")).then((r) => r.ok, () => false), 15_000))) throw new Error("the test server did not start:\n" + read(log));
@@ -51,7 +53,7 @@ beforeAll(async () => {
 const { appendFileSync, readFileSync, writeSync } = require("node:fs"), T = ${JSON.stringify(T)}, a = process.argv.slice(2), read = (f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const user = (sid, content, more = {}) => appendFileSync(${JSON.stringify(SESS)} + "/" + sid + ".jsonl", JSON.stringify({ type: "user", timestamp: new Date().toISOString(), message: { role: "user", content }, ...more }) + "\\n" + JSON.stringify({ type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: "noted" }] } }) + "\\n");
 if (a[0] === "attach") { const id = a[1]; process.stdin.setRawMode(true); let buf = "", was = "";
-  process.stdin.on("data", (d) => { appendFileSync(T + "/typed-" + id, d); buf += d; if (buf.endsWith("\\r") && buf.length > 1) { const t = buf.replace(/\\x1b\\[20[01]~/g, "").replace(/\\r$/, ""); buf = ""; if (t && !read(T + "/screen-" + id).includes("to navigate")) user(id + "-0000-4000-8000-000000000000", t); } });
+  process.stdin.on("data", (d) => { appendFileSync(T + "/typed-" + id, d); buf += d; if (read(T + "/popup-" + id) && buf.includes("[201~") && !buf.endsWith("\\r")) require("node:fs").writeFileSync(T + "/screen-" + id, read(T + "/popup-" + id)); if (buf.endsWith("\\r") && buf.length > 1) { const t = buf.replace(/\\x1b\\[20[01]~/g, "").replace(/\\r$/, ""); buf = ""; if (t && !read(T + "/screen-" + id).includes("to navigate")) user(id + "-0000-4000-8000-000000000000", t); } });
   setInterval(() => { const s = read(T + "/screen-" + id); if (s !== was) { was = s; writeSync(1, "\\x1b[H\\x1b[2J" + s.replace(/\\n/g, "\\r\\n")); } }, 50);
 } else if (a[0] === "-p") { const [, sid, file] = a[1].split(" "), how = read(T + "/courier-" + sid.slice(0, 8)) || "ok"; appendFileSync(T + "/couriers", sid + " " + process.env.ANTHROPIC_BASE_URL + "\\n"); if (how === "refused") { console.log(JSON.stringify({ result: 'qd-post: {"isDelivered":false,"reason":"messages are refused there"}' })); process.exit(0); }
   if (how === "ok") user(sid, 'Another Claude session sent a message:\\n<cross-session-message from="uds:x" from-name="Quarterdeck" from-plugin="qd-post">\\n' + readFileSync(file, "utf8") + "\\n</cross-session-message>\\n\\nThis came from another Claude session", { isMeta: true, origin: { kind: "peer", plugin: "qd-post" } });
@@ -84,7 +86,7 @@ if (a[0] === "attach") { const id = a[1]; process.stdin.setRawMode(true); let bu
   mkdirSync(R2); g(R2, "init", "-q", "-b", "main"); put(join(R2, "was-there.txt"), "the user's");
   mkdirSync(R1); g(R1, "init", "-q", "-b", "main"); g(R1, "config", "user.name", "Alex"); g(R1, "config", "user.email", "alex@example.com"); put(join(R1, "old.txt"), "old"); g(R1, "add", "-A"); g(R1, "commit", "-qm", "base"); put(join(R1, "was-dirty.txt"), "the user's");
   const rows: any[] = Object.entries(ids).map(([id, x]) => one(id, x)); const row = (id: string) => rows.find((r) => r.id === id);
-  delete row("a8").threads[0].said; row("a8").threads[0].state = "idle"; row("b2").threads[0].name = "review-y"; row("b2").threads.push({ name: "far", agent: "claude", node: "n1", at: 1, id: "cccc0001", state: "idle", said: "" }); row("a9").threads.push(...REVIEWERS.map((r) => ({ name: r.name, agent: "codex", node: "", at: 1, tmux: r.tmux, codexId: r.id, state: "idle" })));
+  delete row("a8").threads[0].said; row("a8").threads[0].state = "idle"; row("b2").threads[0].name = "review-y"; row("b2").threads.push({ name: "review-z", agent: "claude", node: "", at: 1, id: "cccc0003", state: "working", said: "" }, { name: "z", agent: "claude", node: "", at: 1, id: "cccc0004", state: "idle" }); for (const x of ["cccc0003", "cccc0004"]) { state(x); put(talk(x), ""); asked(x, "do it"); } said("cccc0004", "did it"); row("b2").threads.push({ name: "far", agent: "claude", node: "n1", at: 1, id: "cccc0001", state: "idle", said: "" }); row("a9").threads.push(...REVIEWERS.map((r) => ({ name: r.name, agent: "codex", node: "", at: 1, tmux: r.tmux, codexId: r.id, state: "idle" })));
   Object.assign(row("d4"), { maxThreads: 1, threads: [{ name: "far", agent: "claude", node: "n1", at: 1, id: "cccc0002", state: "idle", said: "" }] }); Object.assign(row("c2"), { roots: [{ node: "", cwd: R2 }], maxThreads: 4 });
   put(join(conf, "reports", "d1"), "a file where the folder should be");
   reports("d2", 1, { text: "for a box nobody can read", delivery: { state: "waiting", tries: 0, typed: true, blind: 1 } });
@@ -114,8 +116,12 @@ portTest.concurrent("a report of 12,000 characters: its end and a line about the
   expect((await fetch(url("/api/report-picture?project=a1&n=1&file=1"))).status).toBe(404); expect(read(join(T, "couriers"))).toContain(`${sid(c)} http://127.0.0.1:9\n`);   // and no model can be reached from there
 }, 45_000);
 portTest.concurrent("the listing carries a reviewer's verdict and is where a decision for the user is found; a machine that never answered closes nobody's session", async () => {
-  const [c, t] = ids.b2; said(t, "RESULT: REVIEW of y: PROBLEMS — one mistake\nNEEDS THE USER: 1. Is this wanted?\nNOT VERIFIED: nothing\n\n1. a.ts:3 loses a line"); expect(await until(() => heard(c).length)).toBe(true); expect(await until(async () => (await thread("b2")).state === "done", 8000)).toBe(true);
-  expect((await thread("b2")).report).toMatchObject({ needs: ["Is this wanted?"], unverified: [], review: { of: "y", verdict: "PROBLEMS", first: "a.ts:3 loses a line" } }); await nap(3000); expect(record("b2", 2)).toBeNull(); expect(heard(c).join()).not.toContain("has been closed");
+  const [c, t] = ids.b2; said(t, "RESULT: REVIEW of y: PROBLEMS — one mistake\nNEEDS THE USER: 1. Is this wanted?\nNOT VERIFIED: nothing\n\n1. a.ts:3 loses a line"); said("cccc0003", "RESULT: REVIEW of z: PROBLEMS — one mistake\nNEEDS THE USER: nothing\nNOT VERIFIED: nothing\n\n1. b.ts:9 never ends");
+  expect(await until(() => heard(c).length === 2)).toBe(true); const state2 = async (n: string) => (await project("b2")).threads.find((x: any) => x.name === n).state; expect(await until(async () => (await state2("review-z")) === "done", 8000)).toBe(true); expect(await state2("review-y")).toBe("idle");   // it asks the user something: not out of the way
+  // the home page's own list, made from what the server really sends
+  const d = await get("/api/sessions"); d.projects = d.projects.filter((p: any) => p.id === "b2"); const g = listRows(d, { jobs: [], jobState: () => "done", cxState: () => "done", cxTmux: () => null, tmuxNeeds: () => false, cxLinked: () => false, needsText: (n: any) => n || "", outText: () => "", aside: () => "" }) as any;
+  expect(g.needs.map((r: any) => [r.x?.name, r.kind, r.text])).toEqual([["review-y", "ask", "Is this wanted?"]]); expect(g.review.map((r: any) => [r.x?.name, r.kind, r.text])).toEqual([["z", "problems", "b.ts:9 never ends"]]); expect(d.jobs.find((j: any) => j.id === t).saidAt).toBeGreaterThan(1e12);
+  expect((await thread("b2")).report).toMatchObject({ needs: ["Is this wanted?"], unverified: [], review: { of: "y", verdict: "PROBLEMS", first: "a.ts:3 loses a line" } }); await nap(3000); expect(record("b2", 3)).toBeNull(); expect(heard(c).join()).not.toContain("has been closed");
 }, 40_000);
 portTest.concurrent("a thread that waits at a question is reported once, and one whose session is closed", async () => {
   const [c, t] = ids.a9; asked(t, "choose"); state(t, { state: "working", tempo: "blocked", needs: "Which colour?", updatedAt: new Date(Date.now() + 5000).toISOString() }); expect(await until(() => heard(c).some((s) => s.includes("own view: Which colour?. This is")))).toBe(true);
@@ -201,6 +207,22 @@ portTest.concurrent("a Codex thread that ends a turn and goes on within seconds 
   put(join(R1, "new.png"), "x"); put(join(R1, "done.txt"), "x"); g(R1, "add", "done.txt"); g(R1, "commit", "-qm", "codex"); codexTurn("made two files"); expect(await until(() => heard(c).length === 2, 40_000)).toBe(true);
   expect(record("c1", 2).files.sort()).toEqual(["done.txt", "new.png"]);
 }, 100_000);
+portTest.concurrent("two messages sent at the same moment arrive as two, whichever is first", async () => {
+  const [c] = ids.e1, body = (text: string) => ({ target: "job:" + c, text }); await Promise.all([post("/api/send", body("the user's reply")), post("/api/send", { ...body("[report from thread x (claude)] typed by us"), by: "qd", guard: true }), post("/api/send", body("and one more"))]);
+  const got = read(talk(c)).split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((d) => d.type === "user").map((d) => d.message.content); expect(got.sort()).toEqual(["[report from thread x (claude)] typed by us", "and one more", "the user's reply"]);
+}, 30_000);
+portTest.concurrent("qd send to a thread at a question says who has to answer it, and answers nothing", async () => {
+  const [, t] = ids.e2; screen(t, MENU); const race = await qd("e2", "send", "x", "go on"); expect(race).toContain("NOT sent: x is waiting at a question that only the user can answer");          // the listing does not know yet
+  line(t, { type: "assistant", message: { stop_reason: "tool_use", content: [{ type: "tool_use", name: "AskUserQuestion" }] } }); expect(await until(async () => (await thread("e2")).state === "asking")).toBe(true);
+  expect(await qd("e2", "send", "x", "go on")).toContain("NOT sent: x is waiting at a question that only the user can answer"); expect(typed(t)).toBe("");
+  const r = await fetch(url("/api/send"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ target: "job:" + t, text: "x", guard: true }) }); screen(t, CLEAR); await nap(2000); expect(await qd("e2", "send", "x", "go on")).toContain("NOT sent");   // also when the screen does not show it as a menu
+  expect([r.status, ((await r.json()) as any).held]).toEqual([409, "menu"]);
+}, 30_000);
+portTest.concurrent("a question that comes up while a report is being typed holds it: no Enter, no further try, and not 'not delivered'", async () => {
+  const [c, t] = ids.e3; courier(c, "refused"); put(join(T, "popup-" + c), MENU); said(t, "finished E3"); expect(await until(() => typed(c).includes("finished E3"))).toBe(true); await nap(60_000);
+  expect(typed(c)).not.toContain("\r"); expect(typed(c).split("finished E3").length).toBe(2); expect(record("e3", 1).delivery).toMatchObject({ state: "sent", tries: 1, why: "it stayed in the input box" });
+  asked(c, typed(c).replace(/\x1b\[20[01]~/g, "")); expect(await until(() => record("e3", 1).delivery.state === "delivered")).toBe(true);     // the user sends off what stands in the box
+}, 60_000);
 // last, by itself: it restarts the server
 portTest("what was not delivered survives a restart and is sent then, in order; so is what waited for a paused project", async () => {
   const [c, t] = ids.a2, before = heard(c).length; screen(c, MENU); asked(t, "more"); said(t, "report before the restart"); expect(await until(() => record("a2", 2))).toBe(true); await post("/api/project", { op: "pause", id: "a2" });

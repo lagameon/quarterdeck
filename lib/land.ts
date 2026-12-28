@@ -32,7 +32,7 @@ function onDisk(top: string, dir: string, part: string, st: { dev: number; ino: 
 }
 const words = (r: { code: number; out: string; err: string }) => (r.out + r.err).replace(/\0/g, " ").trim().split("\n").slice(0, 4).join(" · ").slice(0, 400) || `git: ${r.code}`;
 
-export async function mergeBranch(run: Run, root: string, branch: string, tr: Tr): Promise<{ ok: boolean; out: string; tip?: string }> {
+export async function mergeBranch(run: Run, root: string, branch: string, tr: Tr, seen?: string): Promise<{ ok: boolean; out: string; tip?: string }> {
   const git = (dir: string, ...args: string[]) => run(["git", "-C", dir, ...args], { timeoutMs: 60000 });
   const no = (out: string) => ({ ok: false, out });
   const readable = tr("git could not read the state of {dir}. Nothing was merged.", { dir: root });
@@ -53,6 +53,8 @@ export async function mergeBranch(run: Run, root: string, branch: string, tr: Tr
   if (!start.on) return no(tr("{dir} is not on a branch (detached HEAD), so there is nothing to merge into: switch to a branch there first. Nothing was merged.", { dir: root }));
   const ref = await git(root, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`), tip = ref.out.trim();
   if (ref.code !== 0) return no(tr("git could not merge {branch}: {said}", { branch, said: words(ref) }));
+  // What is merged is what the user looked at: `seen` is the start of the commit's name that was on the page.
+  if (seen !== undefined && !(/^[0-9a-f]{7,64}$/.test(seen) && tip.startsWith(seen))) return no(tr("{branch} has changed since it was shown (now {now}). Nothing was merged: look at it again.", { branch, now: tip.slice(0, 7) }));
   // 2. A trial that touches neither the index nor the files. From the top folder: it names files relative to where it runs.
   const trial = await git(top, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", start.head, tip);
   if (trial.code === 129) return no(tr("Merging from here needs git 2.38 or newer on that machine ({v}). Nothing was merged: merge {branch} by hand, or update git.", { v: (await git(root, "--version")).out.trim(), branch }));   // 129 = git does not know these options

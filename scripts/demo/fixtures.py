@@ -13,7 +13,7 @@ def job(id, name, state, detail, cwd, mins, needs=None, output=None, phase=None,
 def transcript(id, title, prompt, cwd, mins):
     return {"kind": "transcript", "sessionId": f"{id}-0000-4000-8000-000000000000", "title": title, "cwd": cwd, "lastPrompt": prompt, "mtime": NOW - mins * 60_000, "size": 180000, "project": "p"}
 def machine(node, label, disk, load, cpus, mem=None, gpu=None, claude="2.1.358"):
-    return {"node": {"id": node, "label": label}, "codex": {"version": "0.180.0", "install": "npm", "latest": "0.180.0"}, "quarterdeck": {"version": "0.5.0", "build": "demo00000000", "protocol": 2, "startedAt": NOW - 86400_000},
+    return {"node": {"id": node, "label": label}, "codex": {"version": "0.180.0", "install": "npm", "latest": "0.180.0"}, "quarterdeck": {"version": "0.5.0", "build": "demo00000000", "protocol": 3, "startedAt": NOW - 86400_000},
             "health": {"at": NOW, "hostname": label, "platform": "x", "cpus": cpus, "load1": load, "uptimeS": 400000,
                        "disk": {"path": H, "freePct": disk, "freeGB": round(disk * 9.3, 1), "totalGB": 930, "low": disk < 10},
                        "mem": {"usedPct": mem if mem is not None else -1, "totalGB": 64}, "gpu": gpu or [], "claudeVersion": claude}}
@@ -44,7 +44,7 @@ T_WEB = job("7e5d0001", "Release 3.9 · webhooks", "done", "duplicate delivery f
 T_WEB["wt"] = {"path": f"{H}/code/shop-api/.claude/worktrees/webhooks", "branch": "worktree-webhooks", "origin": f"{H}/code/shop-api"}; T_WEB["ctx"] = {"used": 301000, "limit": 367000, "compactions": 2}
 T_LOAD = job("9a1d0002", "Release 3.9 · load-test", "working", "replaying 40k recorded events against the new handler", "/home/alex/shop-api", 0, phase="working", tempo="active")
 LOCAL_JOBS += [COORD, T_WEB]; GPU_JOBS.insert(0, T_LOAD)
-CODEX = [{"kind": "codex", "id": "01a2b3c4-0000-7000-8000-00000000c0de", "title": "Write regression tests for the webhook handler", "cwd": f"{H}/code/shop-api", "mtime": NOW - 40_000, "state": "working", "version": "0.180.0", "tmux": "cx-7f3a"}]
+CODEX = [{"kind": "codex", "last": "suite written; running it against the fix: 14 of 22 cases", "id": "01a2b3c4-0000-7000-8000-00000000c0de", "title": "Write regression tests for the webhook handler", "cwd": f"{H}/code/shop-api", "mtime": NOW - 40_000, "state": "working", "version": "0.180.0", "tmux": "cx-7f3a"}]
 PROJECT = {"id": "5e1ec7", "name": "Release 3.9", "instructions": "Node 22, TypeScript. Tests with vitest. Nothing ships on a Friday.", "roots": [{"node": "", "cwd": f"{H}/code/shop-api"}, {"node": "gpu", "cwd": "/home/alex/shop-api"}],
            "maxThreads": 4, "paused": "", "notes": 2, "trips": 7, "tripsMax": 40,
            "coordinator": {"id": "c0de0001", "state": "done", "last": "The webhooks fix is **ready to merge**: the duplicate delivery is gone and three tests cover it. `tests` (Codex) is writing the regression suite, and `load-test` is replaying 40k recorded events on the GPU box.\n\nNEEDS YOU: the fix changes the idempotency window from 60 seconds to 72 hours, which means about 2 GB more in the cache. Keep 72 hours, or use 24?"},
@@ -137,3 +137,88 @@ COORD_CHAT = [
     ev("result", 211, 8, toolId="q4", text="sent to tests", isError=False),
     ev("assistant", 212, 7, text="The webhooks fix is **ready to merge**: the duplicate delivery is gone and three tests cover it. `tests` (Codex) is writing the regression suite, and `load-test` is replaying 40k recorded events on the GPU box.\n\nNEEDS YOU: the fix changes the idempotency window from 60 seconds to 72 hours, which means about 2 GB more in the cache. Keep 72 hours, or use 24?"),
 ]
+
+# ── The home page: every state it has to show (HOME_*), and a day on which nothing waits (QUIET_*) ──
+# All of it invented, like the rest. Four projects on two machines, two sessions of the user's own that ask, three that run.
+import copy
+def _wt(name, repo, ahead, stat, head, files): return {"branch": f"worktree-{name}", "root": f"{H}/code/{repo}", "ahead": ahead, "stat": stat, "uncommitted": 0, "head": head, "files": files}
+def _th(name, id, state, note, mins, agent="claude", node="", land=None, **kw):
+    return {"name": name, "title": "", "agent": agent, "node": node, "id": id, "state": state, "note": note, "at": NOW - mins * 60_000, "since": NOW - mins * 60_000 if state == "working" else 0, "quiet": None, "use": None, "overlap": [], "land": land, **kw}
+def _done(*names): return [_th(n, f"dd{i:02d}{sum(map(ord, n)):04d}", "done", "", 3000) for i, n in enumerate(names)]
+def _pj(id, name, cwd, coord, last, threads, tokens, state="done", **kw):
+    return {"id": id, "name": name, "instructions": "", "roots": [{"node": "", "cwd": cwd}], "maxThreads": 4, "paused": "", "notes": 3, "trips": 5, "tripsMax": 40, "use": {"d": tokens, "w": tokens * 5}, "dailyTokens": 0, "quotaStop": 0, "quota": 62,
+            "coordinator": {"id": coord, "state": state, "last": last}, "threads": threads, **kw}
+IMPORT = job("1a9047c3", "customer import", "blocked", "import script ready; dry run is clean", f"{H}/code/crm-tools", 21, tempo="blocked", phase="idle",
+             needs="The old system has 214 customers without a country. Which country should I assume for them, or should they be left out of the import?")
+ASK_SYN = {"title": "The synonym list has no licence. How should I go on?", "tabs": "", "footer": "", "multiSelect": False, "hasTabs": False, "input": 3, "typing": False, "onSubmit": False,
+           "options": [{"n": 1, "label": "Build our own from the query log", "desc": "about two hours, no licence question", "selected": True, "checked": None},
+                       {"n": 2, "label": "Use WordNet", "desc": "free licence, English only", "selected": False, "checked": None}, {"n": 3, "label": "Type something.", "desc": "", "selected": False, "checked": None}]}
+_release = {**copy.deepcopy(PROJECT), "use": {"d": 8_400_000, "w": 31_000_000}, "quota": 62}
+_release["coordinator"]["last"] = COORD_CHAT[-1]["text"]
+for _t, _f in zip(_release["threads"], ({"overlap": []}, {}, {"since": NOW - 25 * 60_000})): _t.update({"title": "", **_f})
+_release["threads"] += _done("reproduce", "changelog", "queue-client")
+SEARCH = _pj("5ea2c4", "Search rewrite", f"{H}/code/search", "c0de0002", "`ranking` is ready to merge. `synonyms` waits at a question about the word list's licence; `indexer` is still rebuilding the index with the new tokenizer.", [
+    _th("ranking", "5e010001", "idle", "ranking by freshness and exact match; 18 tests pass", 48, land=_wt("ranking", "search", 4, "6 files changed, 212 insertions(+), 38 deletions(-)", "77ab10c", []),
+        overlap=[{"with": "indexer", "n": 2, "files": ["src/query/score.ts", "src/query/types.ts"]}]),
+    _th("synonyms", "5e010002", "asking", "The synonym list has no licence. How should I go on?", 7),
+    _th("indexer", "5e010003", "working", "rebuilding the index: 61%", 34, land=_wt("indexer", "search", 1, "3 files changed, 64 insertions(+), 12 deletions(-)", "19fe002", []))] + _done("benchmarks", "tokenizer", "stop-words", "api-draft", "query-parser"), 12_700_000)
+STORE = _pj("570123", "Storefront redesign", f"{H}/code/shop-web", "c0de0003", "The review of `checkout-form` found two problems; I will pass them on as soon as the project runs again. `product-page` finishes the step it is in and then waits.", [
+    _th("checkout-form", "5f010001", "idle", "The address form is split into three steps", 95, overlap=[{"with": "product-page", "n": 2, "files": ["src/components/Field.tsx", "src/styles/forms.css"]}], land=_wt("checkout-form", "shop-web", 3, "9 files changed, 340 insertions(+), 121 deletions(-)", "e02b7d1", []),
+        report={"at": NOW - 95 * 60_000, "result": "The address form is split into three steps", "needs": [], "unverified": ["how it behaves with a screen reader"]}),
+    _th("product-page", "5f010002", "working", "size table: finishing the step it is in", 26, land=_wt("product-page", "shop-web", 2, "4 files changed, 96 insertions(+), 20 deletions(-)", "b1180fe", [])),
+    _th("review-checkout-form", "", "done", "", 80, agent="codex", codexId="01a2b3c4-0000-7000-8000-00000000ec4e",
+        report={"at": NOW - 80 * 60_000, "result": "REVIEW of checkout-form: PROBLEMS", "needs": [], "unverified": [], "review": {"of": "checkout-form", "verdict": "PROBLEMS", "first": "The postcode check rejects valid Irish codes, and the test for it asserts nothing."}})] + _done("colours", "header"), 20_100_000, paused="today's budget is used up (20.1M of 20.0M tokens)", dailyTokens=20_000_000)
+DOCS = _pj("d0c5d0", "Docs site", f"{H}/code/docs", "c0de0004", "Everything asked for is merged: the new navigation, the search box and the API pages. Nothing is running.", [_th("api-pages", "d0010001", "idle", "42 pages generated; merged", 900, land={**_wt("api-pages", "docs", 0, "", "aa31f09", [])}, report={"at": NOW - 900 * 60_000, "result": "42 API pages generated and merged", "needs": ["The old API pages still get 300 visits a day. Redirect them to the new ones, or keep both for a while?"], "unverified": []})] + _done("navigation", "search-box", "dead-links", "dark-mode"), 0)
+def _members(ps, st):
+    out = []
+    for p in ps:
+        c = p["coordinator"]
+        if c["id"] != "c0de0001": out.append(job(c["id"], f"{p['name']} · coordinator", "done", plain_last(c["last"]), p["roots"][0]["cwd"], st.get(c["id"], 40), phase="idle"))
+        for t in p["threads"]:
+            if t["agent"] != "claude" or t["state"] == "done" or t["id"] in ("7e5d0001", "9a1d0002"): continue
+            s = {"asking": "blocked", "working": "working"}.get(t["state"], "done")
+            out.append(job(t["id"], f"{p['name']} · {t['name']}", s, t["note"], p["roots"][0]["cwd"], (NOW - t["at"]) // 60_000 if s != "working" else 0, phase={"blocked": "waiting", "working": "working"}.get(s, "idle"), needs=t["note"] if s == "blocked" else None))
+    return out
+def plain_last(s): return s.replace("`", "").replace("*", "")[:120]
+QUOTA = {"ok": True, "ageHours": 0, "err": "", "bars": [{"id": "default", "label": "default", "h": 34, "w": 62, "state": "ok", "ageHours": 0}, {"id": "work", "label": "work", "h": 12, "w": 28, "state": "ok", "ageHours": 0}, {"id": "codex", "label": "Codex", "codex": True, "h": None, "w": 41, "state": "ok", "ageHours": 0}]}
+HOME_STATS = {**STATS, "quota": QUOTA}
+HOME = copy.deepcopy(SESSIONS)
+HOME["projects"] = [_release, SEARCH, STORE, DOCS]
+HOME["jobs"] += [IMPORT] + _members(HOME["projects"], {"c0de0002": 7, "c0de0003": 70, "c0de0004": 900})
+next(j for j in HOME["jobs"] if j["id"] == "a41c07e2")["needs"] = MENU["title"]
+def _more(id, name, detail, repo, mins, state="done"): return job(id, name, state, detail, f"{H}/code/{repo}", mins, phase="working" if state == "working" else "idle", tempo="active" if state == "working" else "idle", output=detail if state == "done" else None)
+HOME["jobs"] += [_more("ab010001", "invoice template", "comparing the PDF with last month's", "crm-tools", 4, "working"), _more("ab010002", "image sizes", "converting 1,140 of 2,300 product photos", "shop-web", 2, "working"), _more("ab010003", "log rotation", "testing on a copy of last week's logs", "ops", 11, "working"),
+    _more("ab020001", "newsletter archive", "all 64 issues have a page now", "site", 55), _more("ab020002", "price rounding", "rounding now happens once, at the end; 7 tests", "shop-api", 130), _more("ab020003", "cookie banner", "text and both buttons replaced", "site", 200), _more("ab020004", "backup check", "last night's backup restores cleanly", "ops", 260),
+    _more("ab020005", "translate FAQ", "German and French drafts are in docs/faq", "docs", 380), _more("ab020006", "font licence", "the licence covers web use; note in LICENSES.md", "site", 500), _more("ab020007", "slow report", "one missing index; the report takes 2 s instead of 40", "crm-tools", 700), _more("ab020008", "old branches", "31 merged branches listed, none deleted", "shop-api", 1100)]
+# what each session said last (the page reads it from the conversation's stream); any other session has nothing to show
+def _said_last(text): return [ev("assistant", 900, 3, text=text)]
+HOME_CHATS = {
+    "a41c07e2": CHAT[:-1] + _said_last("The duplicate is fixed and covered by three tests.\n\nOne decision is yours: the retry policy. Stripe gives up on an event after its own schedule, but **our** worker marks a job failed after 3 attempts, one second apart. Twice last month that was shorter than a deploy, and 11 paid orders had to be repaired by hand."),
+    "1a9047c3": _said_last("The import script is ready and the dry run is clean: 8,412 customers, 214 of them without a country. 190 of those have a German phone number, the rest have none."),
+    "5e010002": _said_last("The word list I was going to use comes without a licence, so we should not ship it. The query log of the last year has about 5,200 terms people actually type, which is enough to build a list of our own."),
+    "5f010001": [ev("user", 901, 140, text="Split the address form of the checkout into steps. Keep what was typed when somebody goes back."), ev("tool", 902, 131, name="Edit", summary="src/components/Field.tsx", input="{}", toolId="u1"), ev("result", 903, 131, toolId="u1", text="updated", isError=False), ev("tool", 904, 120, name="Bash", summary="npm test -- checkout", input="{}", toolId="u2"), ev("result", 905, 120, toolId="u2", text="9 passed", isError=False)] + _said_last("The address form is split into three steps: address, delivery, payment. Each step checks its own fields, and going back keeps what was typed. Nine tests pass."),
+    "5e010001": _said_last("Results are now ranked by exact match first, then by freshness. 18 tests pass."),
+    "7e5d0001": _said_last("The duplicate is fixed and covered by three tests. Committed as 4c1e9aa on worktree-webhooks."),
+}
+HOME["marks"].update({"handled": {":0b5e55ed": NOW + 1}, "later": {}})
+HOME_FLEET = copy.deepcopy(FLEET)
+HOME_FLEET["nodes"][0]["data"]["machine"]["health"]["disk"].update({"freePct": 6.1, "freeGB": 56.7, "low": True})
+HOME_PROMPTS = {"job:a41c07e2": MENU, "job:5e010002": ASK_SYN}                       # what each asking session shows on its screen; the others show no menu
+
+# The same machine later in the day: everything answered and merged, some work still running.
+QUIET = copy.deepcopy(HOME)
+QUIET["jobs"] = [j for j in QUIET["jobs"] if j["id"] not in ("a41c07e2", "1a9047c3")]
+_said = {"5e1ec7": "`webhooks` is merged. `tests` (Codex) is finishing the regression suite and `load-test` is replaying 40k recorded events; I will report when both are through.",
+         "5ea2c4": "`ranking` is merged. `synonyms` builds our own word list from the query log, `indexer` is rebuilding the index with it.",
+         "570123": "Both problems the review found are fixed and `checkout-form` is merged. `product-page` is working on the size table."}
+for _p in QUIET["projects"]:
+    _p["paused"] = ""; _p["dailyTokens"] = 0; _p["coordinator"]["last"] = _said.get(_p["id"], _p["coordinator"]["last"])
+    for _t in _p["threads"]:
+        _t["overlap"] = []; _t.pop("report", None)
+        if _t["name"] in ("webhooks", "ranking", "checkout-form"): _t["state"] = "done"; _t["land"] = None
+        elif _t["state"] == "asking" or _t["name"] == "product-page": _t["state"] = "working"; _t["note"] = {"synonyms": "building the word list: 1,900 of 5,200 terms", "product-page": "size table: layout done, wiring the data"}[_t["name"]]
+_st = {t.get("id"): t for p in QUIET["projects"] for t in p["threads"]}
+for _j in QUIET["jobs"]:
+    _t = _st.get(_j["id"])
+    if _t and _t["state"] == "working": _j.update({"detail": _t["note"], "state": "working", "phase": "working", "needs": None, "tempo": "active"})
+QUIET_FLEET = copy.deepcopy(FLEET)

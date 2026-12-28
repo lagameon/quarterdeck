@@ -39,7 +39,7 @@ Five ideas explain most of the code:
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
-| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `pjtext.js` (reads a coordinator's messages), `sw.js` |
+| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `home.js` (what is in the list, and where), `pjtext.js` (reads a coordinator's messages), `sw.js` |
 | `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
@@ -53,7 +53,7 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | `config.json` | you | Settings. Most are read once at startup; `projectRoots`, `baseUrl`, `telegram`, `notifyDone` and `hideBody` are read again when used |
 | `vapid.json`, `subscriptions.json`, `push_state.json` | push | Push keys · subscribed devices · since when no device is reachable |
 | `notify_prefs.json` | push | Per-session setting and quiet hours |
-| `marks.json` | `setMarks` | Pinned and handled sessions |
+| `marks.json` | `setMarks`, `lib/marks.ts` | Pinned and handled sessions, and what is put off until later (with the time and what it was about) |
 | `projects.json` | coordinated projects | Projects, their threads, notes, limits |
 | `codex_tmux.json` | Codex | Codex session id → the tmux session it runs in |
 | `selfcheck.json` | self-check | The last result |
@@ -165,9 +165,9 @@ The project picker in *New session*: which folders exist, whether Claude Code tr
 
 Starting, resuming, talking to, stopping and removing a session.
 
-- **Where:** *actions*: `actNew`, `actResume`, `actRm`; `actSend` and `actKeys` stand under *attachments*, `actStop` and `actClaudeUpdate` under *usage stats*.
+- **Where:** *actions*: `actNew`, `actResume`, `actRm`; `actSend` and `actKeys` (with `elseAsked`) stand under *attachments*, `actStop` and `actClaudeUpdate` under *usage stats*.
 - **Endpoints (POST):** `/api/new`, `/api/resume`, `/api/send`, `/api/stop`, `/api/rm`, `/api/claude-update`.
-- **Sending** is a bracketed paste, then Enter, then a look at the input box: while the text is still there Enter is repeated; the answer carries `stuck` if it stays.
+- **Sending** is a bracketed paste, then Enter, then a look at the input box: while the text is still there Enter is repeated; the answer carries `stuck` if it stays. One message at a time per terminal (`Pty.alone`): two sent at the same moment would otherwise become one.
 - **Depends on:** the PTY hub, and `bgTrustError` (a background session needs the exact folder trusted). `trustFallback` lets a project's sessions start in the trusted folder above.
 
 ### Attachments
@@ -282,7 +282,7 @@ It is on disk before anything is noted as dealt with (`settled` in `pjTick`, `Le
 - *A message from another session* (`peerSend`), Claude Code's documented way: `claude -p "/qd-post <session> <file>"` with the small plug-in in `lib/qd-post`, whose
   `command.run` hook calls `$.session.send`. No model is called; should the plug-in not load, the line would be a prompt, so the command has a dead API address, one tool and 15 s. A
   message is read between two steps or starts a turn, and never answers a menu. `crossSessionInbound` of the user's Claude Code settings applies.
-- *Typed* (`/api/send` with `guard`), when the first does not work on this machine or was not seen: only while no menu is open and the input box is seen, whole and empty (`coordScreen`, `boxState`: a dim suggestion is not text; a box whose top is off the screen is `unknown`, which is not empty). An unreadable box for as long as all tries together take (`BLIND_MS`) makes the report `failed`. *Known limit:* a draft the user pastes in the 250 ms between the paste and the Enter of `actSend` is submitted with the report.
+- *Typed* (`/api/send` with `guard`), when the first does not work on this machine or was not seen: only while no menu is open (`/api/send` answers 409 with `held` then, which means later again; `pasted`: a question came up between text and Enter, so the report counts as sent and is looked out for) and the input box is seen, whole and empty (`coordScreen`, `boxState`: a dim suggestion is not text; a box whose top is off the screen is `unknown`, which is not empty). An unreadable box for as long as all tries together take (`BLIND_MS`) makes the report `failed`. *Known limit:* a draft the user pastes in the 250 ms between the paste and the Enter of `actSend` is submitted with the report.
 
 Either way it waits while a menu is open at the coordinator. A report is `delivered` only when a message with its project, thread and number, later than the first sending, appears in the coordinator's own transcript (`isReport`), and only then does it count for the `Limiter`.
 Otherwise it is sent again, five times at most, then it is `failed`: shown by `qd reports` and `undelivered`, pushed to the user, and tried again when the project is resumed. *Known limit:* a report not delivered yet counts as delivered when the user pastes its heading line to the coordinator: a typed report looks the same.
@@ -292,7 +292,7 @@ Notices (merged, still working) take the same way through `tellCoordinator`, but
 and `readPicture` opens it only when the real file is inside the thread's working copy or the project folder. Pictures on another machine are listed, not shown.
 
 `qd` commands and delivered reports pass the `Limiter`; over the hourly limit the project pauses. A **review** is an ordinary thread named
-`review-…`, started with `reviewTask` and marked finished once its report is delivered; a Codex reviewer's terminal is closed then (`/api/codex/close`: by its exact name, and only while `codexTmux` gives that name to this session id and to no other). Only if that report is the reviewer's latest and has a verdict, and it is idle and has done nothing since. **Merging** is a plain `git merge` in the project
+`review-…`, started with `reviewTask` and marked finished once its report is delivered; a Codex reviewer's terminal is closed then (`/api/codex/close`: by its exact name, and only while `codexTmux` gives that name to this session id and to no other). Only if that report is the reviewer's latest and has a verdict, and it is idle and has done nothing since; one whose report asks the user to decide something stays, because the list leaves finished threads out. **Merging** is a plain `git merge` in the project
 folder (`lib/land.ts`). It is refused while the folder has a merge, rebase, cherry-pick or revert of the user's open, or unresolved
 conflicts, or is on no branch. The thread's branch is resolved once, as `refs/heads/…`, and that commit is what is checked and merged. Then `git merge-tree --write-tree` tries the merge without touching the index or the files (**git 2.38 or newer**; an older one is
 refused with that message): on conflicts the error names the files and the folder is untouched. It is also refused when anything
@@ -326,8 +326,11 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Part | Main functions | Notes |
 |---|---|---|
 | Routing | `route`, `go`, `teardown` | `#/<view>/<id>[/<machine>]`; views `job`, `t` (transcript), `cx` (Codex), `tmux`, `shell`, `here`, `proj`, or a plug-in's page |
-| Dashboard | `renderDash`, `jobCard`, `codexCard`, `finishedSection`, `renderOverview`, `machinesBlock` | A project page is the same view narrowed to one folder |
-| Sidebar, switcher | `allItems`, `renderSide`, `renderFind` | Both draw from one flat list; the sidebar shows from 760 px |
+| The list | `renderList`, `rowHtml`; the rules in `home.js` | From 760 px beside the page, on a phone the page itself (`applyLayout`) |
+| The selected row | `renderPane`, `paneHtml`, `paneChat`, `lookAtSel` | `#homeA`, on a phone `#sheet`; see below |
+| Usage page | `renderUsage`, `renderOverview`, `machinesBlock` | `#/usage`; also the device's settings |
+| Project page, previous home page | `renderDash`, `jobCard`, `codexCard`, `finishedSection` | A project page is the previous dashboard narrowed to one folder |
+| Switcher, previous sidebar | `allItems`, `renderFind`, `renderSide` | |
 | Header of a session | `refreshMeta` | Stop, pin, notification setting, context, handover (`handoff`) |
 | Views | `setTab` | `chat`, `term`, `split`, `changes`, `pj`; the choice is remembered per kind of session |
 | Chat | `openChat`, `addEvent`, `renderLive`, `renderActivity`, `follow` | `/ws/tail`; the live preview element becomes the finished message |
@@ -340,6 +343,26 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Changes | `loadChanges`, `diffHtml` | |
 | New session | `openNew`, `loadProjects`, `loadMemory` | |
 | Push, sounds | `ensurePush`, `pushOff`, `chime`, `speakLatest`, `notifyTransitions` | |
+
+**The one list.** `public/home.js` has no DOM and no network: `listRows` puts every session and project into one of four groups,
+exactly once; `byProject` regroups the same rows; `lastReview` and `reportOf` read what the project listing says about reports.
+`reportOf` is the only place that knows the names of those fields; without them everything goes by a thread's state.
+What to know before changing it:
+
+- A row's `key` (`job:`, `cx:`, `tmux:`, `co:`, `th:`) is its identity for selection, drafts and what is held back.
+- `aside` in `app.js` says whether the user has put a row out of the way: `handled` and `later` are marks on the server (`lib/marks.ts`), `sent` is local, for a row just answered. A mark `later` holds for one question or one state of the branch (`about`). Which asking it is, is told by the time of the session's last message (`saidAt`, `lastMessageAt`) or the number of the report, not by its words; a row with neither cannot be put off, and one seen at work loses its mark.
+- An answer is held for `HOLD` (4 s) because a key pressed in a session cannot be taken back. `flushHeld` sends it as soon as the user moves on, opens something or leaves the page. Before it goes out, what was shown (`hn.shown`) is compared with what is asked now (`askedNow`): the whole menu (`menuSig`), the text, and whether the session has gone on since. On any difference nothing is sent and the row is shown again.
+- An action never looks at what is open. A button carries its target as it was drawn (`target`, `targetOf`): project, machine, thread, session, commit; `stillThere` refuses when that has changed, and the server merges only the commit that was shown (`head` in `op: "land"`).
+- The server compares, too, at the moment it writes into the terminal (`shown` in `/api/keys` and `/api/send`, `elseAsked`, `lib/asked.ts`): the menu, how far the session's record had come, and what has just been written by somebody else. It answers 409 with `changed`. The page's own look cannot be enough: its listing is up to a second old. The choice card in a conversation uses the same (`answerKeys`): one `token` for all a card does about one question.
+- When the page is hidden or closed, a held answer goes out as one `keepalive` request without the page's comparison; the server's is enough. A node with `PROTOCOL` below 3 does not compare, so nothing is held for it. A reply is kept in `localStorage` (`onItsWay`) until its arrival is known.
+- *Handled* on something that asks is a mark `later` with `done`, for that question only; the time in `handled` is for sessions at rest.
+- The menu on a session's screen is asked for only for the selected row: `/api/prompt` opens a terminal client on the server.
+- The conversation under the row is a `miniChat` with `unwatched`: it must not count as being read, or the phone gets no push.
+- `newHome()` is the switch back to the previous home page, kept on the device; both draw into `#dash`.
+
+**The message box** belongs to the open conversation: text and files are put away (`putAway`) and brought back (`openDraft`) per `ctxKey`.
+A message leaves the box when Send is pressed; one that was not sent goes back into its own conversation's (`putBack`). `/api/send` presses
+no Enter while a question is on the screen: it looks before the text goes in and again before the Enter.
 
 **Coordinated projects on the page:**
 

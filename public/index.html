@@ -36,8 +36,10 @@
 
 <div id="body">
   <aside id="side" hidden>
-    <input id="sideFilter" placeholder="Filter sessions…" data-i18n-placeholder autocomplete="off">
+    <div id="listHead" hidden></div>
+    <div id="sideTools"><input id="sideFilter" placeholder="Filter sessions…" data-i18n-placeholder autocomplete="off"><button id="grpBtn" hidden></button></div>
     <div id="sideList"></div>
+    <div id="listHelp" hidden><span><kbd>↑</kbd><kbd>↓</kbd> <span data-i18n>move</span> · <kbd>⏎</kbd> <span data-i18n>open</span> · <kbd>1</kbd>–<kbd>9</kbd> <span data-i18n>choose</span> · <kbd>E</kbd> <span data-i18n>handled</span> · <kbd>H</kbd> <span data-i18n>later</span> · <kbd>Z</kbd> <span data-i18n>undo</span> · <kbd>G</kbd> <span data-i18n>by project</span></span><button aria-label="Hide">×</button></div>
   </aside>
 
   <main id="dash" class="view"></main>
@@ -69,6 +71,9 @@
     </form>
   </section>
 </div>
+
+<div id="sheet" hidden><div id="sheetBack"></div><div id="sheetCard" role="dialog" aria-modal="true"><div id="sheetGrip"><i></i></div><button id="sheetX" aria-label="Close">×</button><div id="sheetBody"></div></div></div>
+<div id="undoBar" hidden></div>
 
 <dialog id="newDlg">
   <form method="dialog" id="newForm">

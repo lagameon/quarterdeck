@@ -26,6 +26,9 @@ bullet blinks, a table drawn as a box. Each of those is now a test built on what
 
 | `codex-server.test.ts`, `keys-server.test.ts` | Which Codex record belongs to which terminal, notifications, `projectThreadModel`; the first keys to a terminal nobody had opened. Through a server of its own, with stand-ins for `claude`, `codex` and `tmux`. |
 | `reports.test.ts`, `reports-server.test.ts` | Reports of a project's threads: what is cut and how it says so, the three opening lines, when a thread counts as finished, holding, sending again, restart, pictures. The second through a server of its own, with a stand-in for `claude` that shows menus and takes messages. |
+| `home.test.ts` | The one list: what surfaces where, in which order, nothing twice, and how reports and reviews change it. |
+| `asked.test.ts` | An answer reaches only the question it was given to: the rule, and through a real server that writes into a terminal. |
+| `marks.test.ts` | What a page may store as pinned, handled and later. |
 | `pjcheck.test.ts` | What `scripts/pjcheck.ts` may remove when it cleans up, and above all what it must leave alone. |
 
 `fixtures/` holds screens recorded from real, throw-away sessions (Claude Code 2.1.332), with the banner and status
@@ -38,4 +41,4 @@ line made anonymous.
 3. **Read the file** — a screen contains whatever was on it. Replace paths, host names and account details.
 4. Add a `describe` block for it in `livetext.test.ts` (copy one of the recorded ones) and run `bun test`.
 
-Not covered: the page itself (typewriter, scrolling, touch) — that is checked by hand and with a browser.
+Not covered here: the page itself. `python3 scripts/demo/pagecheck.py` clicks through the list and the selected row in WebKit; typewriter, scrolling and touch are checked by hand.

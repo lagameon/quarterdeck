@@ -1,0 +1,167 @@
+// The one list (public/home.js): what surfaces where, in which order, and that nothing is listed twice.
+import { describe, expect, test } from "bun:test";
+import { byProject, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, reportOf } from "../public/home.js";
+
+const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
+const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
+const thread = (name: string, state: string, o: any = {}) => ({ name, agent: "claude", id: `j-${name}`, node: "", state, note: `${name} note`, at: min(60), ...o });
+const project = (id: string, threads: any[], o: any = {}) => ({ id, name: `P${id}`, home: "", roots: [{ node: "", cwd: "/x" }], paused: "", coordinator: { id: `c-${id}`, state: "done", last: "All is well." }, threads, ...o });
+const land = (ahead: number, head = "aaa") => ({ ahead, head, stat: "" });
+const rows = (d: any, aside: (key: string, about: string, s: any) => string = () => "") => listRows({ jobs: [], codex: [], tmux: [], projects: [], ...d }, {
+  jobs: d.jobs || [], jobState: (j: any) => j.state, cxState: (c: any) => c.state, cxTmux: () => null, tmuxNeeds: (s: any) => s.asks, cxLinked: (s: any) => !!s.linked, needsText: (n: any) => n || "", outText: () => "", aside });
+const names = (xs: any[]) => xs.map((r) => (r.who === "thread" ? `${r.p.name}/${r.name}` : r.name));
+const where = (g: any, name: string) => Object.entries(g).filter(([, xs]: any) => names(xs).includes(name)).map(([k]) => k);
+
+test("a decision asked by a thread stays in the list when its machine goes offline", () => {
+  const report = { n: 1, at: min(5), result: "ok", needs: ["Which blue?"], unverified: [] }; for (const st of ["idle", "offline"]) expect(where(rows({ projects: [project("1", [thread("a", st, { report })])] }), "P1/a")).toEqual(["needs"]);
+  expect(where(rows({ projects: [project("1", [thread("a", "done", { report })])] }), "P1/a")).toEqual([]);
+});
+describe("sessions of no project", () => {
+  test("each goes by its state; the longest waiting comes first", () => {
+    const g = rows({ jobs: [job("new", "blocked", 2), job("run", "working", 1), job("old", "blocked", 50), job("done", "done", 5)] });
+    expect(names(g.needs)).toEqual(["old", "new"]); expect(names(g.working)).toEqual(["run"]); expect(names(g.quiet)).toEqual(["done"]);
+    expect(g.needs[0].text).toBe("old?");                                       // the question itself, not a status word
+  });
+  test("handled: a finished one leaves the list, one that asks is only out of the way", () => {
+    const g = rows({ jobs: [job("done", "done", 5), job("asks", "blocked", 5)] }, () => "handled");
+    expect(names(flat(g))).toEqual(["asks"]); expect(names(g.quiet)).toEqual(["asks"]);
+  });
+  test("later: out of the way, not gone; just answered: at work", () => {
+    expect(where(rows({ jobs: [job("a", "blocked", 5)] }, () => "later"), "a")).toEqual(["quiet"]);
+    expect(where(rows({ jobs: [job("a", "blocked", 5)] }, () => "sent"), "a")).toEqual(["working"]);
+  });
+  test("a terminal is a row only while it asks, and not when it is shown as its Codex session", () => {
+    const g = rows({ tmux: [{ name: "asks", asks: true, activity: min(1) }, { name: "plain", activity: min(1) }, { name: "linked", asks: true, linked: true, activity: min(1) }] });
+    expect(names(flat(g))).toEqual(["asks"]);
+  });
+});
+
+describe("projects", () => {
+  test("a coordinator is one row with its threads under it; its sessions are not rows of their own", () => {
+    const d = { projects: [project("1", [thread("a", "working"), thread("b", "idle"), thread("x", "working", { agent: "codex", id: undefined, codexId: "cx1", tmux: "t1" })])], jobs: [job("c-1", "done", 3), job("j-a", "working", 1), job("j-b", "done", 9)], codex: [{ id: "cx1", state: "working", title: "x", mtime: min(1) }], tmux: [{ name: "t1", asks: true, activity: min(1) }] };
+    const g = rows(d); expect(flat(g).length).toBe(4); expect(names(g.working)).toEqual(["P1"]); expect(g.working[0].kids.map((k: any) => k.name)).toEqual(["a", "b", "x"]);
+    expect(counts(g)).toEqual({ needs: 0, review: 0, working: 2 });             // the threads at work, not the coordinator that waits for them
+  });
+  test("a thread that asks or has work to merge surfaces, and is then not under its coordinator", () => {
+    const g = rows({ projects: [project("1", [thread("q", "asking"), thread("m", "idle", { land: land(2) }), thread("w", "working", { land: land(1) })])] });
+    expect(names(g.needs)).toEqual(["P1/q"]); expect(names(g.review)).toEqual(["P1/m"]); expect(g.working[0].kids.map((k: any) => k.name)).toEqual(["w"]);
+  });
+  test("NEEDS YOU of a coordinator counts, but not while it is at work on the answer", () => {
+    const last = "Two are done.\n\n**NEEDS YOU:** keep 72 hours?", of = (state: string) => rows({ projects: [project("1", [], { coordinator: { id: "c-1", state, last } })] });
+    expect(of("done").needs[0].text).toBe("keep 72 hours?"); expect(of("working").needs).toEqual([]); expect(of("working").working[0].text).toBe("Two are done.");
+  });
+  test("a paused project waits for you, once, also when its coordinator asks", () => {
+    expect(rows({ projects: [project("1", [], { paused: "budget" })] }).needs.map((r: any) => r.kind)).toEqual(["paused"]);
+    expect(rows({ projects: [project("1", [], { paused: "budget", coordinator: { id: "c", state: "done", last: "NEEDS YOU: which?" } })] }).needs.map((r: any) => r.kind)).toEqual(["ask"]);
+  });
+  test("finished, closed and merged threads are gone; one that is at work again is not", () => {
+    const g = rows({ projects: [project("1", [thread("done", "done"), thread("closed", "gone"), thread("merged", "idle", { land: land(0) }), thread("again", "working", { land: land(0) })])] });
+    expect(flat(g).map((r: any) => r.name)).toEqual(["P1", "again"]);
+  });
+  test("put aside, a thread goes back under its coordinator", () => {
+    const d = { projects: [project("1", [thread("m", "idle", { land: land(2) })])] };
+    const g = rows(d, (k) => (k.startsWith("th:") ? "handled" : "")); expect(g.review).toEqual([]); expect(g.quiet[0].kids.map((k: any) => k.name)).toEqual(["m"]);
+  });
+  test("work to review is put aside for this state of the branch only", () => {
+    const about = (head: string) => { let a = ""; rows({ projects: [project("1", [thread("m", "idle", { land: land(1, head) })])] }, (k, x) => { if (k.startsWith("th:")) a = x; return ""; }); return a; };
+    expect(about("aaa")).not.toBe(about("bbb"));
+  });
+});
+
+describe("as real sessions write it", () => {
+  test("the question without the word Claude Code puts before it", () => {
+    expect(rows({ jobs: [job("a", "blocked", 1, { needs: "answer: Pick a colour? (Red · Blue)" })] }).needs[0].text).toBe("Pick a colour? (Red · Blue)");
+    expect(rows({ projects: [project("1", [thread("q", "asking", { note: "answer: Which?" })])] }).needs[0].text).toBe("Which?");
+  });
+  test("a coordinator that asks in words is also reported as blocked: it still gets the reply box; one at a menu does not", () => {
+    const of = (last: string, phase: string) => { const r = rows({ projects: [project("1", [], { coordinator: { id: "c-1", state: "blocked", last } })], jobs: [job("c-1", "blocked", 1, { phase, needs: "answer: Red?" })] }).needs[0]; return [r.menuOnly, r.text]; };
+    expect(of("Checked.\nNEEDS YOU: red or blue?", "idle")).toEqual([false, "red or blue?"]); expect(of("NEEDS YOU: old", "waiting")).toEqual([true, "Red?"]); expect(of("Checked.", "idle")).toEqual([true, "Red?"]);
+  });
+  test("a menu's question without the step's header in front of it", () => {
+    expect(menuQuestion("Ask · Colour Pick a colour?", "answer: Pick a colour? (Red · Blue)")).toBe("Pick a colour?"); expect(menuQuestion("Do you want to proceed?", "claude needs your permission")).toBe("Do you want to proceed?"); expect(menuQuestion("", "Which?")).toBe("Which?");
+  });
+  test("a thread's session named after the project does not repeat its name", () => {
+    const n = (title: string) => rows({ projects: [project("1", [thread("q", "asking", { title })])] }).needs[0].name;
+    expect(n("P1 · checkout form")).toBe("checkout form"); expect(n("p1")).toBe("q"); expect(n("Other")).toBe("Other"); expect(n("")).toBe("q");
+  });
+});
+
+describe("later is for one question", () => {
+  const about = (d: any, start: string) => { let a: any; rows(d, (k, x) => { if (k.startsWith(start)) a = x; return ""; }); return a; };
+  test("a Codex thread has no text for its question: the time of its record tells the next one apart (reviewer's case)", () => {
+    const at = (mtime: any) => about({ projects: [project("1", [thread("x", "asking", { agent: "codex", id: undefined, codexId: "cx", note: "" })])], codex: [{ id: "cx", state: "blocked", mtime }] }, "th:");
+    expect(at(min(9))).toBe(at(min(9))); expect(at(min(9))).not.toBe(at(min(2))); expect(at(undefined)).toBeNull();      // nothing to go by: it cannot be put off
+  });
+  test("two menus that read the same are two questions; so are two reports with the same decision", () => {
+    const menu = (activityAt: number) => about({ jobs: [job("a", "blocked", 1, { needs: "Proceed?", phase: "waiting", activityAt })] }, "job:"); expect(menu(1000)).not.toBe(menu(2000)); expect(menu(1000)).toBe(menu(1000));
+    const rep = (n: number) => about({ projects: [project("1", [thread("m", "idle", { report: { n, at: 5, needs: ["Which?"] } })])] }, "th:"); expect(rep(1)).not.toBe(rep(2));
+    const rev = (when: number) => about({ projects: [project("1", [thread("m", "idle"), thread("r", "done", { report: { at: when, review: { of: "m", verdict: "PROBLEMS", first: "x" } } })])] }, "th:"); expect(rev(1)).not.toBe(rev(2));
+  });
+  test("a question in words stays put off although the record grows by a recap", () => {
+    const words = (saidAt: number, activityAt: number) => about({ jobs: [job("a", "blocked", 1, { needs: "Which?", phase: "idle", activityAt, saidAt })] }, "job:"); expect(words(1000, 1000)).toBe(words(1000, 2000));
+  });
+  test("the same sentence asked again is another question, for a session and for a coordinator (reviewer's case)", () => {
+    const words = (saidAt: number) => about({ jobs: [job("a", "blocked", 1, { needs: "May I go on?", phase: "idle", saidAt })] }, "job:"); expect(words(1000)).not.toBe(words(2000));
+    const co = (saidAt: number) => about({ projects: [project("1", [], { coordinator: { id: "c-1", state: "done", last: "NEEDS YOU: go on?" } })], jobs: [job("c-1", "done", 1, { saidAt })] }, "co:"); expect(co(1000)).not.toBe(co(2000)); expect(co(1000)).toBe(co(1000));
+  });
+});
+test("a menu is the same one only if everything it says is the same, in the same order (reviewer's case: options reordered)", () => {
+  const o = (n: number, label: string, desc = "", more = {}) => ({ n, label, desc, selected: false, checked: null, ...more }), m = (options: any[], more = {}) => menuSig({ title: "Which?", tabs: "", options, input: null, multiSelect: false, ...more }), was = m([o(1, "Red"), o(2, "Blue")]);
+  expect(m([o(2, "Red"), o(1, "Blue")])).not.toBe(was); expect(m([o(1, "Blue"), o(2, "Red")])).not.toBe(was); expect(m([o(1, "Red", "dark"), o(2, "Blue")])).not.toBe(was); expect(m([o(1, "Red"), o(2, "Blue")], { title: "Which one?" })).not.toBe(was);
+  expect(m([o(1, "Red"), o(2, "Blue", "", { selected: true })])).toBe(was);          // where the cursor is does not matter,
+  expect(m([o(1, "Red"), o(2, "Type something.")], { input: 2 })).toBe(m([o(1, "Red"), o(2, "half a sen")], { input: 2 }));      // nor what is in the text field
+});
+
+describe("reports", () => {
+  const rev = (o: any = {}, when = 5) => thread("review-m", "done", { report: { at: min(when), result: "", needs: [], unverified: [], review: { verdict: "PROBLEMS", of: "m", first: "It rejects valid codes.", ...o } } });
+  test("without a report, or with one that is not an object, everything goes by state", () => {
+    for (const report of [undefined, null, "text", 3]) expect(where(rows({ projects: [project("1", [thread("m", "idle", { report, land: land(1) })])] }), "P1/m")).toEqual(["review"]);
+    expect(reportOf({ report: { needs: "x", unverified: null, review: 7 } })).toEqual({ n: 0, at: 0, result: "", needs: [], unverified: [], verdict: "", of: "", finding: "" });
+  });
+  test("a thread with decisions for the user waits for the user, although its coordinator has said nothing", () => {
+    const d = (o: any) => ({ projects: [project("1", [thread("m", "idle", { land: land(1), report: { needs: ["Redirect or keep?", "Which date?"] }, ...o })])] });
+    const g = rows(d({})); expect(where(g, "P1/m")).toEqual(["needs"]); expect(g.needs[0].text).toBe("Redirect or keep? (+1)");
+    expect(where(rows(d({ state: "working" })), "P1/m")).toEqual([]);          // already at work on the answer: under its coordinator
+    expect(where(rows(d({ land: land(0) })), "P1/m")).toEqual(["needs"]);      // merged, but still with a question
+    expect(where(rows(d({ report: { needs: ["nothing"] } })), "P1/m")).toEqual(["review"]);
+  });
+  test("a review with problems is a row to review, before work that is fine, also where nothing is to merge", () => {
+    const g = rows({ projects: [project("1", [thread("fine", "idle", { land: land(1), at: min(500) }), thread("m", "idle"), rev()])] });
+    expect(g.review.map((r: any) => [r.name, r.kind, r.text])).toEqual([["m", "problems", "It rejects valid codes."], ["fine", "merge", "fine note"]]);
+  });
+  test("a review holds for the work it looked at: not after a new report; the latest one counts", () => {
+    const p = (m: any, ...r: any[]) => { const x = thread("m", "idle", m); return lastReview({ threads: [x, ...r] }, x)?.verdict; };
+    expect(p({}, rev())).toBe("PROBLEMS"); expect(p({ report: { at: min(9) } }, rev())).toBe("PROBLEMS"); expect(p({ report: { at: min(1) } }, rev())).toBeUndefined();
+    expect(p({}, rev({ verdict: "OK" }, 2), rev())).toBe("OK"); expect(p({}, rev({ verdict: "MAYBE" }))).toBeUndefined(); expect(p({}, rev({ of: "other" }))).toBeUndefined();
+  });
+  test("a Codex thread's row says its last line of output, where the listing has one", () => {
+    const g = (c: any) => rows({ projects: [project("1", [thread("x", "working", { agent: "codex", id: undefined, codexId: "cx", note: "" })])], codex: [{ id: "cx", state: "working", mtime: min(1), ...c }] }).working[0].kids[0].text;
+    expect(g({ last: "first\n14 of 22 cases\n" })).toBe("14 of 22 cases"); expect(g({})).toBe("");
+  });
+});
+
+test("whatever the mix: every session once, and the same rows by project as by state", () => {
+  const states = ["asking", "working", "idle", "starting", "done", "gone"]; let n = 7; const rnd = (k: number) => (n = (n * 1103515245 + 12345) % 2147483648) % k;
+  for (let round = 0; round < 200; round++) {
+    const projects = [0, 1, 2].map((i) => project(String(i), [...Array(rnd(6))].map((_, k) => thread(`t${i}${k}`, states[rnd(6)], { land: rnd(2) ? land(rnd(3)) : null, report: rnd(3) ? null : { at: min(rnd(90)), needs: rnd(2) ? ["?"] : [], ...(rnd(2) ? { review: { verdict: "PROBLEMS", of: `t${i}${rnd(6)}`, first: "x" } } : {}) } })), { paused: rnd(4) ? "" : "why", coordinator: { id: `c-${i}`, state: ["done", "working", "blocked", "gone"][rnd(4)], last: rnd(2) ? "NEEDS YOU: x" : "ok" } }));
+    const jobs = [...projects.flatMap((p) => [job(p.coordinator.id, "done", rnd(99)), ...p.threads.map((x: any) => job(x.id, ["blocked", "working", "done"][rnd(3)], rnd(99)))]), ...[...Array(rnd(5))].map((_, k) => job(`s${k}`, ["blocked", "working", "done"][rnd(3)], rnd(99)))];
+    const g = rows({ projects, jobs }, () => ["", "", "handled", "later", "sent"][rnd(5)]), all = flat(g), keys = all.map((r: any) => r.key), ids = all.map((r: any) => r.id);
+    expect(new Set(keys).size).toBe(keys.length); expect(new Set(ids).size).toBe(ids.length);
+    for (const p of projects) expect(ids).toContain(p.coordinator.id);         // a project never disappears
+    expect(byProject(g).flatMap((x: any) => x.rows.map((r: any) => r.key)).sort()).toEqual([...keys].sort());
+  }
+});
+test("by project: its coordinator first; projects that need you before the others; sessions of no project last", () => {
+  const g = rows({ projects: [project("quiet", []), project("run", [thread("r", "working")]), project("asks", [thread("q", "asking")]), project("merge", [thread("m", "idle", { land: land(1) })])], jobs: [job("solo", "blocked", 1)] });
+  expect(byProject(g).map((x: any) => x.p?.id || "-")).toEqual(["asks", "merge", "run", "quiet", "-"]); 
+  const first = (paused: string) => byProject(rows({ projects: [project("1", [thread("q", "asking"), thread("w", "working")], { paused })] }))[0].rows[0].who; expect(first("")).toBe("coordinator"); expect(first("budget")).toBe("coordinator");
+});
+test("later: an hour, this evening while it is still ahead, tomorrow at eight", () => {
+  const at = (s: string) => laterTimes(Date.parse(s)).map(([k, x]: any) => `${k} ${new Date(x).getDate()} ${new Date(x).getHours()}`);
+  expect(at("2027-01-12T10:00:00")).toEqual(["1 hour 12 11", "this evening 12 18", "tomorrow morning 13 8"]); expect(at("2027-01-31T19:30:00")).toEqual(["1 hour 31 20", "tomorrow morning 1 8"]);
+});
+test("a machine needs a look: offline, disk nearly full, a login gone", () => {
+  const ok = { online: true, machine: { health: { disk: { low: false } } }, accounts: [{ loggedIn: true, loginExpiresAt: "2027-02-01" }] };
+  expect(machineTrouble(ok, T)).toBe(false); expect(machineTrouble({ ...ok, online: false }, T)).toBe(true); expect(machineTrouble({ ...ok, machine: { health: { disk: { low: true } } } }, T)).toBe(true);
+  expect(machineTrouble({ ...ok, accounts: [{ loggedIn: false }] }, T)).toBe(true); expect(machineTrouble({ ...ok, accounts: [{ loggedIn: true, loginExpiresAt: "2027-01-01" }] }, T)).toBe(true);
+});
