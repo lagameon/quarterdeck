@@ -162,11 +162,11 @@ SEARCH = _pj("5ea2c4", "Search rewrite", f"{H}/code/search", "c0de0002", "`ranki
         overlap=[{"with": "indexer", "n": 2, "files": ["src/query/score.ts", "src/query/types.ts"]}]),
     _th("synonyms", "5e010002", "asking", "The synonym list has no licence. How should I go on?", 7),
     _th("indexer", "5e010003", "working", "rebuilding the index: 61%", 34, land=_wt("indexer", "search", 1, "3 files changed, 64 insertions(+), 12 deletions(-)", "19fe002", []))] + _done("benchmarks", "tokenizer", "stop-words", "api-draft", "query-parser"), 12_700_000)
-STORE = _pj("570123", "Storefront redesign", f"{H}/code/shop-web", "c0de0003", "The review of `checkout-form` found two problems; I will pass them on as soon as the project runs again. `product-page` has finished its first half.", [
+STORE = _pj("570123", "Storefront redesign", f"{H}/code/shop-web", "c0de0003", "The review of `checkout-form` found two problems; I will pass them on as soon as the project runs again. `product-page` finishes the step it is in and then waits.", [
     # `review` is what the page needs from the server and does not get yet: the last review of this thread's work
-    _th("checkout-form", "5f010001", "idle", "address form split into steps; 9 tests pass", 95, land=_wt("checkout-form", "shop-web", 3, "9 files changed, 340 insertions(+), 121 deletions(-)", "e02b7d1", []),
+    _th("checkout-form", "5f010001", "idle", "The address form is split into three steps", 95, overlap=[{"with": "product-page", "n": 2, "files": ["src/components/Field.tsx", "src/styles/forms.css"]}], land=_wt("checkout-form", "shop-web", 3, "9 files changed, 340 insertions(+), 121 deletions(-)", "e02b7d1", []),
         review={"by": "review-checkout-form", "result": "PROBLEMS", "head": "e02b7d1", "text": "The postcode check rejects valid Irish codes, and the test for it asserts nothing."}),
-    _th("product-page", "5f010002", "idle", "gallery done; the size table is next", 130),
+    _th("product-page", "5f010002", "working", "size table: finishing the step it is in", 26, land=_wt("product-page", "shop-web", 2, "4 files changed, 96 insertions(+), 20 deletions(-)", "b1180fe", [])),
     _th("review-checkout-form", "", "done", "", 80, agent="codex", codexId="01a2b3c4-0000-7000-8000-00000000ec4e")] + _done("colours", "header"), 20_100_000, paused="today's budget is used up (20.1M of 20.0M tokens)", dailyTokens=20_000_000)
 DOCS = _pj("d0c5d0", "Docs site", f"{H}/code/docs", "c0de0004", "Everything asked for is merged: the new navigation, the search box and the API pages. Nothing is running.", [_th("api-pages", "d0010001", "idle", "42 pages generated; merged", 900, land={**_wt("api-pages", "docs", 0, "", "aa31f09", [])})] + _done("navigation", "search-box", "dead-links", "dark-mode"), 0)
 def _members(ps, st):
@@ -185,6 +185,21 @@ HOME_STATS = {**STATS, "quota": QUOTA}
 HOME = copy.deepcopy(SESSIONS)
 HOME["projects"] = [_release, SEARCH, STORE, DOCS]
 HOME["jobs"] += [IMPORT] + _members(HOME["projects"], {"c0de0002": 7, "c0de0003": 70, "c0de0004": 900})
+next(j for j in HOME["jobs"] if j["id"] == "a41c07e2")["needs"] = MENU["title"]
+def _more(id, name, detail, repo, mins, state="done"): return job(id, name, state, detail, f"{H}/code/{repo}", mins, phase="working" if state == "working" else "idle", tempo="active" if state == "working" else "idle", output=detail if state == "done" else None)
+HOME["jobs"] += [_more("ab010001", "invoice template", "comparing the PDF with last month's", "crm-tools", 4, "working"), _more("ab010002", "image sizes", "converting 1,140 of 2,300 product photos", "shop-web", 2, "working"), _more("ab010003", "log rotation", "testing on a copy of last week's logs", "ops", 11, "working"),
+    _more("ab020001", "newsletter archive", "all 64 issues have a page now", "site", 55), _more("ab020002", "price rounding", "rounding now happens once, at the end; 7 tests", "shop-api", 130), _more("ab020003", "cookie banner", "text and both buttons replaced", "site", 200), _more("ab020004", "backup check", "last night's backup restores cleanly", "ops", 260),
+    _more("ab020005", "translate FAQ", "German and French drafts are in docs/faq", "docs", 380), _more("ab020006", "font licence", "the licence covers web use; note in LICENSES.md", "site", 500), _more("ab020007", "slow report", "one missing index; the report takes 2 s instead of 40", "crm-tools", 700), _more("ab020008", "old branches", "31 merged branches listed, none deleted", "shop-api", 1100)]
+# what each session said last (the page reads it from the conversation's stream); any other session has nothing to show
+def _said_last(text): return [ev("assistant", 900, 3, text=text)]
+HOME_CHATS = {
+    "a41c07e2": _said_last("The duplicate is fixed and covered by three tests.\n\nOne decision is yours: the retry policy. Stripe gives up on an event after its own schedule, but **our** worker marks a job failed after 3 attempts, one second apart. Twice last month that was shorter than a deploy, and 11 paid orders had to be repaired by hand."),
+    "1a9047c3": _said_last("The import script is ready and the dry run is clean: 8,412 customers, 214 of them without a country. 190 of those have a German phone number, the rest have none."),
+    "5e010002": _said_last("The word list I was going to use comes without a licence, so we should not ship it. The query log of the last year has about 5,200 terms people actually type, which is enough to build a list of our own."),
+    "5f010001": _said_last("The address form is split into three steps: address, delivery, payment. Each step checks its own fields, and going back keeps what was typed. Nine tests pass."),
+    "5e010001": _said_last("Results are now ranked by exact match first, then by freshness. 18 tests pass."),
+    "7e5d0001": _said_last("The duplicate is fixed and covered by three tests. Committed as 4c1e9aa on worktree-webhooks."),
+}
 HOME["marks"]["handled"] = {":0b5e55ed": NOW + 1}
 HOME_FLEET = copy.deepcopy(FLEET)
 HOME_FLEET["nodes"][0]["data"]["machine"]["health"]["disk"].update({"freePct": 6.1, "freeGB": 56.7, "low": True})

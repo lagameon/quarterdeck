@@ -2,7 +2,7 @@
 """Regenerate the README screenshots and the demo GIF.
 
     python3 scripts/demo/shots.py            (needs: bun, playwright for Python + Chrome, Pillow)
-    python3 scripts/demo/shots.py --home     only the pictures of the new home page (docs/img/home-new-*.png)
+    python3 scripts/demo/shots.py --home     only the pictures of the new home page (docs/img/home2-*.png)
 
 Starts a throw-away Quarterdeck on a spare port with an empty config, opens it in a headless browser and answers
 EVERY API call and live connection from scripts/demo/fixtures.py — the pictures can never contain a real session.
@@ -43,6 +43,7 @@ def wire(page, state):
     page.route("**/api/**", api)
     def tail(ws):
         chat = F.COORD_CHAT if "c0de0001" in ws.url else F.CHAT          # the coordinator's conversation; any other session shows the webhook fix
+        if "chats" in state: chat = next((c for k, c in state["chats"].items() if k in ws.url), F.COORD_CHAT if "c0de0001" in ws.url else [])
         ws.send(json.dumps({"t": "events", "evs": chat if not state.get("short") else chat[:1], "initial": True, "truncated": False}))
         if state.get("menu") and "c0de0001" not in ws.url: ws.send(json.dumps({"t": "menu", "menu": F.MENU}))
         state["tail"] = ws
@@ -57,21 +58,25 @@ def page_for(browser, w, h, scale, state, **kw):
     ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, service_workers="block", **kw)
     pg = ctx.new_page(); wire(pg, state); return ctx, pg
 
+def home_state(quiet=False):
+    d, f = (F.QUIET, F.QUIET_FLEET) if quiet else (F.HOME, F.HOME_FLEET)
+    return {"api": {"/api/sessions": d, "/api/fleet": f, "/api/stats": F.HOME_STATS}, "prompts": {} if quiet else dict(F.HOME_PROMPTS), "chats": F.HOME_CHATS}
+
 def home_shots(b):
-    busy = {"api": {"/api/sessions": F.HOME, "/api/fleet": F.HOME_FLEET, "/api/stats": F.HOME_STATS}, "prompts": F.HOME_PROMPTS}
-    quiet = {"api": {"/api/sessions": F.QUIET, "/api/fleet": F.QUIET_FLEET, "/api/stats": F.HOME_STATS}, "prompts": {}}
+    row = lambda key: lambda pg: pg.locator(f'#sideList [data-k="{key}"]').click()
+    pay, bad = row("job:/a41c07e2"), row("th:/570123/checkout-form")
+    plan = [("desktop-needs", True, False, pay), ("desktop-review", True, False, bad), ("desktop-quiet", True, True, None), ("desktop-by-project", True, False, lambda pg: (pay(pg), pg.keyboard.press("g"))),
+            ("phone-list", False, False, None), ("phone-question", False, False, pay), ("phone-review", False, False, bad), ("phone-quiet", False, True, None)]
     errors, open_ = [], []
-    def load(name, w, h, scale, state, view="", scroll=False):
-        ctx, pg = page_for(b, w, h, scale, state, has_touch=w < 900); pg.on("pageerror", lambda e: errors.append(f"{name}: {e}"))
-        pg.goto(f"{BASE}/#/{view}" if view else BASE); open_.append((name, ctx, pg, scroll))
-    load("desktop-waiting", 1440, 900, 2, busy); load("desktop-waiting-2", 1440, 900, 2, busy, scroll=True); load("phone-waiting-2", 390, 844, 3, busy, scroll=True)      # the rest of the list: paused, reviewed, to merge
-    load("desktop-quiet", 1440, 900, 2, quiet); load("desktop-usage", 1440, 900, 2, busy, "usage")
-    for name, view in (("waiting", ""), ("projects", "projects"), ("all", "all"), ("usage", "usage")): load(f"phone-{name}", 390, 844, 3, busy, view)
-    open_[-1][2].wait_for_timeout(2500)                          # all pages settle together: one wait, not seven
-    for name, ctx, pg, scroll in open_:
-        if scroll: pg.evaluate("document.querySelector('.wrow.paused').scrollIntoView()"); pg.wait_for_timeout(200)
-        if not pg.evaluate("document.querySelector('#dash')?.innerText.trim().length > 40"): raise SystemExit(f"{name}: the page is empty (did `bun install` run in this checkout?)")
-        pg.screenshot(path=str(OUT / f"home-new-{name}.png")); ctx.close()
+    for name, desk, quiet, act in plan:
+        ctx, pg = page_for(b, 1440 if desk else 390, 900 if desk else 844, 2 if desk else 3, home_state(quiet), has_touch=not desk); pg.on("pageerror", lambda e, n=name: errors.append(f"{n}: {e}"))
+        pg.goto(BASE); open_.append((name, ctx, pg, act))
+    open_[-1][2].wait_for_timeout(1800)                          # all pages settle together: one wait, not eight
+    for name, ctx, pg, act in open_:
+        if not pg.locator("#sideList .lr").count(): raise SystemExit(f"{name}: the list is empty (did `bun install` run in this checkout?) {errors}")
+        if act: act(pg)
+    open_[-1][2].wait_for_timeout(1200)
+    for name, ctx, pg, act in open_: pg.screenshot(path=str(OUT / f"home2-{name}.png")); ctx.close()
     if errors: raise SystemExit("page errors:\n" + "\n".join(errors))
 
 def main():

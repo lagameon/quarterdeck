@@ -5,7 +5,7 @@ import { marked } from "/vendor/marked.mjs";
 import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { parseNotice, parseQdOps, parseReport } from "/pjtext.js";
-import { badReview, machineLight, needsYou, plain, projectMembers, quotaBars, threadLook, waitingItems } from "/home.js";
+import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, needsYou, plain } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -114,10 +114,10 @@ window.QD = {
   hideJob: (fn) => plug.hide.push(fn), jobs: () => data.jobs, jobState: (j) => jobState(j), current: () => cur,
   rerender: () => { const v = route().view; if (isHome(v)) renderDash(); else if (plug.pages[v]) renderPage(v); else { if ($("#meta")) $("#meta")._sig = ""; refreshMeta(); } },
 };
-const HOME_VIEWS = ["list", "proj", "projects", "all", "usage"];   // the dashboard: whole, narrowed to one project, a phone's four places, the usage page
+const HOME_VIEWS = ["list", "proj", "usage"];   // the list (with what is selected in it), one project, the usage page
 const isHome = (v) => HOME_VIEWS.includes(v);
 const isDashView = (v) => isHome(v) || !!plug.pages[v];
-// The home page was rearranged (what waits, what runs, what finished). The earlier one stays behind a switch kept on this device.
+// The home page and the sidebar became one list. The earlier ones stay behind a switch kept on this device.
 const newHome = () => store.get("home") !== "old";
 const refreshPlugins = () => Promise.all(plug.refresh.map((f) => Promise.resolve().then(f).catch((e) => console.warn(e))));
 // Language: this device's own choice (the switch at the bottom of the dashboard), else the server's "lang" setting.
@@ -213,7 +213,7 @@ async function pollPaint() {
     if (isHome(v)) { renderDash(); Promise.all([refreshPlugins(), loadStats()]).then(() => isHome(route().view) && renderDash()); }
     else if (plug.pages[v]) { await refreshPlugins(); renderPage(v); } else refreshMeta();
     renderSide();
-    const blocked = listedJobs().filter(isBlocked).length + data.tmux.filter(tmuxNeeds).length;
+    const blocked = newHome() ? listNow().needs.length : listedJobs().filter(isBlocked).length + data.tmux.filter(tmuxNeeds).length;
     const title = blocked ? `(${blocked}) Quarterdeck` : "Quarterdeck"; if (document.title !== title) document.title = title;
     const off = (fleet.nodes || []).filter((n) => !n.online).length; $("#home").title = off ? `${off} machine(s) offline` : "";
     const sw = $("#swBtn"); const swText = blocked ? `⚑ ${blocked}` : "☰"; if (sw.textContent !== swText) sw.textContent = swText; sw.classList.toggle("warn", !!blocked);
@@ -688,12 +688,11 @@ function finishedSection(all, bare) {
 }
 function renderSide() {
   const side = $("#side"); if (side.hidden) return;
+  if (newHome()) return renderList();
   const q = $("#sideFilter").value.trim(); const here = location.hash;
   const inPjHref = new Set((data.projects || []).flatMap((r) => [r.coordinator ? hrefOf("job", r.coordinator.id, r.home) : "", ...r.threads.map((x) => threadHref(x))]));
   const items = allItems().filter((i) => match(i, q)).filter((i) => !inPjHref.has(i.href) || i.group === "Needs you" || i.group === "Pinned"); const fin = items.filter((i) => i.group === "Finished");
-  // New home page: the sidebar is for getting around. What waits is one line that leads home (on the home page the list itself is beside it).
-  const nh = newHome(), v = route().view, nWait = nh ? waitingNow().length : 0;
-  let html = nh ? `<a class="snav ${v === "list" ? "on" : ""} ${nWait ? "warn" : ""}" href="#">⚑ ${t("Waiting for you")}<span class="sgc">${nWait}</span></a><a class="snav ${v === "usage" ? "on" : ""}" href="#/usage">▥ ${t("Usage")}</a>` : "", group = "";
+  let html = "", group = "";
   // sessions of a coordinated project are listed under their project (and still under "Needs you" when they do)
   const pjs = (data.projects || []);
   const pjHtml = () => pjs.map((r) => {
@@ -708,14 +707,13 @@ function renderSide() {
   }).join("");
   let pjDone = !pjs.length;
   for (const it of items) {
-    if (nh && isHome(v) && it.group === "Needs you") continue;
     if (!pjDone && it.group !== "Pinned" && it.group !== "Needs you") { const h = pjHtml(); if (h) html += `<div class="sg">${t("Projects")}</div>` + h; pjDone = true; group = ""; }
 
     if (it.group === "Finished") {
       if (group === "Finished") continue; group = "Finished";
       fin.sort((a, b) => (Date.parse(b.age) || 0) - (Date.parse(a.age) || 0));
       html += `<div class="sg">${t("Finished")}<span class="sgc">${fin.length}</span></div>` + groupByProject(fin, (x) => Date.parse(x.age) || 0).map((g, i) =>
-        `<details class="sgrp" data-g="${esc(g.k)}" ${q || (nh ? store.get(`grp:${g.k}`) === "1" : grpOpen(g.k, i)) || g.items.some((x) => x.href === here) ? "open" : ""}><summary><span class="sgn">${esc(projName(g.cwd))}</span><a class="gopen" href="${projHref(g.cwd, g.node)}" title="${t("Open this project")}">↗</a>${multiHost() ? `<span class="hn">${esc(hostLabel(g.node))}</span>` : ""}<span class="sgc">${g.items.length}</span></summary>` +
+        `<details class="sgrp" data-g="${esc(g.k)}" ${q || grpOpen(g.k, i) || g.items.some((x) => x.href === here) ? "open" : ""}><summary><span class="sgn">${esc(projName(g.cwd))}</span><a class="gopen" href="${projHref(g.cwd, g.node)}" title="${t("Open this project")}">↗</a>${multiHost() ? `<span class="hn">${esc(hostLabel(g.node))}</span>` : ""}<span class="sgc">${g.items.length}</span></summary>` +
         g.items.map((x) => itemHtml({ ...x, node: undefined }, x.href === here ? "on" : "")).join("") + `</details>`).join("");
       continue;
     }
@@ -787,13 +785,13 @@ let stats = null;
 async function loadStats() { try { stats = await api("/api/stats?days=14"); } catch (e) { console.warn(e); } }
 function dashSkeleton() {
   if ($("#overview")) return;
-  $("#dash").innerHTML = `<div id="homeA" hidden><div id="hnLine"></div><div id="hnCols"><div id="hnWait"></div><div id="hnSide"><div id="hnProj"></div><div id="hnRun"></div></div></div></div><div id="pjStrip" hidden></div><div id="dashTop" hidden></div><div id="pluginTop"></div><div id="homeB" hidden></div><div id="overview"></div><div id="dashBody"></div><div id="pluginPage" hidden></div>`;
+  $("#dash").innerHTML = `<div id="homeA" hidden></div><div id="pjStrip" hidden></div><div id="dashTop" hidden></div><div id="pluginTop"></div><div id="overview"></div><div id="dashBody"></div><div id="pluginPage" hidden></div>`;
 }
 // Dashboard vs. a plug-in's own page share #dash: show one set of blocks, hide the other.
 function dashMode(page) {
   dashSkeleton();
   for (const id of ["#pluginTop", "#overview", "#dashBody"]) $(id).hidden = !!page;
-  if (page) for (const id of ["#pjStrip", "#homeA", "#homeB"]) $(id).hidden = true;
+  if (page) for (const id of ["#pjStrip", "#homeA"]) $(id).hidden = true;
   if (page) $("#dashTop").hidden = true;
   $("#pluginPage").hidden = !page;
 }
@@ -967,10 +965,10 @@ async function updateClaude(node, label, btn) {
 }
 const offlineHints = () => (fleet.nodes || []).filter((n) => !n.online).map((n) => `<div class="hint warn">⚠ ${t("{m} is offline", { m: `<b>${esc(n.label)}</b>` })}${n.lastOk ? t(" (last seen {t} ago)", { t: ago(n.lastOk) }) : ""}${t(": its sessions are shown as they were, and actions on them wait until it is back.")}${n.error ? `<br><small>${esc(n.error)}</small>` : ""}</div>`).join("");
 function renderDash() {
-  dashMode(false); renderPluginTops(); renderBar();
+  dashMode(false); renderPluginTops();
   if (route().view === "usage") return renderUsage();
-  if (newHome() && !projNow()) return renderHome();
-  $("#homeA").hidden = $("#homeB").hidden = true; clearHome(); renderOverview();
+  if (newHome() && !projNow()) return renderPane();
+  $("#homeA").hidden = true; $("#dashBody")._html = ""; renderOverview();
   const pj = projNow(), mine = inProj(pj);
   if (pj) { $("#pluginTop").hidden = true; $("#overview").hidden = true; loadProjMem(pj); }
   renderPjStrip(!pj);
@@ -987,7 +985,7 @@ function renderDash() {
   // What needs you and what is running: left column on wide screens, the very top on phones.
   const cx = cxAll.filter(unp), tmuxShown = data.tmux.filter((s) => !cxLinked(s)).filter(mine);
   const running = [...working, ...cx.filter((c) => cxState(c) === "working")];
-  const projHead = pj ? `<div class="projhead"><a class="pback" href="${newHome() && !sideOn() ? "#/projects" : "#"}">‹ ${t("All projects")}</a><div class="prow"><h1>${esc(pjRec(pj)?.name || projName(pj.cwd))}</h1>${hostChip(pj.node)}<span class="ppath">${esc(short(pj.cwd))}</span><span class="spacer"></span>` +
+  const projHead = pj ? `<div class="projhead"><a class="pback" href="#">‹ ${t("All projects")}</a><div class="prow"><h1>${esc(pjRec(pj)?.name || projName(pj.cwd))}</h1>${hostChip(pj.node)}<span class="ppath">${esc(short(pj.cwd))}</span><span class="spacer"></span>` +
     `<button id="projNew" class="primary">＋ ${t("New session here")}</button></div>${projMem.key === `${pj.node}|${pj.cwd}` ? projMem.html : ""}${coordBlock(pj)}${working.length ? `<div class="pstop"><button id="projStop" class="mini">${t("Stop the {n} running sessions of this project", { n: working.length })}</button></div>` : ""}</div>` : "";
   const pinnedHtml = (pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "");
   const top = pinnedHtml + section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
@@ -1035,7 +1033,7 @@ async function projectOp(rec, op, extra = {}) { try { const r = await api(nb(rec
 function wireWork(root, recOf) {
   // "Changes": what merging this thread would bring in, opened under its row
   root.querySelectorAll("[data-diff]").forEach((b) => (b.onclick = async () => {
-    const row = b.closest(".trow, .wrow"), next = row.nextElementSibling;
+    const row = b.closest(".trow, .dact"), next = row.nextElementSibling;
     if (next?.classList.contains("tdiff")) { next.remove(); pjDiffOpen.delete(b.dataset.diff); return; }
     const box = document.createElement("div"); box.className = "tdiff"; box.innerHTML = `<div class="empty">${t("loading…")}</div>`; row.after(box); pjDiffOpen.add(b.dataset.diff);
     const had = pjDiffCache.get(b.dataset.diff); if (had) box.innerHTML = had.html;          // a redraw of the page must not blank what is being read
@@ -1063,149 +1061,212 @@ function wireCards(root) {
   all("[data-cxu]", (b) => (b.onclick = () => updateCodex(b.dataset.cxu, b.dataset.label, b.dataset.how, b)));
   all("[data-quiet]", (a) => (a.onclick = async (e) => { e.preventDefault(); try { data.notifyPrefs = await api("/api/notify-prefs", { quiet: a.dataset.quiet }); renderDash(); } catch (err) { toast(err.message); } }));
   all("[data-lang]", (a) => (a.onclick = (e) => { e.preventDefault(); store.set("lang", a.dataset.lang); location.reload(); }));
-  all("[data-home]", (a) => (a.onclick = (e) => { e.preventDefault(); store.set("home", a.dataset.home); location.hash = ""; $("#dash").scrollTop = 0; renderDash(); renderSide(); }));
+  all("[data-home]", (a) => (a.onclick = (e) => { e.preventDefault(); store.set("home", a.dataset.home); location.hash = ""; go(); }));
 }
 
-// ───────────── home page: what waits for me, what is running, what finished lately ─────────────
-// A wide screen shows all of it; a phone shows one place at a time, chosen with the bar at the bottom.
-// Which items wait and in which order is decided in home.js; the actions are the ones used elsewhere on the page.
-const hn = { menus: new Map(), drafts: new Map(), sent: new Map(), busy: false };
-const homePlace = () => (sideOn() ? "home" : { list: "wait", projects: "projects", all: "all" }[route().view] || "wait");
-const waitingNow = () => waitingItems(data, { jobs: listedJobs(), jobState, cxState, cxTmux, cxLinked, tmuxNeeds, needsText })
-  .filter((it) => !(hn.sent.get(it.key) > Date.now() - 20_000));                             // just answered: gone at once, back if it still waits
-const askTarget = (it) => (it.who === "session" ? { id: it.job.id, node: it.job.node || "" } : (it.who === "thread" && it.x.agent === "claude") || it.who === "coordinator" ? { id: it.id, node: it.node } : null);
-const BLOCKS = ["#hnLine", "#hnWait", "#hnProj", "#hnRun", "#homeB"];
-const clearHome = () => BLOCKS.forEach((k) => { const e = $(k); if (e?._html) { e.innerHTML = ""; e._html = ""; } });
+// ───────────── the one list, and beside it whatever is selected ─────────────
+// Left: every session and project in exactly one row (home.js decides which group). Right on a wide screen, or in a
+// sheet from the bottom on a phone: the selected row, with what can be done about it. In a conversation the list stays.
+const hn = { sel: null, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), open: new Set(), later: false, undo: null, undoTimer: 0, asking: false };
+const byPj = () => store.get("listBy") === "project";
+const snoozes = () => { try { return JSON.parse(store.get("later") || "{}"); } catch { return {}; } };
+const setSnooze = (key, v) => { const s = snoozes(); if (v) s[key] = v; else delete s[key]; for (const k of Object.keys(s)) if (s[k].until < Date.now()) delete s[k]; store.set("later", JSON.stringify(s)); };
+function aside(key, about, s) {
+  if (hn.held.has(key) || hn.sent.get(key) > Date.now() - 20_000) return "sent";       // just answered: gone at once, back if it still waits
+  const z = snoozes()[key]; if (z && z.until > Date.now() && z.about === about) return "later";   // a new question comes back at once
+  return s && isHandled(s) ? "handled" : "";
+}
+const listNow = () => listRows(data, { jobs: listedJobs(), jobState, cxState, cxTmux, cxLinked, tmuxNeeds, needsText, outText, aside });
+const rowOf = (key, g = listNow()) => flat(g).find((r) => r.key === key);
+const convHref = (r) => (r.who === "session" ? hrefOf("job", r.id, r.node) : r.who === "codex" ? hrefOf("cx", r.id, r.node) : r.who === "tmux" ? hrefOf("tmux", r.id, r.node) : r.who === "coordinator" ? (r.id ? hrefOf("job", r.id, r.node) : projHref(r.p.roots[0].cwd, r.p.roots[0].node)) : threadHref(r.x));
+const pressable = (r) => (r.who === "session" || r.who === "coordinator" || (r.who === "thread" && r.x.agent === "claude")) && !!r.id;   // its questions can be answered from here
+const markable = (r) => (r.job ? r.job : r.cx);
+const canHandle = (r) => r.kind !== "work" && r.kind !== "paused" && !!markable(r) && !(r.who === "coordinator" && r.kind === "rest");
+const canLater = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
+const hot = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
+const lookOf = (r) => ({ ask: "needs", paused: "needs", problems: "bad", merge: "review", work: "working", rest: "quiet" })[r.kind];
+const rowTitle = (r, inPj) => (r.who === "thread" ? (inPj || !hot(r) ? r.name : `${r.p.name} › ${r.name}`) : r.who === "coordinator" && inPj ? t("Coordinator") : r.name);
+const rowText = (r) => (r.aside === "later" ? t("back at {t}", { t: clock(snoozes()[r.key]?.until) }) : r.kind === "paused" ? `${t("Paused")}: ${t(r.text)}` : r.kind === "problems" ? `${t("review: problems")} — ${r.text}` : r.kind === "merge" && lastReview(r.x)?.result === "OK" ? `${t("review: OK")} — ${r.text}` : r.text);
+const clock = (x) => (x ? new Date(x).toLocaleString([], new Date(x).toDateString() === new Date().toDateString() ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "");
+function rowHtml(r, o = {}) {
+  const on = o.here ? convHref(r) === o.here : r.key === hn.sel, k = r.kids?.length, open = hn.open.has(r.key);
+  return `<div class="lr ${lookOf(r)} ${on ? "sel" : ""} ${o.kid ? "kid" : ""}" data-k="${esc(r.key)}"><i class="ld"></i><b>${esc(rowTitle(r, o.inPj))}</b><span>${esc(plain(rowText(r)).slice(0, 220))}</span>${k ? `<button class="lk" data-kids title="${t("Its threads")}">${open ? "−" : "+"}${t(k === 1 ? "1 thread" : "{n} threads", { n: k })}</button>` : ""}<em>${r.kind === "ask" && r.at ? t("waiting {t}", { t: ago(r.at) }) : r.kind === "paused" ? "" : r.at ? ago(r.at) : ""}</em></div>` +
+    (k && open ? r.kids.map((x) => rowHtml(x, { ...o, kid: true })).join("") : "");
+}
+function renderList() {
+  const g = listNow(), n = counts(g), q = $("#sideFilter").value.trim().toLowerCase(), here = isDashView(route().view) ? "" : location.hash;
+  if (!here) settle(g);
+  const hit = (r) => !q || `${rowTitle(r)} ${r.p?.name || ""} ${rowText(r)} ${hostLabel(r.node)}`.toLowerCase().includes(q), o = { here };
+  const ms = [{ online: true, machine: data.machine, accounts: data.accounts }, ...(fleet.nodes || []).map((x) => ({ online: x.online, machine: x.data?.machine, accounts: x.data?.accounts }))];
+  setBlock($("#listHead"), `<span class="lc"><b class="${n.needs ? "needs" : ""}">${t("{n} need you", { n: n.needs })}</b> · <b class="${n.review ? "review" : ""}">${t("{n} to review", { n: n.review })}</b> · ${t("{n} working", { n: n.working })}</span><a class="lu ${route().view === "usage" ? "on" : ""}" href="#/usage">${t("Usage")}${ms.some((m) => machineTrouble(m)) || data.push?.lost ? `<i title="${t("A machine needs a look")}"></i>` : ""}</a><button class="ln" data-new title="${t("New session (Alt+N)")}">＋</button>`, (el) => { el.querySelector("[data-new]").onclick = openNew; });
+  $("#grpBtn").textContent = t(byPj() ? "By project" : "By state"); $("#grpBtn").title = t("Group the list by project or by state (G)");
+  let html = "";
+  const fold = (rows, key, label, max, oo) => { const show = q || hn.open.has(key) ? rows : rows.filter((r, i) => i < max || isPinned(markable(r) || {}) || r.key === hn.sel), more = rows.length - show.length;
+    return show.map((r) => rowHtml(r, oo)).join("") + (more ? `<button class="lm" data-fold="${key}">… ${t("{n} more", { n: more })}</button>` : hn.open.has(key) && rows.length > max ? `<button class="lm" data-fold="${key}">${t("show fewer")}</button>` : ""); };
+  if (q) html = flat(g).filter(hit).map((r) => rowHtml({ ...r, kids: [] }, o)).join("") + searchMore(q);
+  else if (byPj()) html = byProject(g).map((x) => `<div class="lg">${x.p ? `<a href="${projHref(x.p.roots[0].cwd, x.p.roots[0].node)}">${esc(x.p.name)}</a>${x.p.paused ? ` ⏸` : ""}` : t("No project")}</div>` + (x.p ? x.rows.map((r) => rowHtml(r, { ...o, inPj: true })).join("") : fold(x.rows, "solo", "", x.rows.filter((r) => r.kind !== "rest").length, o))).join("");
+  else html = [["needs", "Needs you"], ["review", "To review"], ["working", "Working"]].map(([k, label]) => (g[k].length ? `<div class="lg ${k}">${t(label)}</div>${g[k].map((r) => rowHtml(r, o)).join("")}` : "")).join("") + (g.quiet.length ? `<div class="lg">${t("Quiet")}</div>${fold(g.quiet, "quiet", "", 2, o)}` : "");
+  const calm = !sideOn() && !n.needs && !n.review && !q ? `<div class="lcalm"><b>${t("Nothing is waiting for you")}</b></div>` : "";
+  const el = $("#sideList"), y = el.scrollTop; setBlock(el, calm + (html || `<div class="empty lm">${t("none")}</div>`)); el.scrollTop = y;
+  $("#listHelp").hidden = !wide() || store.get("listHelp") === "0";
+}
+// Conversations to resume and terminals are not work in progress: they turn up when searched for.
+const searchMore = (q) => { const xs = allItems().filter((i) => (i.group === "Interactive" || i.group === "tmux" || i.group === "Handled") && match(i, q)).slice(0, 30); return xs.length ? `<div class="lg">${t("Earlier sessions, terminals")}</div>${xs.map((i) => `<a class="lr quiet" href="${i.href}"><i class="ld"></i><b>${esc(i.name)}</b><span>${esc(i.sub)}</span><em>${ago(i.age)}</em></a>`).join("")}` : ""; };
 // Replaces a block only when it changed, and keeps a half-typed reply and the cursor in it.
 function setBlock(el, html, wire) {
   if (el._html === html) return; el._html = html;
-  const f = el.contains(document.activeElement) && document.activeElement.matches(".wreply input") ? { k: document.activeElement.closest("[data-k]").dataset.k, a: document.activeElement.selectionStart } : null;
+  const f = el.contains(document.activeElement) && document.activeElement.matches(".dreply textarea") ? document.activeElement.selectionStart : null;
   el.innerHTML = html; wire?.(el);
-  if (f) { const i = el.querySelector(`[data-k="${CSS.escape(f.k)}"] .wreply input`); if (i) { i.focus(); try { i.setSelectionRange(f.a, f.a); } catch {} } }
+  if (f !== null) { const i = el.querySelector(".dreply textarea"); if (i) { i.focus(); try { i.setSelectionRange(f, f); } catch {} } }
 }
-function lineHtml() {
-  const ms = [{ label: hostLabel(""), online: true, machine: data.machine, accounts: data.accounts }, ...(fleet.nodes || []).map((n) => ({ label: n.label, online: n.online, machine: n.data?.machine, accounts: n.data?.accounts }))];
-  const q = quotaBars(stats?.quota).map((b) => `<span class="hq ${b.hot ? "hot" : ""}">${esc(b.label)} <b>${b.bad || (b.w === null && b.h === null) ? "–" : `${b.w ?? b.h}%`}</b>${b.w !== null && b.h !== null ? `<i>5h ${b.h}%</i>` : ""}</span>`).join("");
-  const lights = ms.map((m) => { const l = machineLight(m); return `<span class="hm ${l.level}"><i></i>${esc(m.label)}${l.why ? ` <em>${t(l.why, { p: l.p })}</em>` : ""}</span>`; }).join("");
-  return `<a class="hline" href="#/usage">${q ? `<span class="hg"><span class="hl">${t("Quota")}</span>${q}</span>` : ""}<span class="hg">${lights}</span><span class="hgo">${t("Usage")} ›</span></a>`;
+// ── Selection ── null = nothing chosen yet: a wide screen then takes the first row that needs the user. "" = none, on purpose.
+const nextKey = (g, not) => [...g.needs, ...g.review].find((r) => r.key !== not)?.key || "";
+function settle(g) { if (hn.sel === null) hn.sel = sideOn() ? nextKey(g) : ""; else if (hn.sel && !rowOf(hn.sel, g)) hn.sel = nextKey(g); }
+function select(key) { hn.sel = key; hn.later = false; if (!isDashView(route().view) || route().view !== "list") location.hash = "#"; renderList(); renderPane(); lookAtSel(); $("#sideList .lr.sel")?.scrollIntoView({ block: "nearest" }); }
+const goNext = (from) => { hn.later = false; hn.sel = nextKey(listNow(), from); renderList(); renderPane(); lookAtSel(); $("#sideList .lr.sel")?.scrollIntoView({ block: "nearest" }); };
+// ── Undo instead of asking first ──
+// Marks and "later" are done at once and taken back; an answer is held for a few seconds, because a key that has been
+// pressed in a session cannot be taken back. Leaving the page sends what is held.
+const HOLD = 5000;
+function showUndo(text, back) {
+  hn.undo = back; clearTimeout(hn.undoTimer); const el = $("#undoBar"); el.innerHTML = `<span>${esc(text)}</span><button>${t("Undo")}<kbd>Z</kbd></button>`; el.hidden = false; el.querySelector("button").onclick = undo;
+  hn.undoTimer = setTimeout(() => { el.hidden = true; hn.undo = null; }, HOLD);
 }
-const KIND = { ask: "asks you", paused: "paused", problems: "review: problems", merge: "ready to merge" };
-function waitRow(it) {
-  const { p, x } = it, tg = askTarget(it), m = tg ? hn.menus.get(it.key) : undefined;
-  const href = it.who === "session" ? hrefOf("job", it.job.id, it.job.node) : it.who === "codex" ? hrefOf("cx", it.cx.id, it.cx.node) : it.who === "tmux" ? hrefOf("tmux", it.tmux.name, it.tmux.node) : it.who === "coordinator" ? hrefOf("job", it.id, it.node) : x ? threadHref(x) : projHref(p.roots[0].cwd, p.roots[0].node);
-  const name = it.who === "session" ? it.job.name : it.who === "codex" ? it.cx.title : it.who === "tmux" ? it.tmux.name : it.who === "coordinator" ? t("Coordinator") : x ? x.title || x.name : p.name;
-  const node = it.who === "session" ? it.job.node : it.who === "codex" ? it.cx.node : it.who === "tmux" ? it.tmux.node : x ? x.node : p.home;
-  let text = it.text || "", act = "";
-  if (it.kind === "ask") {
-    if (tg && simpleMenu(m)) { text = m.title || text; act = `<div class="ta-opts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button type="button" class="ta-opt" data-n="${o.n}"><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("")}</div>`; }
-    // A reply box only where nothing on the session's screen is waiting for a key: a choice we cannot show here is answered in the session.
-    else if (tg && !it.menuOnly && (it.who === "coordinator" || (m === null && it.job?.phase !== "waiting"))) act = `<form class="wreply"><input type="text" enterkeyhint="send" autocomplete="off" placeholder="${t("Reply…")}"><button class="mini primary">${t("Send")}</button></form>`;
-    else act = `<div class="wbtn"><a class="mini btnlink" href="${href}">${t("Open to answer")}</a></div>`;
-  } else if (it.kind === "paused") { text = t(p.paused); }
-  else {
-    const r = it.kind === "problems" ? badReview(x) : null, rv = r && p.threads.find((y) => y.name === r.by);
-    act = `${overlapHtml(x)}<div class="wbtn">${r && rv ? `<a class="mini btnlink primary" href="${threadHref(rv)}">${t("Read the review")}</a>` : ""}${x.land?.ahead > 0 ? workButtons(x, !!r) : ""}</div>`;
-    text = r ? text : x.note || "";
-  }
-  return `<div class="wrow ${it.kind}" data-k="${esc(it.key)}"><div class="w1"><span class="wk">${t(KIND[it.kind])}</span><a class="wn" href="${href}">${esc(name)}</a>${p && name !== p.name ? `<a class="wp" href="${projHref(p.roots[0].cwd, p.roots[0].node)}">${esc(p.name)}</a>` : ""}${node ? hostChip(node) : ""}<span class="age">${it.at ? ago(it.at) : ""}</span>${it.kind === "ask" ? `<a class="wo" href="${href}">${t("Open")} ›</a>` : it.kind === "paused" ? `<button class="mini primary" data-resume>${t("Resume")}</button>` : ""}</div>` +
-    (text ? `<div class="w2">${esc(plain(text).slice(0, 400))}</div>` : "") + (x?.land?.ahead > 0 && it.kind !== "ask" ? `<div class="w2 wl">${landText(x.land)}</div>` : "") + act + `</div>`;
+function undo() { const f = hn.undo; hn.undo = null; $("#undoBar").hidden = true; f?.(); }
+function hold(r, label, run, back) {
+  const send = async () => { if (!hn.held.has(r.key)) return; clearTimeout(timer); hn.sent.set(r.key, Date.now()); hn.held.delete(r.key); try { if ((await run()) === false) hn.sent.delete(r.key); } catch (e) { hn.sent.delete(r.key); toast(`${rowTitle(r)}: ${e.message}`, 8000); } poll(); };
+  const timer = setTimeout(send, HOLD); hn.held.set(r.key, send);
+  showUndo(label, () => { clearTimeout(timer); hn.held.delete(r.key); back?.(); select(r.key); }); goNext(r.key);
 }
-function renderWait(items) {
-  const run = data.jobs.filter((j) => jobState(j) === "working").length + (data.codex || []).filter((c) => cxState(c) === "working").length;
-  const html = items.length ? `<h2>${t("Waiting for you")}<span class="count">${items.length}</span></h2>${items.map(waitRow).join("")}`
-    : `<div class="wnone"><b>✓ ${t("Nothing waits for you.")}</b> ${run ? t("{n} sessions are working.", { n: run }) : t("Nothing is running.")}</div>`;
-  setBlock($("#hnWait"), html, (el) => {
-    const item = (b) => waitingNow().find((i) => i.key === b.closest("[data-k]").dataset.k);
-    wireWork(el, (b) => item(b)?.p);
-    el.querySelectorAll("[data-resume]").forEach((b) => (b.onclick = () => { b.disabled = true; projectOp(item(b).p, "resume"); }));
-    el.querySelectorAll("button.ta-opt").forEach((b) => (b.onclick = async () => {
-      const it = item(b); if (!it) return; const tg = askTarget(it);
-      try {
-        const r = await answerMenu(tg.node, tg.id, hn.menus.get(it.key), b.dataset.n, () => { b.closest(".ta-opts").querySelectorAll("button").forEach((y) => (y.disabled = true)); b.classList.add("sending"); });
-        if (r.changed) { hn.menus.set(it.key, r.menu); toast(t("The question changed — look again")); renderHome(); return; }
-        hn.menus.delete(it.key); hn.sent.set(it.key, Date.now()); setTimeout(poll, 900);
-      } catch (e) { toast(e.message); el._html = ""; renderHome(); }
-    }));
-    el.querySelectorAll(".wreply").forEach((f) => {
-      const k = f.closest("[data-k]").dataset.k, i = f.querySelector("input"); i.value = hn.drafts.get(k) || ""; i.oninput = () => hn.drafts.set(k, i.value);
-      i.onkeydown = (e) => { if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) e.preventDefault(); };
-      f.onsubmit = async (e) => {
-        e.preventDefault(); const it = item(f), text = i.value.trim(); if (!it || !text) return; const tg = askTarget(it), b = f.querySelector("button"); b.disabled = true;
-        try {
-          // a menu may have come up since: text pasted into a menu would pick something
-          const { menu } = await api(nb(tg.node) + "/api/prompt", { target: `job:${tg.id}` }); if (menu) { hn.menus.set(it.key, menu); toast(t("The question changed — look again")); b.disabled = false; renderHome(); return; }
-          const r = await api(nb(tg.node) + "/api/send", { target: `job:${tg.id}`, text });
-          if (r.stuck) { toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")); b.disabled = false; return; }
-          hn.drafts.delete(k); hn.sent.set(k, Date.now()); typedAt = 0; toast(t("sent")); await poll();
-        } catch (err) { toast(err.message, 6000); b.disabled = false; }
-      };
-    });
-  });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") for (const f of [...hn.held.values()]) f(); });
+const handle = (r) => { const s = markable(r); if (!s || !canHandle(r)) return; const set = (v) => setMark([{ key: markKey(s), handled: v }]); (data.marks ||= {}).handled = { ...data.marks.handled, [markKey(s)]: Date.now() + 5000 }; set(true); showUndo(t("Handled"), async () => { await set(false); select(r.key); }); goNext(r.key); };
+const later = (r, until) => { if (!canLater(r)) return; setSnooze(r.key, { until, about: r.kind === "ask" || r.kind === "paused" ? r.text : r.x.land?.head || "" }); showUndo(t("Back at {t}", { t: clock(until) }), () => { setSnooze(r.key, null); select(r.key); }); goNext(r.key); };
+function pick(r, n) {
+  const m = hn.menus.get(r.key), o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
+  hold(r, `${t("Answered")}: ${o.label}`, async () => { const x = await answerMenu(r.node, r.id, m, n, () => {}); if (x.changed) { hn.menus.set(r.key, x.menu); toast(`${rowTitle(r)}: ${t("The question changed — look again")}`, 8000); return false; } hn.menus.delete(r.key); });
 }
-function projCard(r) {
-  const c = r.coordinator, need = needsYou(c?.last), asks = (need && c.state !== "working") || c?.state === "blocked", open = r.threads.filter((x) => x.state !== "gone" && x.state !== "done"), done = r.threads.filter((x) => x.state === "done").length;
-  const look = (x) => (badReview(x) ? "problems" : threadLook(x)), order = { asking: 0, problems: 1, merge: 2, working: 3, rest: 4 }, looks = { asking: "asks you", problems: "review: problems", merge: "to merge", working: "working", rest: "stopped" };
-  const dots = [...open].sort((a, b) => order[look(a)] - order[look(b)]).map((x) => { const k = look(x); return `<a class="td ${k}" href="${threadHref(x)}" title="${t(looks[k])}"><i></i>${esc(x.title || x.name)}</a>`; }).join("");
-  return `<div class="hp ${asks || open.some((x) => x.state === "asking") ? "blocked" : c?.state === "working" || open.some((x) => x.state === "working") ? "working" : ""} ${r.paused ? "paused" : ""}">
-    <div class="hp1"><a class="hpn" href="${projHref(r.roots[0].cwd, r.roots[0].node)}">${esc(r.name)}</a>${r.paused ? `<span class="chip blocked">⏸ ${t("paused")}</span>` : ""}${r.home ? hostChip(r.home) : ""}<span class="hpt">${r.use?.d ? t("today {d}", { d: fmtTok(r.use.d) }) : ""}</span></div>
-    <div class="hp2 ${asks ? "need" : ""}">${esc(plain((asks && need) || c?.last).slice(0, 320)) || `<i>${t("the coordinator has not said anything yet")}</i>`}</div>
-    <div class="hp3">${dots || `<span class="dim">${t("no open threads")}</span>`}${done ? `<span class="dim">✓ ${t("{n} finished", { n: done })}</span>` : ""}</div></div>`;
+function reply(r, text) {
+  hn.drafts.delete(r.key);
+  hold(r, t("Reply sent"), async () => {
+    // a menu may have come up since: text pasted into a menu would pick something
+    const back = (msg) => { hn.drafts.set(r.key, text); toast(`${rowTitle(r)}: ${msg}`, 8000); return false; };
+    try {
+      const { menu } = await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` }); if (menu) { hn.menus.set(r.key, menu); return back(t("The question changed — look again")); }
+      if ((await api(nb(r.node) + "/api/send", { target: `job:${r.id}`, text })).stuck) return back(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"));
+    } catch (e) { return back(e.message); }
+  }, () => hn.drafts.set(r.key, text));
 }
-function renderHome() {
-  const place = homePlace(), full = place === "home", items = waitingNow(), mine = projectMembers(data.projects);
-  for (const k of ["#pjStrip", "#dashTop", "#overview", "#dashBody"]) { const e = $(k); e.hidden = true; if (k === "#dashTop" || k === "#dashBody") e.innerHTML = ""; }
-  $("#homeA").hidden = false; $("#homeB").hidden = !(full || place === "all"); $("#pluginTop").hidden = !(full || place === "all");
-  $("#hnCols").classList.toggle("two", full && innerWidth >= 1200 && items.length > 0);
-  $("#hnLine").hidden = !(full || place === "wait"); $("#hnWait").hidden = !(full || place === "wait"); $("#hnProj").hidden = !(full || place === "projects"); $("#hnRun").hidden = !(full || place === "all");
-  setBlock($("#hnLine"), lineHtml()); renderWait(items);
-  const ps = data.projects || [];
-  setBlock($("#hnProj"), ps.length || place === "projects" ? `<h2>${t("Projects")}<span class="count">${ps.length}</span></h2><div class="hps">${ps.map(projCard).join("") || `<div class="empty">${t("none")}</div>`}</div>` : "");
-  const jobs = listedJobs().filter((j) => !mine.has(`job:${j.node || ""}/${j.id}`)), cx = (data.codex || []).filter((c) => !mine.has(`cx:${c.node || ""}/${c.id}`));
-  const running = [...jobs.filter((j) => jobState(j) === "working"), ...cx.filter((c) => cxState(c) === "working")];
-  const rr = (x) => { const c = x.kind === "codex"; return `<a class="rr" href="${hrefOf(c ? "cx" : "job", x.id, x.node)}"><i></i><b>${esc(c ? x.title : x.name)}</b><span>${esc(c ? short(x.cwd) : x.detail)}</span>${c ? agentTag(true) : ""}${hostChip(x.node)}<em>${ago(c ? x.mtime : x.updatedAt)}</em></a>`; };
-  setBlock($("#hnRun"), running.length || place === "all" ? `<h2>${t("Also running")}<span class="count">${running.length}</span></h2><div class="rrs">${running.map(rr).join("") || `<div class="empty">${t("none")}</div>`}</div>` : "");
-  const pinned = [...jobs, ...cx].filter(isPinned), fin = [...jobs.filter((j) => !["working", "blocked"].includes(jobState(j))), ...cx.filter((c) => cxState(c) === "done")].filter((x) => !isPinned(x)), look = fin.filter((x) => !isHandled(x));
-  const tmux = data.tmux.filter((s) => !cxLinked(s) && !mine.has(`tmux:${s.node || ""}/${s.name}`));
-  const fold = (k, label, n, extra, body) => `<details class="fold" data-g="hn:${k}" ${store.get(`grp:hn:${k}`) === "1" ? "open" : ""}><summary><b>${label}</b><span class="count">${n}</span>${extra}</summary><div>${body}</div></details>`;
-  setBlock($("#homeB"), (pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "") +
-    fold("fin", t("Finished lately"), look.length, look.length ? `<button class="mini" id="hnHandled" title="${t("Mark every finished session here as handled")}">✓ ${t("all handled")}</button>` : "", finishedSection(fin, true)) +
-    fold("cont", t("Sessions to continue, terminals"), data.transcripts.length + tmux.length, "", section(t("Interactive sessions (resume)"), data.transcripts, trCard, { limit: 8, key: "tr" }) + section("tmux", tmux, tmuxCard, { empty: t("no tmux sessions") }) + `<p><a class="mini btnlink" href="#/shell">${t("Open shell (tmux “quarterdeck”)")}</a></p>`) +
-    `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
-    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")} — <a href="#" data-home="old">${t("Back to the old home page")}</a></p>`, (el) => {
-    wireCards(el); rememberGroups(el, "details.grp, details.fold");
-    const b = el.querySelector("#hnHandled"); if (b) b.onclick = (e) => { e.preventDefault(); if (confirm(t("Mark {n} finished sessions as handled?", { n: look.length }))) setMark(look.map((x) => ({ key: markKey(x), handled: true }))); };
-  });
-  renderBar(items.length);
+// ── What the selected row shows ──
+// The menu on its screen (asking for it opens a terminal client on the server: only ever for the one row that is selected)
+// and its last message, read once from the conversation's stream.
+async function lookAtSel() {
+  const r = hn.sel && rowOf(hn.sel); if (!r || document.hidden || !newHome() || route().view !== "list") return;
+  readLast(r);
+  if (r.kind !== "ask" || !pressable(r) || (r.who === "coordinator" && !r.menuOnly) || hn.asking) return;
+  hn.asking = true; try { hn.menus.set(r.key, (await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` })).menu || null); } catch {} finally { hn.asking = false; }
+  if (hn.sel === r.key) { if (!typingNow()) renderPane(); } else lookAtSel();
 }
-// What an asking session shows on its screen. Asking for it opens a terminal client on the server, so only while the list is on screen.
-async function homeAsksTick() {
-  const v = route().view; if (document.hidden || !newHome() || hn.busy || $("#dash").hidden || !(v === "list" || (sideOn() && (v === "all" || v === "projects")))) return;
-  hn.busy = true;
-  try {
-    const asks = waitingNow().filter((it) => it.kind === "ask" && askTarget(it) && (it.who !== "coordinator" || it.menuOnly));
-    for (const k of [...hn.menus.keys()]) if (!asks.some((it) => it.key === k)) hn.menus.delete(k);
-    await Promise.all(asks.map(async (it) => { const tg = askTarget(it); try { hn.menus.set(it.key, (await api(nb(tg.node) + "/api/prompt", { target: `job:${tg.id}` })).menu || null); } catch {} }));
-  } finally { hn.busy = false; }
-  if (!typingNow() && isHome(route().view) && !projNow() && route().view !== "usage") renderHome();
+setInterval(lookAtSel, 4000);
+function readLast(r) {
+  const s = r.job || r.cx, q = r.job?.sessionId ? `session=${encodeURIComponent(r.job.sessionId)}` : r.cx ? `codex=${encodeURIComponent(r.cx.id)}` : ""; if (r.who === "coordinator" || !q) return;
+  const stamp = stampOf(s), had = hn.last.get(r.key); if (had?.stamp === stamp) return; hn.last.set(r.key, { stamp, text: had?.text || "" });
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${nb(r.node)}/ws/tail?${q}&limit=40`), end = setTimeout(() => ws.close(), 8000);
+  ws.onmessage = (m) => { let d; try { d = JSON.parse(m.data); } catch { return; } if (d.t !== "events") return; clearTimeout(end); ws.close(); hn.last.set(r.key, { stamp, text: (d.evs || []).filter((e) => e.k === "assistant" && e.text).pop()?.text || "" }); if (hn.sel === r.key && !typingNow()) renderPane(); };
 }
-setInterval(homeAsksTick, 4000);
-// The statistics, accounts and machines: a page of their own.
+const K = (k) => `<kbd>${k}</kbd>`;
+function lastHtml(r, skip = "") {
+  const c = r.who === "coordinator" ? beforeNeed(r.p.coordinator?.last) : hn.last.get(r.key)?.text || outText(r.job?.output) || (r.kind === "ask" ? "" : r.job?.detail) || "";
+  return c && plain(c) !== plain(skip) ? `<div class="dlast"><h4>${t("What it said last")}</h4><div class="dtext">${md(c.slice(0, 1800))}</div></div>` : "";
+}
+function paneHtml(r) {
+  const p = r.p, x = r.x, where = [r.who === "thread" ? p.name : "", multiHost() ? hostLabel(r.node) : "", r.who === "codex" || x?.agent === "codex" ? "Codex" : ""].filter(Boolean).map(esc).join(" · ");
+  const st = { ask: r.at ? t("waiting {t}", { t: ago(r.at) }) : t("asks you"), paused: t("paused"), problems: t("review: problems"), merge: t("ready to merge"), work: r.at ? `${t("working")} ${ago(r.at)}` : t("working"), rest: r.at ? t("quiet for {d}", { d: ago(r.at) }) : t("stopped") }[r.kind];
+  let main = "";
+  const acts = [], sec = `${canHandle(r) ? `<button data-e>${t("Handled")}${K("E")}</button>` : ""}${canLater(r) ? `<button data-h class="${hn.later ? "on" : ""}">${t("Later")}${K("H")}</button>` : ""}<a class="btn" href="${convHref(r)}">${t("Open")}${K("⏎")}</a>`;
+  if (r.kind === "ask") {
+    const m = pressable(r) ? hn.menus.get(r.key) : undefined, q = simpleMenu(m) ? m.title || r.text : r.text;
+    main = `<div class="dq">${esc(plain(q) || t("waits for your answer"))}</div>`;
+    if (simpleMenu(m)) main += `<div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
+    // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
+    else if (pressable(r) && !r.menuOnly && (r.who === "coordinator" || (m === null && r.job?.phase !== "waiting"))) main += `<form class="dreply"><textarea rows="2" enterkeyhint="send" placeholder="${t("Reply…")}"></textarea><button class="primary">${t("Send")}</button></form>`;
+    else if (m !== undefined || !pressable(r) || r.menuOnly) main += `<div class="dnote">${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
+    main += lastHtml(r, q);
+  } else if (r.kind === "paused") {
+    main = `<div class="dq">${t("Paused")}: ${esc(t(r.text))}</div><div class="dnote">${t("Nothing is started or sent, and reports wait, until you resume.")}</div>`; acts.push(`<button class="primary" data-resume>${t("Resume")}</button>`); main += lastHtml(r);
+  } else if (r.kind === "problems" || r.kind === "merge") {
+    const rv = lastReview(x), by = rv && p.threads.find((y) => y.name === rv.by), bad = r.kind === "problems", land = x.land;
+    main = `<div class="dq">${esc(plain(x.note) || t("ready to merge"))}</div>${rv ? `<div class="dv ${bad ? "bad" : "ok"}"><b>${t(bad ? "Review: problems" : "Review: OK")}</b> ${esc(rv.text || "")}${by ? ` <a href="${threadHref(by)}">${t("Read the review")} ›</a>` : ""}</div>` : `<div class="dnote">${t("Not reviewed yet")}</div>`}` +
+      (land?.ahead > 0 ? `<div class="dnote">${esc(land.stat || "")}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</div>` : "") + (x.overlap?.length ? `<div class="dover">${overlapHtml(x)}</div>` : "") + lastHtml(r, x.note);
+    if (land?.ahead > 0) acts.push(workButtons(x, bad));
+  } else if (r.who === "coordinator") {
+    const xs = flat(listNow()).filter((y) => y.who === "thread" && y.p === p);
+    main = `<div class="dsaid">${md(beforeNeed(p.coordinator?.last) || t("the coordinator has not said anything yet"))}</div>` + (xs.length ? `<div class="dths">${xs.map((y) => `<div class="lr ${lookOf(y)}" data-k="${esc(y.key)}"><i class="ld"></i><b>${esc(y.name)}</b><span>${esc(plain(rowText(y)))}</span><em>${ago(y.at)}</em></div>`).join("")}</div>` : "");
+  } else main = `<div class="dsaid">${esc(r.text)}</div>${lastHtml(r, r.text)}`;
+  const pjLine = r.who === "coordinator" ? `<div class="dfoot"><a href="${projHref(p.roots[0].cwd, p.roots[0].node)}">${t("Project page")}</a>${p.use?.d ? ` · ${t("today {d}", { d: fmtTok(p.use.d) })}` : ""} · ${t("{n} finished", { n: p.threads.filter((y) => y.state === "done").length })}</div>` : "";
+  return `<div class="dp ${lookOf(r)}" data-k="${esc(r.key)}"><div class="dh"><i class="ld"></i><b>${esc(r.name)}</b><span>${where}</span><em>${st}</em></div>${main}` +
+    `<div class="dact">${acts.join("")}<span class="dsec">${sec}</span></div>${hn.later ? `<div class="dlater"><span>${t("Come back in")}</span>${laterTimes().map(([l, u], i) => `<button data-until="${u}">${K(i + 1)}${t(l)}<small>${clock(u)}</small></button>`).join("")}</div>` : ""}${pjLine}</div>`;
+}
+// Nothing selected: one calm line, and each project's latest word.
+function calmHtml(g) {
+  const n = g.needs.length, m = g.review.length;
+  return `<div class="dp calm"><div class="dq">${n ? t("{n} things are waiting for you", { n }) : m ? t("Nothing is waiting for you, {n} to review", { n: m }) : t("Nothing is waiting for you")}</div>${(data.projects || []).map((p) => `<div class="cw" data-k="${esc(`co:${p.home || ""}/${p.id}`)}"><b>${esc(p.name)}</b><p>${esc(plain(needsYou(p.coordinator?.last) && p.coordinator.state !== "working" ? needsYou(p.coordinator.last) : beforeNeed(p.coordinator?.last)).slice(0, 260)) || t("the coordinator has not said anything yet")}</p></div>`).join("")}</div>`;
+}
+function wirePane(el) {
+  const r = () => rowOf(el.querySelector(".dp").dataset.k), on = (sel, f) => el.querySelectorAll(sel).forEach((b) => (b.onclick = (e) => { const x = r(); if (x || b.matches("[data-k]")) f(x, b, e); }));
+  wireWork(el, () => r()?.p);
+  on("[data-e]", handle); on("[data-h]", () => { hn.later = !hn.later; renderPane(); }); on("[data-until]", (x, b) => later(x, +b.dataset.until)); on("[data-n]", (x, b) => pick(x, +b.dataset.n));
+  on("[data-resume]", (x, b) => { b.disabled = true; projectOp(x.p, "resume"); }); on(".lr[data-k], .cw[data-k]", (_, b) => select(b.dataset.k));
+  const f = el.querySelector(".dreply"); if (!f) return; const ta = f.querySelector("textarea"), k = hn.sel; ta.value = hn.drafts.get(k) || ""; ta.oninput = () => hn.drafts.set(k, ta.value);
+  ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); f.requestSubmit(); } };
+  f.onsubmit = (e) => { e.preventDefault(); const x = r(), v = ta.value.trim(); if (x && v) { ta.blur(); typedAt = 0; reply(x, v); } };
+}
+function renderPane() {
+  if (route().view !== "list") { if ($("#sheet")) $("#sheet").hidden = true; return; }
+  const g = listNow(); settle(g); const r = hn.sel && rowOf(hn.sel, g), side = sideOn();
+  for (const k of ["#pjStrip", "#dashTop", "#overview", "#dashBody"]) $(k).hidden = true;
+  $("#homeA").hidden = !side; $("#pluginTop").hidden = !side || !!r; const host = side ? $("#homeA") : $("#sheetBody"), sh = $("#sheet"); sh.hidden = side || !r;
+  if (!side && !r) { $("#sheetBody").innerHTML = ""; $("#sheetBody")._html = ""; return; }
+  const was = host._for; setBlock(host, r ? paneHtml(r) : calmHtml(g), wirePane); host._for = hn.sel; if (was !== hn.sel) (side ? $("#dash") : host).scrollTop = 0;
+}
+// ── Taps, swipes, keys ──
+$("#sideList").addEventListener("click", (e) => {
+  if (!newHome()) return; const fold = e.target.closest("[data-fold]"), el = e.target.closest(".lr[data-k]"), tog = (k) => { hn.open.has(k) ? hn.open.delete(k) : hn.open.add(k); renderList(); };
+  if (fold) return tog(fold.dataset.fold); if (!el || el._swiped) return; if (e.target.closest("[data-kids]")) return tog(el.dataset.k);
+  const r = rowOf(el.dataset.k); if (!r) return; if (!isDashView(route().view)) location.hash = convHref(r); else select(r.key);      // while reading a conversation, a row opens the next one
+});
+{ // one way = handled, the other = later (an hour); the sheet has both as buttons
+  let s = null; const list = $("#sideList"), done = () => { if (s) { s.el.style.transform = ""; s.el.classList.remove("swh", "swl"); } s = null; };
+  list.addEventListener("touchstart", (e) => { const el = e.target.closest(".lr[data-k]"); s = newHome() && el && !sideOn() && e.touches.length === 1 ? { el, r: rowOf(el.dataset.k), x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0 } : null; }, { passive: true });
+  list.addEventListener("touchmove", (e) => { if (!s?.r) return; const dx = e.touches[0].clientX - s.x, dy = e.touches[0].clientY - s.y; if (!s.on) { if (Math.abs(dy) > 10) return void (s = null); if (Math.abs(dx) < 12) return; s.on = true; }
+    const ok = dx > 0 ? canHandle(s.r) : canLater(s.r); s.dx = ok ? dx : dx / 5; s.ok = ok; e.preventDefault(); s.el.style.transform = `translateX(${s.dx}px)`; s.el.classList.toggle("swh", dx > 0 && ok); s.el.classList.toggle("swl", dx < 0 && ok); }, { passive: false });
+  list.addEventListener("touchend", () => { const x = s; done(); if (!x?.on) return; x.el._swiped = true; setTimeout(() => (x.el._swiped = false), 400); if (!x.ok || Math.abs(x.dx) < 80) return; x.dx > 0 ? handle(x.r) : later(x.r, Date.now() + 3600_000); hn.sel = ""; renderPane(); });
+  list.addEventListener("touchcancel", done);
+}
+const closeSheet = () => { hn.sel = ""; hn.later = false; renderList(); renderPane(); };
+$("#sheetBack").onclick = closeSheet; $("#sheetX").onclick = closeSheet;
+{ let y0 = null; const c = $("#sheetCard"), grip = $("#sheetGrip"); grip.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; }, { passive: true }); grip.addEventListener("touchmove", (e) => { if (y0 !== null) c.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - y0)}px)`; }, { passive: true });
+  grip.addEventListener("touchend", (e) => { const d = e.changedTouches[0].clientY - y0; y0 = null; c.style.transform = ""; if (d > 70) closeSheet(); }); }
+// iOS draws the keyboard over the page: lift the sheet by what it covers.
+visualViewport?.addEventListener("resize", () => { const c = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop); $("#sheet").style.setProperty("--kb", `${c}px`); });
+$("#grpBtn").onclick = () => { store.set("listBy", byPj() ? "state" : "project"); renderList(); };
+$("#listHelp").querySelector("button").onclick = () => { store.set("listHelp", "0"); renderList(); };
+$("#home").addEventListener("click", () => { if (newHome() && route().view === "list") { hn.sel = ""; renderList(); renderPane(); } });
+addEventListener("keydown", (e) => {
+  if (!newHome() || route().view !== "list" || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || document.querySelector("dialog[open]")) return;
+  if (e.target?.matches?.("input, textarea, select")) { if (e.key === "Escape") e.target.blur(); return; }
+  const r = hn.sel && rowOf(hn.sel), k = e.key.length === 1 ? e.key.toLowerCase() : e.key, rows = [...document.querySelectorAll("#sideList .lr[data-k]")].map((x) => x.dataset.k), i = rows.indexOf(hn.sel), move = (d) => rows.length && select(rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + d))]);
+  const f = { j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1), z: () => undo(), g: () => $("#grpBtn").click(), Escape: () => (hn.later ? ((hn.later = false), renderPane()) : closeSheet()),
+    Enter: e.target?.closest?.("button, a") ? null : r && (() => (location.hash = convHref(r))), e: r && (() => handle(r)), h: r && canLater(r) && (() => { hn.later = !hn.later; renderPane(); }) }[k]
+    || (/^[1-9]$/.test(k) && r ? () => (hn.later ? laterTimes()[k - 1] && later(r, laterTimes()[k - 1][1]) : pick(r, +k)) : null);
+  if (f) { e.preventDefault(); f(); }
+});
+// The statistics, accounts and machines, and this device's settings: a page of their own.
 function renderUsage() {
-  for (const k of ["#homeA", "#homeB", "#pjStrip", "#dashTop", "#pluginTop"]) $(k).hidden = true;
-  clearHome(); renderOverview();
-  setBlock($("#dashBody"), `<h2>${t("Machines")}</h2>${offlineHints()}${machinesBlock()}`, wireCards);
+  for (const k of ["#homeA", "#pjStrip", "#dashTop"]) $(k).hidden = true; $("#pluginTop").hidden = sideOn() || !newHome();
+  renderOverview();
+  setBlock($("#dashBody"), `<h2>${t("Machines")}</h2>${offlineHints()}${machinesBlock()}<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
+    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")} — ${newHome() ? `<a href="#" data-home="old">${t("Back to the old home page")}</a>` : `<a href="#" data-home="new">${t("Try the new home page")}</a>`}</p>`, wireCards);
 }
-// A phone's four places. Hidden while a text field has the keyboard: the bar would sit between the two.
-const BAR = [["wait", "#", "Waiting", '<path d="M6 21V4h11l-2 4 2 4H6"/>'], ["projects", "#/projects", "Projects", '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>'],
-  ["all", "#/all", "All", '<path d="M4 6h16M4 12h16M4 18h16"/>'], ["usage", "#/usage", "Usage", '<path d="M5 20v-7M12 20V5M19 20v-10"/>']];
-function renderBar(n = waitingNow().length) {
-  const el = $("#homeBar"), v = route().view; el.hidden = sideOn() || !newHome() || !isDashView(v); if (el.hidden) return;
-  const on = { list: "wait", proj: "projects" }[v] || v;
-  setBlock(el, BAR.map(([k, href, label, ic]) => `<a class="${k === on ? "on" : ""}" href="${href}"><span class="bi"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${k === "wait" && n ? `<b>${n}</b>` : ""}</span>${t(label)}</a>`).join(""));
-}
-const textField = (e) => e.target?.matches?.("#dash input, #dash textarea");
-document.addEventListener("focusin", (e) => { if (textField(e)) document.body.classList.add("kbd"); });
-document.addEventListener("focusout", (e) => { if (textField(e)) document.body.classList.remove("kbd"); });
 
 async function removeJob(id, node = "") {
   const j = findJob(id, node); if (!j) return;
@@ -1228,11 +1289,12 @@ let lastDashView = "list";
 
 function applyLayout() {
   const inSession = !isDashView(route().view);
-  $("#side").hidden = !sideOn();
+  const list = newHome(), v = route().view;
+  $("#side").hidden = !sideOn() && !(list && v === "list"); if (list && !inSession) $("#dash").hidden = !sideOn() && v === "list";   // a phone shows the list or one page, never both
+  document.body.classList.toggle("onelist", list); for (const id of ["#listHead", "#grpBtn"]) $(id).hidden = !list; if (!list) $("#listHelp").hidden = $("#sheet").hidden = true;
   document.body.classList.toggle("wide", wide());
-  $("#back").hidden = !inSession || sideOn();
+  $("#back").hidden = (!inSession && !(list && v !== "list")) || sideOn();
   $("#swBtn").hidden = !inSession || sideOn();
-  renderBar();
 }
 function go() {
   teardown();
@@ -1242,7 +1304,7 @@ function go() {
   if (!inSession) {
     if (r.view !== lastDashView) { $("#dash").scrollTop = 0; lastDashView = r.view; } renderSide();
     if (plug.pages[r.view]) { renderPage(r.view); refreshPlugins().then(() => route().view === r.view && renderPage(r.view)); return; }
-    $("#subtitle").textContent = ""; renderDash(); Promise.all([loadStats(), refreshPlugins()]).then(() => isHome(route().view) && renderDash()); homeAsksTick(); return;
+    $("#subtitle").textContent = ""; renderDash(); Promise.all([loadStats(), refreshPlugins()]).then(() => isHome(route().view) && renderDash()); lookAtSel(); return;
   }
   if (r.view === "job") {
     const j = findJob(r.id, r.node);
