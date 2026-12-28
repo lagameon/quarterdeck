@@ -78,6 +78,7 @@ Changes since 0.4.0, up to 2026-12-28.
 - A Codex terminal that waits at a question is noticed wherever the question stands on its screen; the folder-trust question of a new Codex was missed.
 - Two Codex sessions started together in one folder can no longer be shown, or reported, as each other.
 - The first key or button press sent to a terminal that was not open yet is no longer lost.
+- The throw-away sessions of both checks never notify you: no push, no chime.
 - Chinese: the notification about a project paused for too many round trips is translated, and a stopped session reads 已停止 again.
 - After an update the page no longer mixes an old and a new version of its own files because one of them was not kept with the others.
 - A machine with an old copy of `scripts/qd` or `scripts/qd-notify` is noticed as running a different build.

@@ -13,6 +13,7 @@ import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { claimCodex, codexAsks, codexEvents, codexMeta, codexSaid, codexState, type CodexMeta, type CodexStart } from "./lib/codex";
+import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { mergeBranch } from "./lib/land";
 import { join, basename, dirname } from "node:path";
@@ -1310,7 +1311,6 @@ const machineInfo = () => { const h = health(); return { node: FLEET.self, codex
 // quietly. With "selfCheck": { "cwd": "<a trusted empty folder>", "day": 1, "hour": 4, "codex": false } in the config,
 // scripts/selfcheck.ts runs once a week against this server (a throw-away Haiku session: question → answer → message →
 // close), and a failure is pushed and shown on the dashboard. POST /api/selfcheck runs it now.
-const SELF_NAME = "qd self-check";
 const SELF: { cwd?: string; day?: number; hour?: number; codex?: boolean } | null = CONFIG.selfCheck && typeof CONFIG.selfCheck === "object" ? CONFIG.selfCheck : null;
 let selfLast: { at: string; ok: boolean; failed: string[]; version?: string; results?: unknown[]; error?: string } | null = confRead("selfcheck.json", null);
 let selfBusy = false;
@@ -1471,7 +1471,7 @@ function watchJobs() {
     const st = now.get(key)!, prev = lastStates.get(key);
     const url = node ? `/#/job/${j.id}/${node.id}` : `/#/job/${j.id}`, at = node ? `[${node.label}] ` : "";
     if (st === prev) continue;
-    if (j.name === SELF_NAME) continue;                        // the self-check's throw-away session is nobody's news
+    if (isSelfCheck(j.name)) continue;                         // the checks' throw-away sessions are nobody's news
     if (st === "done" && pj.projects.some((p) => (!node && p.coordinator?.id === j.id) || p.threads.some((t) => t.agent === "claude" && t.id === j.id && t.node === (node?.id || "")))) continue;
     // …and the same for a project that lives on another machine (its own server tells its coordinator; pjNodeWatch pushes when that one asks for the user)
     if (st === "done" && node && (nodeState.get(node.id)?.data?.projects || []).some((p: any) => p.coordinator?.id === j.id || (p.threads || []).some((t: any) => t.agent === "claude" && t.id === j.id && !t.node))) continue;

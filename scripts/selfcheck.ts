@@ -11,8 +11,8 @@
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { SELF_NAME } from "../lib/selfname";
 
-export const SELF_NAME = "qd self-check";
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 const URL0 = (arg("--url") || "http://127.0.0.1:7690").replace(/\/$/, ""), CWD = arg("--cwd") || "", JSON_OUT = process.argv.includes("--json"), CODEX = process.argv.includes("--codex");
 const HOME = homedir();

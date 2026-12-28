@@ -12,7 +12,7 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { SELF_NAME } from "./selfcheck";
+import { SELF_NAME, isSelfCheck } from "../lib/selfname";
 
 const HOME = homedir(), REPO = dirname(import.meta.dir), MODEL = "haiku", LIVE_PORT = 7690;
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -243,10 +243,11 @@ async function checks(m: Made) {
     await op("resume"); await sleep(8000); expect(!(await view()).paused, "paused again: " + (await view()).paused); return why;
   }); else skip("the daily budget pauses the project, and resume holds", "it needs the token count, which failed");
 
-  await step("removing the project leaves its sessions alone", async () => {
+  await step("removing the project leaves its sessions alone; all carry the name that is kept out of notifications", async () => {
     const p = await view(); collect(m); await op("remove"); await sleep(4000);
     const s = await api("/api/sessions"); expect(!s.projects.length, "the project is still listed");
     for (const id of [p.coordinator.id, ...p.threads.map((t: any) => t.id).filter(Boolean)]) expect(s.jobs.some((j: any) => j.id === id), `session ${id} is gone`);
+    const loud = s.jobs.filter((j: any) => m.ids.includes(j.id) && !isSelfCheck(j.name)).map((j: any) => j.name); expect(!loud.length, "these names would reach the user's phone from their own Quarterdeck: " + loud.join(", "));
     for (const t of p.threads) if (t.tmux) expect(s.tmux.some((x: any) => x.name === t.tmux), `terminal ${t.tmux} is gone`);
   });
 }

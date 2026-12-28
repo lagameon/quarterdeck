@@ -221,6 +221,7 @@ One page for several machines.
   through threads, reports, limits, pause, budget, rename, review and removal; with Codex installed, one Codex thread and one Codex review too.
 - **What it created** is kept in `.git/qd-pjcheck.json` of the folder while it runs. `cleanup` removes exactly that — also after a failure, after
   Ctrl-C, and, for a run that was killed, at the start of the next one. The folder must be empty and trusted by Claude Code.
+- **Names:** every session of both checks is called `qd self-check` or `qd self-check …` (`lib/selfname.ts`); `watchJobs` and the page's `notifyTransitions` keep those out of pushes, toasts and sounds.
 
 ### Other agents and hooks
 
