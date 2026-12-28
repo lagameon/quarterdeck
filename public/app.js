@@ -119,7 +119,9 @@ const HOME_VIEWS = ["list", "proj", "usage"];   // the list (with what is select
 const isHome = (v) => HOME_VIEWS.includes(v);
 const isDashView = (v) => isHome(v) || !!plug.pages[v];
 // The home page and the sidebar became one list. The earlier ones stay behind a switch kept on this device.
-const newHome = () => store.get("home") !== "old";
+// The one-list home page is opt-in for now ("Try the new home page" at the bottom of the old one): its owner found it confusing on first
+// use, and it stays behind the switch until that is sorted out. Devices that never chose get the old page.
+const newHome = () => store.get("home") === "new";
 const refreshPlugins = () => Promise.all(plug.refresh.map((f) => Promise.resolve().then(f).catch((e) => console.warn(e))));
 // Language: this device's own choice (the switch at the bottom of the dashboard), else the server's "lang" setting.
 const LANGS = [["en", "English"], ["zh", "中文"]];

@@ -56,6 +56,7 @@ def wire(page, state):
 
 def page_for(browser, w, h, scale, state, **kw):
     ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, service_workers="block", **kw)
+    ctx.add_init_script("try { if (!localStorage.getItem('home')) localStorage.setItem('home', 'new') } catch (e) {}")   # the pictures and checks are of the new page, which is opt-in
     pg = ctx.new_page(); wire(pg, state); return ctx, pg
 
 def home_state(quiet=False):
