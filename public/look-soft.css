@@ -29,7 +29,7 @@
 [data-look="soft"] #sideList .si .n:has(.look-mark) b { flex: 0 1 auto; }
 [data-look="soft"] .look-word { color: var(--warn); }
 [data-look="soft"] .look-word.problem { color: #f1a7ab; }
-[data-look="soft"] .look-chip { white-space: nowrap; }
+[data-look="soft"] .chip.look-chip { display: inline-block; white-space: nowrap; padding-block: 0; line-height: 16px; }
 [data-look="soft"] #dash .card .l1:has(> .look-mark) .name { flex: 0 1 auto; }
 [data-look="soft"] #dash .card .l1 > .look-mark { margin: 0 auto 0 -2px; }
 [data-look="soft"] .chip.look-problem { background: #3a1719; color: #f1a7ab; }
@@ -67,7 +67,7 @@
 [data-look="soft"] #dash .pjc1 :is(.chip, .pjn) { padding: 1px 6px; }
 [data-look="soft"] #dash .tgh { font-size: 12.5px; letter-spacing: 0; text-transform: none; }
 [data-look="soft"] #dash .card { padding: 12px 14px; margin-bottom: 10px; }
-[data-look="soft"] #dash .card .l2.lm { padding: 0; }      /* the one list's ".lm" indents this line by accident */
+[data-look="soft"] #dash .card .l2.lm { display: block; overflow: visible; overflow-wrap: anywhere; padding: 0; }      /* the one list's ".lm" indents this line by accident; and WebKit's two-line clamp miscounts a tag that keeps together */
 [data-look="soft"] #dash .actm { border: 1px solid var(--line); border-radius: 16px; background: var(--bg); padding: 16px; }
 [data-look="soft"] #dash .machines { gap: 0; }
 [data-look="soft"] #dash .mrow { border-radius: 0; border-bottom-width: 0; padding: 9px 14px; }
