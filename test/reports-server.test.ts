@@ -143,6 +143,11 @@ portTest.concurrent("a message that says it was delivered but never arrives is s
   expect(await until(() => record("b1", 1).delivery.state === "delivered", 35_000)).toBe(true); expect(record("b1", 1).delivery).toMatchObject({ via: "typed", tries: 2 }); expect(couriers(c)).toBe(1); expect(heard(c).length).toBe(1);
   expect(record("a7", 2).delivery.state).toBe("failed"); expect((await project("a7")).undelivered).toBe(1); expect(await qd("a7", "reports")).toContain("NOT DELIVERED"); expect(read(log)).toContain("report #2 of x NOT delivered after 5 tries");
 }, 60_000);
+portTest.concurrent("a reviewer's Codex terminal is closed by its exact name once its report has arrived; a long Codex turn is not taken for finished", async () => {
+  expect(await until(() => read(join(T, "tmux")).includes("kill-session"), 15_000)).toBe(true); expect(read(join(T, "tmux")).split("\n").filter((l) => l.includes("kill"))).toEqual(["kill-session -t =cx-ab12"]);
+  expect(record("a9", 1).delivery.state).toBe("delivered"); expect((await thread("a9", 1)).state).toBe("done"); expect((await get("/api/sessions")).codex.find((x: any) => x.id === CX).state).toBe("working");
+  expect((await fetch(url("/api/codex/close"), { method: "POST", headers: { "content-type": "application/json" }, body: '{"tmux":"cx-ab12x"}' })).status).toBe(400);
+}, 30_000);
 portTest.concurrent("a thread at rest from before there were records is not reported again", async () => {
   expect(await until(async () => (await thread("a8")).land?.ahead === 1)).toBe(true); await Bun.sleep(9000); expect(record("a8", 1)).toBeNull();
 }, 60_000);

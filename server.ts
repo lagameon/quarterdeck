@@ -737,6 +737,12 @@ async function actCodexStart(body: any) {
   return json({ ok: true, tmux: name });
 }
 
+/** Close a terminal that was started from here, by its exact name. */
+async function actCodexClose(body: any) {
+  const name = String(body.tmux || ""); if (!/^cx-[0-9a-f]{4}$/.test(name)) return json({ error: "bad name" }, 400);
+  const r = await run(["tmux", "kill-session", "-t", `=${name}`], { timeoutMs: 5000 }); return json({ ok: r.code === 0 }, r.code === 0 ? 200 : 404);
+}
+
 // ───────────────────────────── PTY hub ─────────────────────────────
 // One PTY per target, shared by all viewers (tmux-like). Output kept in a ring buffer
 // so a reconnecting / second device gets the screen back (mosh-like).
@@ -1876,7 +1882,7 @@ async function pjDeliver(p: Project) {
       if (!limiterOf(p).hit()) pjSpinning(p);
       const t = p.threads.find((x) => x.name === r.thread);
       if (t && r.state === "idle" && /^review-/.test(t.name)) {                  // a reviewer has one thing to say: once it has arrived, it is out of the way
-        t.done = Date.now();
+        t.done = Date.now(); if (t.agent === "codex" && t.tmux) machine(t.node, "/api/codex/close", { tmux: t.tmux }).then(() => console.log(`[project] ${p.name}: closed the terminal of ${t.name} (${t.tmux})`)).catch(() => {});
       }
       pjSave(); return;
     }
@@ -2310,6 +2316,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/new") return actNew(body);
       if (path === "/api/resume") return actResume(body);
       if (path === "/api/send") { const r = await actSend(body); if (body.by !== "qd" && r.ok) userSaid("", String(body.target || ""), String(body.text ?? "")); return r; }
+      if (path === "/api/codex/close") return actCodexClose(body);
       if (path === "/api/codex/start") return actCodexStart(body);
       if (path === "/api/notify-prefs") return setNotifyPrefs(body);
       if (path === "/api/marks") return setMarks(body);
