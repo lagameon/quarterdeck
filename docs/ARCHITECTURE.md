@@ -59,6 +59,9 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | `selfcheck.json` | self-check | The last result |
 | data: `stats_cache.json` | `lib/stats.ts` | Token counts per day and session, read offset per transcript |
 | data: `uploads/` | attachments | Files for sessions without a usable project folder |
+| data: `reports/<project>/<n>.json` | `Ledger` (`lib/reports.ts`) | One report of a thread each, in full, with its delivery state; kept when the project is removed |
+| data: `reports/<project>/files-<thread>.json` | `folderMark` | How the folder looked at the thread's last report, to tell what changed since |
+| data: `outbox/` | `peerSend` | The text on its way to a coordinator; each file lives for a second |
 
 The page keeps its own small state in `localStorage` through `store` (chosen tab, language, open groups, "seen until", and a snapshot of the last session lists).
 
@@ -218,10 +221,10 @@ One page for several machines.
 
 - **Where:** `scripts/pjcheck.ts`, run by hand (`bun run pjcheck --cwd <folder>`), never by the server or the GitHub workflow: it needs a Claude login.
 - It starts this checkout's server on a free port with a temporary config, builds a project around a throw-away Haiku session and walks
-  through threads, reports, limits, pause, budget, rename and removal; two Codex threads and a review too, when Codex trusts the folder already.
-- **Not covered:** branches and merging (`test/land*.test.ts`), and Codex's questions in its terminal (`test/codex-server.test.ts`).
+  through threads, reports (a long one, one held while a question is open, none while a background command runs), limits, pause, budget, rename and removal; two Codex threads too, when Codex trusts the folder already.
+- **Not covered:** branches and merging (`test/land*.test.ts`), a review (it reads git: `test/reports*.test.ts`), and Codex's questions in its terminal (`test/codex-server.test.ts`).
 - **Clean-up is kept trivial** (the comment above `type Run` says how): nothing is created in the folder, there is no git, Codex's configuration is
-  only read, processes are stopped only through their handles. A killed run is not cleaned up after; the next one says what it left. Keep it that way: `test/pjcheck.test.ts` fails when the script gets the means to do more.
+  only read, processes are stopped only through their handles, the temp folder is known by device and inode, a session is touched only while its full id is the recorded one, and its conversation is deleted only once the session is seen to be gone. A killed run is not cleaned up after; the next one says what it left. Keep it that way: `test/pjcheck.test.ts` fails when the script gets the means to do more.
 - **Names:** every session of both checks is called `qd self-check` or `qd self-check …` (`lib/selfname.ts`); `watchJobs` and the page's `notifyTransitions` keep those out of pushes, toasts and sounds.
 
 ### Other agents and hooks
@@ -241,25 +244,50 @@ Anything in tmux can report "needs you" or "finished" through its own hook.
 
 A coordinator session hands work to threads (Claude Code or Codex, on any machine), hears when they stop, and the user merges.
 
-- **Where:** *coordinated projects* in `server.ts`; `lib/projects.ts` has the types, `threadState`, `Limiter`, and every
-  text a coordinator, thread or reviewer is given. A project's record lives on the machine its coordinator runs on.
+- **Where:** *coordinated projects* in `server.ts`; `lib/projects.ts` has the types, `threadState`, `Limiter`, and the
+  texts a coordinator, thread or reviewer is given; `lib/reports.ts` has everything about a report that needs no server. A project's record lives on the machine its coordinator runs on.
 - **`scripts/qd`** is what the coordinator runs. It passes its arguments to `POST /api/pj` on the same machine; `pjCommand` carries them out and answers in plain text.
 - **`POST /api/project`** is the page's side (`pjAct`): `op` = `create`, `update`, `pause`, `resume`, `remove`, `land`, `review`, `done`, `reopen`.
 - **`/api/land`** works on the machine that has the branch: GET shows what would be merged (`diff=1` adds the diff), POST merges (`landInfo`, `actLand`; the merge itself is `mergeBranch` in `lib/land.ts`).
 - **`machine(node, path, body)`** is the one way to call any machine's API, this one included.
 - **`projectThreadModel`** in the config (`PJ_MODEL`) is the model of the Claude threads started by `pjCommand`, reviewers included; without it, the account's default.
-- **State:** `projects.json`; in memory the hourly limiter, merge information, the coordinator's last words, the quota.
+- **State:** `projects.json` and the reports (below); in memory the hourly limiter, notices not sent yet, merge information, the coordinator's last words, the quota.
 
 `pjTick` runs every 3 s and, for each project:
 
 1. notes the coordinator's latest message, and pushes only if a paragraph in it begins `NEEDS YOU:`;
 2. pauses the project if its coordinator is gone or its budget is used (`pjBudget`: daily tokens, account quota);
 3. works out each thread's state, how long it has been working, and tells the coordinator after `checkMinutes`;
-4. refreshes merge information for a thread that has a branch;
-5. when a thread went idle, asks something or closed, sends `reportText` into the coordinator's conversation after about 2.5 s. Paused projects keep the report until they resume.
+4. refreshes merge information for a thread that has a branch, when the session moved and every 20 s while there is something to merge (the user may merge by hand);
+5. when a thread has finished, asks something or closed, writes a report down (`pjRecord`), also while the project is paused.
 
-Each round trip passes the `Limiter`; over the hourly limit the project pauses. A **review** is an ordinary thread named
-`review-…`, started with `reviewTask` and marked finished after its report. **Merging** is a plain `git merge` in the project
+**When a thread has finished.** All of: `threadState` is `idle`; nothing it started in the background still runs (`backgroundWork` reads `inFlight` of
+`state.json`; such a thread counts as `working`, `backgroundOnly` tells the two apart); this has not changed for `settleMs` (5 s, Codex 20 s); its last
+message is not empty and is not the one reported before (`msgMark`: the message's id, so the same words said again are news). A session in which nothing has been said is `fresh` and counts
+as `starting`. For Codex, `codexTurn` looks for the last start or end mark as far back as it takes: turns are often longer than any fixed tail.
+
+**A report** (`Report` in `lib/reports.ts`) holds the whole last message, the three opening lines every thread is asked for (`OPENING`, read by `parseBlock`),
+a reviewer's verdict, the branch with head and diffstat, the files (of the branch and not yet committed; without a branch, what `git status` and new commits show since the
+thread's previous report, whoever changed it), tokens, and what the user wrote to the thread from the page (`userSaid`; `machine()` marks the server's own messages with `by: "qd"`).
+`pjView` gives the page the latest one per thread as `report`. `qd report <thread> [n]` prints one to the byte, `qd reports` lists them with their delivery state.
+
+**Delivery** (`pjDeliver`, every 1.5 s; the decision is `deliveryStep`). Oldest first, one at a time. What is sent is `reportText`: whole up to `reportLimit` of the project
+(or `projectReportLimit` in the config, 8000 characters), else beginning and end with a line between them that says what is missing. Two ways:
+
+- *A message from another session* (`peerSend`), Claude Code's documented way: `claude -p "/qd-post <session> <file>"` with the small plug-in in `lib/qd-post`, whose
+  `command.run` hook calls `$.session.send`. No model is called; should the plug-in not load, the line would be a prompt, so the command has a dead API address, one tool and 15 s. A
+  message is read between two steps or starts a turn, and never answers a menu. `crossSessionInbound` of the user's Claude Code settings applies.
+- *Typed* (`/api/send` with `guard`), when the first does not work on this machine or was not seen: only while no menu is open and nothing stands in the input box (`coordScreen`, `draftIn`: a dim suggestion is not text).
+
+Either way it waits while a menu is open at the coordinator. A report is `delivered` only when its number appears in the coordinator's own transcript as a message (`reportIn`), and only then does it count for the `Limiter`.
+Otherwise it is sent again, five times at most, then it is `failed`: shown by `qd reports` and `undelivered`, pushed to the user, and tried again when the project is resumed.
+Notices (merged, still working) take the same way through `tellCoordinator`, but are kept in memory only.
+
+**For the page:** `GET /api/report?project=&n=` is a report in full; `GET /api/report-picture?project=&n=&file=<index>` serves a picture among its files. The path comes from the record, never from the request,
+and `readPicture` opens it only when the real file is inside the thread's working copy or the project folder. Pictures on another machine are listed, not shown.
+
+`qd` commands and delivered reports pass the `Limiter`; over the hourly limit the project pauses. A **review** is an ordinary thread named
+`review-…`, started with `reviewTask` and marked finished once its report is delivered; a Codex reviewer's terminal is closed then (`/api/codex/close`, by its exact name). **Merging** is a plain `git merge` in the project
 folder (`lib/land.ts`). It is refused while the folder has a merge, rebase, cherry-pick or revert of the user's open, or unresolved
 conflicts, or is on no branch. The thread's branch is resolved once, as `refs/heads/…`, and that commit is what is checked and merged. Then `git merge-tree --write-tree` tries the merge without touching the index or the files (**git 2.38 or newer**; an older one is
 refused with that message): on conflicts the error names the files and the folder is untouched. It is also refused when anything
@@ -314,7 +342,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 - *Thread bar*: `threadBarHtml`, `renderThreadBar`, `threadBarTap`: the project's conversations across the top.
 - *Threads view*: `renderPeer`, `peerThread`, `peerLayout`: one thread beside its coordinator, drawn by `miniChat`, a smaller reader of the same stream.
 - *Waiting questions*: `threadAsksTick` (every 3 s) lists asking threads above the message box; it answers only if the question is still the same.
-- *Reports and commands*: `pjtext.js` recognises `[report from thread …]`, `[from Quarterdeck] …` and `qd` calls in shell commands. Its patterns must match the texts in `lib/projects.ts`.
+- *Reports and commands*: `pjtext.js` recognises `[report from thread …]` with its number, `[from Quarterdeck] …` and `qd` calls in shell commands. Its patterns must match the texts in `lib/projects.ts` and `reportText`. `fillReport` completes a card from `/api/report`: opening lines, whole text, files, pictures.
 
 **i18n.** The English text is the key: `t("…")` in `app.js`, `data-i18n` in `index.html`, translations in `zh` in
 `i18n.js`. Where one English word needs two translations, the second use has its own key, and `en` holds the English to show for it. Texts the server writes itself use `tr()` and the `ZH` table in `server.ts`; `test/i18n.test.ts` fails on a key written twice and on a `tr()` text without Chinese.
@@ -331,7 +359,7 @@ update run `scripts/selfcheck.ts` and `scripts/pjcheck.ts`.
 
 | What | Fields or shape | Used in |
 |---|---|---|
-| `jobs/<id>/state.json` | `sessionId`, `resumeSessionId`, `name`, `intent`, `state`, `tempo`, `detail`, `needs`, `output`, `cwd`, `originCwd`, `createdAt`, `updatedAt`, `worktreePath`, `worktreeBranch` | `scanJobs`, `jobSessionId`, `targetCommand`, `actRm` |
+| `jobs/<id>/state.json` | `sessionId`, `resumeSessionId`, `name`, `intent`, `state`, `tempo`, `detail`, `needs`, `output`, `cwd`, `originCwd`, `createdAt`, `updatedAt`, `worktreePath`, `worktreeBranch`, `inFlight` (`tasks`, `queued`) | `scanJobs`, `jobSessionId`, `targetCommand`, `actRm` |
 | same | `respawnFlags` (`--model`, `--permission-mode`) | `handoffTick` |
 | `~/.claude.json` (or in the profile's directory) | `projects[<folder>].hasTrustDialogAccepted` | `trustedDirs` |
 | `projects/<folder>/<session>.jsonl` | One JSON object per line; the file moves when the session changes folder | `findSessionFile`, `Tail`, `lib/stats.ts` |
@@ -365,6 +393,7 @@ A question's tool call is written only after the answer. `pendingQuestion` works
 | `CLAUDE_CONFIG_DIR` separates logins and sessions | `profileEnv` |
 | Background sessions need the exact folder trusted; `attach` on a session just removed brings it back | `bgTrustError`; `beingRemoved` |
 | A background session works in a git worktree on its own branch | `landInfo`, thread texts in `lib/projects.ts` |
+| Messages between sessions: a mod's `$.session.send`, `-p` with a mod's command, `--plugin-dir`, `--tools`, `--setting-sources`, `--strict-mcp-config`; `origin.kind` = `peer` and `queue-operation` lines in the receiver's transcript | `peerSend`, `reportIn`, `lib/notes.ts` |
 | Hook JSON: `hook_event_name`, `message` | `agentNotify` |
 
 ### Claude Code: the terminal screen and keys
@@ -385,7 +414,7 @@ A question's tool call is written only after the answer. `pendingQuestion` works
 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | `codexScan` |
 | First line `session_meta`: `id` or `session_id`, `cwd`, `originator`, `source`, `thread_source`, `cli_version` | `codexMeta` |
 | `response_item` payloads: `message`, `custom_tool_call`, `function_call`, `local_shell_call` and their `…_output`; `compacted`; the `exec_command({cmd: …})` script; output with `chunk_id` and `exit_code` | `codexEvents` |
-| `task_started`, `task_complete`, `turn_aborted` | `codexState` |
+| `task_started`, `task_complete`, `turn_aborted`; `token_count` with `total_token_usage` | `codexMark`, `codexTurn`; `codexTokens` |
 | Questions on the screen, anywhere on it: "Would you like to run the following command?", "Press enter to confirm or esc to cancel", "Trust this folder?", "Do you trust the …", "Allow Codex to …" | `codexAsks`, in `cxAskTick`; `scripts/selfcheck.ts` looks for "Trust this folder" |
 | `codex resume <id>`, `-c notify=…`, `-a never`, `--`, `--version`; a `notify` line in `~/.codex/config.toml` | `actCodexStart`, `codexRefresh` |
 | The JSON given to the notify program: `type`, `last-assistant-message` | `agentNotify` |
@@ -403,7 +432,7 @@ already there. Call it with `api(nb(node) + "/api/…")` so that it reaches the 
 machine itself, check `auth.who === "local"`. If a hub would break with a node that lacks it, raise `PROTOCOL`.
 
 **A new thread state.** Start with `ThreadState` and `threadState` in `lib/projects.ts`. Then `pjTick` (is it worth a
-report?), `reportText` and, if the text is new, `parseReport` in `public/pjtext.js`; `pjCommand` (what may be done in that state). On the page: `TSTATE`, the
+report?), `reportText` (`lib/reports.ts`) and, if the text is new, `parseReport` in `public/pjtext.js`; `pjCommand` (what may be done in that state). On the page: `TSTATE`, the
 groups in `coordBlock`, and the places that filter by state (`threadBarHtml`, `peerThread`, `renderSide`, `renderPjStrip`);
 colours in `style.css`. Finished is not such a state: it is `thread.done`, shown as `"done"` by `pjView`. Tests: `test/projects.test.ts`, `test/pjtext.test.ts`.
 

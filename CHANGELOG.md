@@ -55,6 +55,13 @@ Changes since 0.4.0, up to 2026-12-28.
 - The hourly limit on round trips, which pauses a project that spins, grows with the number of threads. *Pause* stops a project at any time.
 - A thread shows its session's current name, and the coordinator can rename threads and itself.
 - A project in a folder below a trusted one can start threads.
+- A thread's report is kept in full and arrives whole up to 8000 characters (`projectReportLimit` in the config, `reportLimit` per project). A longer one keeps its beginning and its end, with a line that says what is missing and how to read it; before, everything after 1200 characters was cut without a word. `qd report` prints any report in full, `qd reports` lists them.
+- Reports no longer answer a question the coordinator has open: they wait until it is closed, and until nothing half-written stands in its input box if they have to be typed. Where Claude Code supports it they arrive as a message from another session.
+- A report counts as delivered only when it is seen in the coordinator's conversation; otherwise it is sent again, survives a restart, and in the end is shown as not delivered.
+- "It has stopped" is no longer reported while a background command or sub-agent of a thread runs, in the middle of a long Codex turn, or for a thread that has not said anything yet.
+- Every thread begins its final message with three lines: the result, what only you can decide, and what it did not verify. The report's card shows them apart, with the whole text, the files and the pictures the thread made.
+- What you write to a thread directly is passed on to the coordinator with that thread's next report.
+- The terminal of a Codex reviewer closes when its verdict has arrived, and a branch you merged by hand is no longer shown as ready to merge.
 - `projectThreadModel` in the config sets the model of the Claude threads a coordinator starts, reviewers included.
 - `scripts/pjcheck.ts` checks this end to end with a server and throw-away sessions of its own (about a minute; merging excepted).
 

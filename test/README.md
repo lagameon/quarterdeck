@@ -4,7 +4,7 @@
 bun test
 ```
 
-No Claude Code, no network and no running Quarterdeck needed; it takes about forty seconds, nearly all of it in the files that start a server and in the two `land` files, which work in
+No Claude Code, no network and no running Quarterdeck needed; it takes about two minutes and a half, nearly all of it in the files that start a server and in the two `land` files, which work in
 throw-away git repositories (git 2.38 or newer).
 
 Some tests start a server and have to listen on a local port. Where that is not allowed — a sandbox — they are skipped, and their
@@ -25,6 +25,7 @@ bullet blinks, a table drawn as a box. Each of those is now a test built on what
 | `land-server.test.ts` | The same through a server of its own, with an invented home folder and a stand-in for `claude`: when a thread is marked as merged and the coordinator is told. |
 
 | `codex-server.test.ts`, `keys-server.test.ts` | Which Codex record belongs to which terminal, notifications, `projectThreadModel`; the first keys to a terminal nobody had opened. Through a server of its own, with stand-ins for `claude`, `codex` and `tmux`. |
+| `reports.test.ts`, `reports-server.test.ts` | Reports of a project's threads: what is cut and how it says so, the three opening lines, when a thread counts as finished, holding, sending again, restart, pictures. The second through a server of its own, with a stand-in for `claude` that shows menus and takes messages. |
 | `pjcheck.test.ts` | What `scripts/pjcheck.ts` may remove when it cleans up, and above all what it must leave alone. |
 
 `fixtures/` holds screens recorded from real, throw-away sessions (Claude Code 2.1.332), with the banner and status
