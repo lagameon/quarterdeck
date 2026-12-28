@@ -2408,9 +2408,11 @@ function navInit() {
 }
 function navBuild() {
   if (!nav.el) return;
-  const all = [...$("#events").querySelectorAll(":scope > .ev.user:not(.pending), :scope > .ev.note.compact")];
+  // In a coordinator's conversation the landmarks are also the threads' reports: since reports arrive as messages from Quarterdeck and the
+  // user often answers by a choice rather than in words, such a conversation can have very few messages "of yours" — and then had no dots at all.
+  const all = [...$("#events").querySelectorAll(":scope > .ev.user:not(.pending), :scope > .ev.report, :scope > .ev.note.compact")];
   const shown = all.slice(-nav.max), more = all.length > shown.length || !!$("#earlierBtn");
-  const items = shown.map((el) => ({ el, kind: el.classList.contains("user") ? "user" : "compact", label: (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 70) || "…" }));
+  const items = shown.map((el) => ({ el, kind: el.classList.contains("user") ? "user" : el.classList.contains("report") ? "report" : "compact", label: (el.classList.contains("report") ? "↩ " : "") + (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 70) || "…" }));
   if (more) items.unshift({ el: null, kind: "more", label: t("earlier messages") });
   const sig = (cur?.sessionId || "") + "|" + items.map((x) => x.kind[0] + (x.el?.dataset.id || "")).join(",");
   nav.items = items;

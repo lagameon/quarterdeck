@@ -495,6 +495,7 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 #turnNav i { flex: 0 1 13px; min-height: 7px; width: 100%; position: relative; }
 #turnNav i::after { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: var(--dim); opacity: .45; transition: transform .1s, opacity .1s; }
 #turnNav i.compact::after { background: var(--warn); border-radius: 1px; }
+#turnNav i.report::after { background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent2); opacity: .7; }   /* a thread's report: a ring, your own message: a dot */
 #turnNav i.more::after { width: 9px; height: 2px; margin: -1px 0 0 -4.5px; border-radius: 1px; }
 #turnNav i.on::after { background: var(--text); opacity: 1; }
 #turnNav i.pick::after { background: var(--accent2); opacity: 1; transform: scale(1.7); }
