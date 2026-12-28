@@ -560,6 +560,10 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 .ev.report .rstate { color: var(--dim); } .ev.report .spacer { flex: 1; }
 .ev.report .rbody { font-size: 13.5px; margin-top: 4px; cursor: pointer; overflow-wrap: anywhere; } .ev.report .rbody p { margin: 4px 0; }
 .ev.report .rbody.clamp { max-height: 5.2em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+.ev.report .rblock { margin: 6px 0 4px; padding: 6px 9px; border-radius: 6px; background: var(--bg); font-size: 13.5px; overflow-wrap: anywhere; }
+.ev.report .rl + .rl { margin-top: 4px; } .ev.report .rl b { font-weight: 600; } .ev.report .rl.needs b { color: var(--warn); } .ev.report .rl.open { color: var(--dim); } .ev.report .rl ol { margin: 2px 0 0; padding-left: 20px; }
+.ev.report .rall { margin-top: 4px; min-height: 32px; } .ev.report .rfiles { margin-top: 6px; font-size: 13px; color: var(--dim); overflow-wrap: anywhere; } .ev.report .rfiles ul { margin: 4px 0; padding-left: 18px; }
+.ev.report .rpics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; } .ev.report .rpics img { display: block; max-width: min(100%, 320px); max-height: 240px; border-radius: 6px; border: 1px solid var(--line); background: #fff; }
 .ev.report .rpeek { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
 .ev.report .rpeek .mc-ev { max-height: 46vh; overflow-y: auto; }
 .tool.dispatch > summary { align-items: flex-start; } .tool.dispatch .dlines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-family: inherit; }

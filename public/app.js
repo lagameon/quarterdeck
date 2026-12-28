@@ -1444,6 +1444,27 @@ $("#bgStrip").addEventListener("click", (e) => {
   x.det.classList.add("flash"); setTimeout(() => x.det.classList.remove("flash"), 1600);
 });
 
+// A report's card, from the project's record of it (GET /api/report): the three opening lines set apart, the whole text, the files, the pictures.
+// What the conversation holds may be cut in the middle. Without an answer the card stays as the conversation has it.
+async function fillReport(div, p, n) {
+  const at = `project=${encodeURIComponent(p.id)}&n=${n}`; let r; try { r = await api(`${nb(p.home)}/api/report?${at}`); } catch { return; }
+  const body = div.querySelector(".rbody"); if (!body || !r?.text) return;
+  const row = (k, label, v) => (v.length ? `<div class="rl ${k}"><b>${label}</b> ${v.length > 1 ? `<ol>${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : esc(v[0])}</div>` : "");
+  const b = r.block, html = b ? row("res", t("Result:"), [b.result]) + row("needs", t("Needs you:"), b.needs) + row("open", t("Not verified:"), b.unverified) : "";
+  if (html) { const el = document.createElement("div"); el.className = "rblock"; el.innerHTML = html; body.before(el); }
+  body.innerHTML = md(html && r.details ? r.text.slice(r.details) : r.text);      // the three lines stand above, so the text goes on after them
+  const more = document.createElement("button"); more.type = "button"; more.className = "mini rall";
+  const paint = () => { more.textContent = body.classList.contains("clamp") ? t("Show all") : t("Show less"); }; paint();
+  more.onclick = () => body.classList.toggle("clamp"); new MutationObserver(paint).observe(body, { attributes: true, attributeFilter: ["class"] }); body.after(more);
+  requestAnimationFrame(() => { more.hidden = body.classList.contains("clamp") && body.scrollHeight <= body.clientHeight + 2; });
+  if (r.files?.length) {
+    const el = document.createElement("div"); el.className = "rfiles";
+    el.innerHTML = `<details><summary>${t("Files ({n})", { n: r.files.length })}</summary><ul>${r.files.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></details>`;
+    const pics = r.pictures || []; if (pics.length) { const box = document.createElement("div"); box.className = "rpics"; el.append(box);
+      for (const i of pics.slice(0, 12)) { const a = document.createElement("a"), img = document.createElement("img"); a.href = img.src = `${nb(p.home)}/api/report-picture?${at}&file=${i}`; a.target = "_blank"; a.rel = "noopener"; img.loading = "lazy"; img.alt = a.title = r.files[i]; img.onerror = () => a.remove(); a.append(img); box.append(a); } }
+    more.after(el);
+  }
+}
 function addEvent(e) {
   const ev = $("#events");
   const ts = Date.parse(e.ts);
@@ -1511,7 +1532,8 @@ function addEvent(e) {
     const r = parseReport(e.text), p = pjOfCur(), x = p?.threads.find((y) => y.name === r.name);
     div.className = `ev report ${r.kind}`;
     div.innerHTML = `<div class="rh"><span class="rarrow">↩</span>${x ? `<a class="rname" href="${threadHref(x)}">${esc(r.name)}</a>` : `<b class="rname">${esc(r.name)}</b>`}${agentTag(r.agent === "codex")}<span class="rstate">${t({ stopped: "stopped (thread)", asking: "asks you", closed: "closed" }[r.kind])}</span><span class="spacer"></span>${x ? `<button class="mini" data-peek>${t("Look inside")}</button>` : ""}</div>${r.body ? `<div class="rbody clamp">${md(r.body)}</div>` : ""}<div class="rpeek" hidden></div>`;
-    div.querySelector(".rbody")?.addEventListener("click", (ev2) => { if (!ev2.target.closest("a")) ev2.currentTarget.classList.toggle("clamp"); });
+    div.querySelector(".rbody")?.addEventListener("click", (ev2) => { if (!ev2.target.closest("a, img, button")) ev2.currentTarget.classList.toggle("clamp"); });
+    if (r.n && r.kind === "stopped" && p) fillReport(div, p, r.n);
     const pk = div.querySelector("[data-peek]");
     if (pk) pk.onclick = () => {
       if (cur.tab === "pj") { peerSelect(r.name); return; }       // the thread is, or can be, right beside
