@@ -39,7 +39,7 @@ Five ideas explain most of the code:
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
-| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `look-apple.css` (the second look: colours and appearance only, every rule under `<html data-look="apple">`; the choice is kept on the device as `look`, set before the first paint in `index.html`, offered by `lookLinks` in `app.js`), `i18n.js`, `home.js` (what is in the list, and where), `activity.js` (activity map, quota, ranking), `pjtext.js` (reads a coordinator's messages; what a thread needs), `sw.js` |
+| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `look-soft.css` (the second look: the classic colours in rounder shapes, every rule under `<html data-look="soft">`; the choice is kept on the device as `look`, set before the first paint in `index.html`, offered by `lookLinks` in `app.js`), `i18n.js`, `home.js` (what is in the list, and where), `activity.js` (activity map, quota, ranking), `pjtext.js` (reads a coordinator's messages; what a thread needs), `sw.js` |
 | `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
@@ -365,7 +365,7 @@ What to know before changing it:
 - Beside the sidebar: `renderPjStrip` draws `bigCard`s, then `#pluginTop`, `renderOverview` → `drawActivity`: the activity map with today, quota and the busiest sessions under it (at most 1200 px wide), and once unfolded (`ovOpen`, the same device setting as on a phone) the numbers in words, `machinesBlock`, and the device's settings. No session cards: the sidebar lists the same sessions.
 - Without it: a strip of small project cards and the columns of session cards.
 - The excerpt on a big card is `plainWords`, a thread's colour and place `threadGroup` and `openThreads` (all in `pjtext.js`, with `cardRows`; the project page groups by the same `threadGroup`). `cardRows` says how many cards stand in each row, and `fitCards` lays them out and hides what does not fit in two rows once the card is drawn, from the end, so a thread that asks is the last to go.
-- The block: `activityRows`, `shadeScale` (five shades by quantile), `compareDay`, `quotaBar`, `ranked` in `public/activity.js`. A day's `hours` are 24 numbers from `lib/stats.ts` through `lib/hours.ts`; `null` for the day = no figures (an older cache or node, never drawn as zero), `null` for an hour = still to come. *Top today* is `topOut`, by output like the day's total; `top` adds fresh input and cache writes. The usage page of the one-list home keeps the tiles and charts.
+- The block: `activityRows`, `shadeScale` (five shades by quantile), `compareDay`, `quotaBar`, `ranked` in `public/activity.js`. In the Soft look a day can be chosen (`shownDay`, `pickedDay`): each day carries its own `topOut`, and `machines[].dayTops` is false for a node too old to send them. A day's `hours` are 24 numbers from `lib/stats.ts` through `lib/hours.ts`; `null` for the day = no figures (an older cache or node, never drawn as zero), `null` for an hour = still to come. *Top today* is `topOut`, by output like the day's total; `top` adds fresh input and cache writes. The usage page of the one-list home keeps the tiles and charts.
 - The style rules stand between `@project-cards` and `@end` in `style.css` and start from `#dash`. Tests: `test/dashcards.test.ts`, `pagecheck.py dash`.
 
 **The message box** belongs to the open conversation: text and files are put away (`putAway`) and brought back (`openDraft`) per `ctxKey`.
@@ -487,7 +487,7 @@ same key in `public/i18n.js`. Search for the key first: a second entry silently 
 `scripts/record-screens.ts`, replace private values, add a failing test, then change the parser. Keep the old shape working: the machines of a fleet are rarely on the same version.
 
 **A colour or a rule of the page.** Classic is `style.css`; `scripts/demo/pagecheck.py look` holds it to `scripts/demo/classic-look.json` (after a wanted change:
-`pagecheck.py look --record`). A colour written out in `style.css` instead of a variable also needs its counterpart in `look-apple.css`. There, mind that an id
-inside `:is(…)` or `:not(…)` gives the whole rule the weight of an id (use `:where`); text colours must be among those `test/look.test.ts` checks for contrast.
+`pagecheck.py look --record`). The second look, `look-soft.css`, has no colours of its own (`test/look.test.ts`). In it, mind that an id inside `:is(…)` or
+`:not(…)` gives the whole rule the weight of an id (use `:where`).
 
 **A new file for the page.** Put it in `public/` and add it to `isShell` in `sw.js`, otherwise it is fetched over the network at every start.

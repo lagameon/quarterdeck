@@ -15,7 +15,7 @@ const cache = (v: number, extra: object) => writeFileSync(join(conf, "stats_cach
 beforeAll(async () => {
   if (!canListen) return; mkdirSync(join(H, ".claude/jobs"), { recursive: true }); mkdirSync(conf);
   const serve = (body: object) => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => new URL(r.url).pathname === "/api/stats" ? Response.json(body) : new Response("{}", { status: 404 }) }); nodes.push(s); return `http://127.0.0.1:${s.port}`; };
-  const fresh = serve(answer(() => ({ hours: hours({ 3: 20, 9: 30 }) }), { top: [{ name: "far", href: "#/job/f1", tokens: 5000 }], topOut: [{ name: "far", href: "#/job/f1", tokens: 150 }] })), old = serve(answer(() => ({}), { top: [{ name: "older", href: "#/job/o1", tokens: 7000 }] }));
+  const fresh = serve(answer(() => ({ hours: hours({ 3: 20, 9: 30 }), topOut: [{ name: "far", href: "#/job/f1", tokens: 150 }, { name: "gone there", href: "", tokens: 5 }] }), { top: [{ name: "far", href: "#/job/f1", tokens: 5000 }], topOut: [{ name: "far", href: "#/job/f1", tokens: 150 }] })), old = serve(answer(() => ({}), { top: [{ name: "older", href: "#/job/o1", tokens: 7000 }] }));
   const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = probe.port!; probe.stop(true);
   writeFileSync(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, nodeId: "desk", nodeLabel: "Desk", nodes: [{ id: "fresh", label: "Fresh", url: fresh }, { id: "old", label: "Old", url: old }] }));
   cache(4, { hours: hours({ 0: 100, 9: 200 }), outs: { reads: 100, writes: 200 } });
@@ -34,7 +34,13 @@ portTest("the busiest sessions by output, over all machines; the older list by w
   expect(d.top.map((x: any) => [x.name, x.tokens])).toEqual([["older", 7000], ["far", 5000], ["reads", 1100], ["writes", 210]]);
   for (const x of d.topOut) expect(x.tokens).toBeLessThanOrEqual(d.days[13].out);
 });
+portTest("every day has its own busiest sessions, over all machines; no link where the record is gone; a machine without them is known", async () => {
+  const d = await stats(), of = (i: number) => d.days[i].topOut.map((x: any) => [x.name, x.tokens, x.href, x.node]);
+  const far = ["far", 150, "#/job/f1/fresh", "Fresh"], gone = ["gone there", 5, "", "Fresh"], mine = [["writes", 200, "", undefined], far, ["reads", 100, "", undefined], gone];
+  expect(of(12)).toEqual(mine); expect(of(13)).toEqual(mine); expect(of(3)).toEqual([far, gone]);      // on the older days only the node did something
+  expect(d.machines.map((m: any) => m.dayTops)).toEqual([true, true, false]);
+});
 portTest("while the cache is an older one: no hours and no such list of its own, instead of zeros", async () => {
-  cache(2, {}); const own = await stats("&local=1"); expect(own.days.every((x: any) => x.hours === null)).toBe(true); expect(own.topOut).toBeNull(); expect(own.top.length).toBe(2);
+  cache(2, {}); const own = await stats("&local=1"); expect(own.days.every((x: any) => x.hours === null)).toBe(true); expect(own.topOut).toBeNull(); expect(own.days.some((x: any) => x.topOut)).toBe(false); expect(own.top.length).toBe(2);
   const all = await stats(); expect(all.machines[0].hours).toBe(false); expect(all.days[12].hours[9]).toBe(30); expect(all.topOut.map((x: any) => x.name)).toEqual(["far"]);
 });

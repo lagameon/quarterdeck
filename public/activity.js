@@ -37,3 +37,9 @@ export function quotaBar(b) {
 export function ranked(top, n = 5) {
   const xs = [...(top || [])].filter((x) => x.tokens > 0).sort((a, b) => b.tokens - a.tokens).slice(0, n); return xs.map((x) => ({ ...x, share: (100 * x.tokens) / xs[0].tokens }));
 }
+/** The day the figures stand for: the chosen one, or the last (today) when none is chosen or it has left the map. { i, day, today, top, lacking }:
+ *  top = the day's busiest sessions, null where no machine has such a list; lacking = the machines whose sessions are not in it. */
+export function shownDay(st, date) {
+  const last = st.days.length - 1, at = st.days.findIndex((d) => d.date === date), i = at < 0 ? last : at, today = i === last, day = st.days[i];
+  return { i, day, today, top: today ? st.topOut : day.topOut || null, lacking: today ? [] : (st.machines || []).filter((m) => !m.ok || !m.dayTops).map((m) => m.label) };
+}

@@ -5,7 +5,7 @@ import { marked } from "/vendor/marked.mjs";
 import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
-import { STEPS, activityRows, compareDay, quotaBar, ranked, withoutHours } from "/activity.js";
+import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, reportOf } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
@@ -126,9 +126,9 @@ const newHome = () => store.get("home") === "new";
 const refreshPlugins = () => Promise.all(plug.refresh.map((f) => Promise.resolve().then(f).catch((e) => console.warn(e))));
 // Language: this device's own choice (the switch at the bottom of the dashboard), else the server's "lang" setting.
 const LANGS = [["en", "English"], ["zh", "中文"]];
-// The look is this device's choice, too: "classic" (the default) or "apple" (public/look-apple.css). index.html sets it before the first paint.
-const look = () => (store.get("look") === "apple" ? "apple" : "classic");
-const lookLinks = () => `${t("Look")}: ${[["classic", t("Classic")], ["apple", t("Apple")]].map(([k, n]) => (k === look() ? `<b>${n}</b>` : `<a href="#" data-setlook="${k}">${n}</a>`)).join(" · ")}`;
+// The look is this device's choice, too: "classic" (the default) or "soft" (public/look-soft.css: rounder shapes, and a day of the activity map can be chosen). index.html sets it before the first paint.
+const look = () => (store.get("look") === "soft" ? "soft" : "classic");
+const lookLinks = () => `${t("Look")}: ${[["classic", t("Classic")], ["soft", t("Soft")]].map(([k, n]) => (k === look() ? `<b>${n}</b>` : `<a href="#" data-setlook="${k}">${n}</a>`)).join(" · ")}`;
 // Both start from what this device saw last time (no waiting on the network) and are refreshed in the background;
 // a changed server setting applies on the next open.
 async function initLang() {
@@ -861,13 +861,13 @@ function renderPage(name) {
   try { p.render($("#pluginPage")); } catch (e) { console.warn(e); }
 }
 const fmtTok = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
-let overviewSig = "";
+let overviewSig = "", pickedDay = "";      // pickedDay: the day chosen in the activity map ("" = today); not kept
 const ovOpen = () => route().view === "usage" || store.get("ovOpen") === "1"; // the overview is one tappable line until opened; remembered on this device
 function renderOverview() {
   const st = stats; const el = $("#overview"); if (!el) return;
   const jobsNow = { run: data.jobs.filter((j) => jobState(j) === "working").length, wait: data.jobs.filter(isBlocked).length,
     doneToday: data.jobs.filter((j) => j.state === "done" && j.updatedAt && new Date(j.updatedAt).toDateString() === new Date().toDateString()).length };
-  const sig = JSON.stringify([st?.updatedAt, st?.quota, st?.machines, jobsNow, wide(), ovOpen(), data.accounts]); if (sig === overviewSig) return; overviewSig = sig;
+  const sig = JSON.stringify([st?.updatedAt, st?.quota, st?.machines, jobsNow, wide(), ovOpen(), data.accounts, pickedDay]); if (sig === overviewSig) return; overviewSig = sig;
   if (!st?.ready) { el.innerHTML = `<div class="empty">${t("building usage stats…")}</div>`; return; }
   const td = st.days[st.days.length - 1];
   const tile = (label, val, sub = "") => `<div class="tile"><div class="tv">${val}</div><div class="tl">${label}</div>${sub ? `<div class="ts2">${sub}</div>` : ""}</div>`;
@@ -923,10 +923,10 @@ function renderOverview() {
 // The home page's statistics: the activity map, and beside it today, quota and the busiest sessions; further numbers in words once unfolded.
 const dayWords = (date) => { const d = new Date(date + "T12:00"), zh = getLang() === "zh", f = (o) => d.toLocaleDateString(zh ? "zh-CN" : "en-GB", o); return zh ? `${f({ month: "long", day: "numeric" })}${f({ weekday: "short" })}` : `${f({ weekday: "short" })} ${d.getDate()} ${f({ month: "short" })}`; };
 function drawActivity(el, st, { done, models, byMachine, signedIn }) {
-  const td = st.days[st.days.length - 1], rows = activityRows(st.days), some = rows.some((r) => r.known), open = ovOpen(), narrow = !wide(), zh = getLang() === "zh", last = rows.length - 1;
+  const td = st.days[st.days.length - 1], rows = activityRows(st.days), some = rows.some((r) => r.known), open = ovOpen(), narrow = !wide(), zh = getLang() === "zh", last = rows.length - 1, picks = look() === "soft", on = shownDay(st, picks ? pickedDay : ""), dd = on.day;
   const letter = (d) => new Date(d + "T12:00").toLocaleDateString(zh ? "zh-CN" : "en-GB", { weekday: "narrow" }), figures = (d) => [t("{n} output tokens", { n: fmtTok(d.out) }), t("{n} active sessions", { n: d.sessions }), t("{n} turns", { n: d.turns })].join(" · ");
   const map = rows.map((r, i) => { const d = st.days[i];
-    return `<div class="actm-row${r.weekend ? " we" : ""}${i === last ? " today" : ""}"><span class="actm-day">${i === last ? t("today") : `${Number(r.date.slice(8))} <i>${letter(r.date)}</i>`}</span><div class="actm-cells">${r.cells.map((c) => `<i class="s${c.shade}" data-tip="${esc(t("{d}, {a}–{b}: {n} tokens", { d: dayWords(r.date), a: c.hour, b: c.hour + 1, n: fmtTok(c.value) }))}"></i>`).join("")}</div>` +
+    return `<div class="actm-row${r.weekend ? " we" : ""}${i === last ? " today" : ""}${!on.today && i === on.i ? " sel" : ""}"${picks ? ` data-day="${r.date}" role="button" tabindex="0" aria-pressed="${!on.today && i === on.i}" aria-label="${esc(`${t("Show this day")}: ${dayWords(r.date)}, ${figures(d)}`)}"` : ""}><span class="actm-day">${i === last ? t("today") : `${Number(r.date.slice(8))} <i>${letter(r.date)}</i>`}</span><div class="actm-cells">${r.cells.map((c) => `<i class="s${c.shade}" data-tip="${esc(t("{d}, {a}–{b}: {n} tokens", { d: dayWords(r.date), a: c.hour, b: c.hour + 1, n: fmtTok(c.value) }))}"></i>`).join("")}</div>` +
       `<span class="actm-total" data-tip="${esc(`${dayWords(r.date)}: ${figures(d)}`)}"><i style="width:${r.share * 1.2}px"></i><b>${fmtTok(d.out)}</b></span></div>`; }).join("");
   const lacking = withoutHours(st.machines), what = !some ? t("The hourly figures are being worked out…") : t("tokens written per hour") + (lacking.length ? ` · ${t("without {m}", { m: esc(lacking.join(", ")) })}` : (st.machines || []).length > 1 ? ` · ${t("all machines")}` : "");
   const cmp = compareDay(st.days), than = !cmp ? "" : cmp.kind === "more" ? t("about {n}× a usual day", { n: cmp.times }) : t(cmp.kind === "quiet" ? "a quiet day so far" : "about a usual day");
@@ -935,17 +935,23 @@ function drawActivity(el, st, { done, models, byMachine, signedIn }) {
     const b = quotaBar(raw), why = b.note === "out" ? t("signed out") : b.note === "bad" ? raw.note || raw.state : b.w === null ? t("no data") : "";
     const notes = [b.hLevel ? `${t("5-hour window {p}%", { p: b.h })}, ${words[b.hLevel]}` : "", b.note === "old" ? t("snapshot is {h} hours old", { h: b.age }) : ""].filter(Boolean).join(" · ");
     return `<div class="actm-q" title="${b.h === null ? "" : esc(t("5-hour window {p}%", { p: b.h }))}"><span class="actm-name">${esc(b.label)}</span>${why ? `<span class="actm-why">${esc(why)}</span>` : `<span class="actm-meter"><span><i class="${b.level}" style="width:${b.w}%"></i></span>${b.h === null ? "" : `<span class="five"><i class="${b.hLevel}" style="width:${b.h}%"></i></span>`}</span><span class="actm-pct ${b.level}">${b.w}%</span><span class="actm-word ${b.level}">${b.level ? words[b.level] : ""}</span>`}${notes ? `<small>${esc(notes)}</small>` : ""}</div>`; }).join("")}</section>`;
-  const tops = ranked(st.topOut), top = !tops.length ? "" : `<section><h3>${t("Top today")}</h3>${tops.map((x) => `<a class="actm-top" href="${x.href}"><span class="actm-name">${esc(x.name)}</span>${x.node ? `<span class="chip host">${esc(x.node)}</span>` : ""}<span class="actm-bar"><i style="width:${x.share}%"></i></span><span class="actm-n">${fmtTok(x.tokens)}</span></a>`).join("")}</section>`;
+  const tops = ranked(on.top), top = !tops.length && on.today ? "" : `<section><h3>${on.today ? t("Top today") : t("Top that day")}</h3>${!on.top ? `<p>${t("no list for this day")}</p>` : !tops.length ? `<p>${t("nothing written that day")}</p>` : ""}${tops.map((x) => `<a class="actm-top"${x.href ? ` href="${x.href}"` : ""}><span class="actm-name">${esc(x.name)}</span>${x.node ? `<span class="chip host">${esc(x.node)}</span>` : ""}<span class="actm-bar"><i style="width:${x.share}%"></i></span><span class="actm-n">${fmtTok(x.tokens)}</span></a>`).join("")}${on.top && on.lacking.length ? `<p>${t("without {m}", { m: esc(on.lacking.join(", ")) })}</p>` : ""}</section>`;
   const line = (...xs) => `<p>${xs.filter(Boolean).join(" · ")}</p>`;
   const more = !open ? "" : `<div class="actm-words">${byMachine}${line(t("{n} turns", { n: td.turns }), t("{n} tool calls", { n: td.tools }))}${line(t("{n} input tokens", { n: fmtTok(td.inp + td.cr) }), t("{n} from cache", { n: fmtTok(td.cr) }))}${models ? line(`${t("Models")}: ${models}`) : ""}
     ${multiAccount() && signedIn.length ? line(`${t("Accounts")}: ${signedIn.map((a) => `<span title="${esc(a.email || a.id)}">${esc(acctLabel(a.id))}${a.planTier ? ` (${esc(a.planTier)})` : ""}${a.loginExpiresAt ? t(" · until {d}", { d: esc(a.loginExpiresAt.slice(5, 10)) }) : ""}</span>`).join(", ")}`) : ""}${line(ago(st.updatedAt) === "now" ? t("stats updated just now") : t("stats updated {t} ago", { t: ago(st.updatedAt) }))}</div>`;
-  el.innerHTML = `<div class="actm"><h3>${t("Activity · last {n} days", { n: rows.length })}</h3><div class="actm-cols"><div class="actm-left"><div class="actm-map"><div class="actm-hours">${[0, 6, 12, 18, 24].map((h) => `<span style="left:${(h / 24) * 100}%">${h}</span>`).join("")}</div>${map}</div>
-      ${narrow ? `<p class="actm-now">${t("Today")}: ${figures(td)}</p>` : ""}<div class="actm-legend"><span>${t("less")}${Array.from({ length: STEPS }, (_, k) => `<i class="s${k + 1}"></i>`).join("")}${t("more")}</span><span>${what}</span></div></div>
-    <div class="actm-right"><section><h3>${t("Today")}</h3><div class="actm-big">${fmtTok(td.out)} <small>${t("tokens written")}</small></div>${than ? `<p>${than}</p>` : ""}<p class="actm-few">${[t("{n} finished", { n: done }), t("{n} active sessions", { n: td.sessions }), t("{n} messages from you", { n: td.prompts })].join(" · ")}</p></section>${quota}${top}</div></div>
+  el.innerHTML = `<div class="actm"><h3>${t("Activity · last {n} days", { n: rows.length })}</h3><div class="actm-cols"><div class="actm-left"><div class="actm-map${on.today ? "" : " picked"}"><div class="actm-hours">${[0, 6, 12, 18, 24].map((h) => `<span style="left:${(h / 24) * 100}%">${h}</span>`).join("")}</div>${map}</div>
+      ${narrow ? `<p class="actm-now">${on.today ? t("Today") : dayWords(dd.date)}: ${figures(dd)}</p>` : ""}<div class="actm-legend"><span>${t("less")}${Array.from({ length: STEPS }, (_, k) => `<i class="s${k + 1}"></i>`).join("")}${t("more")}</span><span>${what}</span></div></div>
+    <div class="actm-right"><section><h3>${on.today ? t("Today") : `${dayWords(dd.date)} <button class="actm-back">${t("back to today")}</button>`}</h3><div class="actm-big">${fmtTok(dd.out)} <small>${t("tokens written")}</small></div>${than && on.today ? `<p>${than}</p>` : on.today ? "" : `<p>${t("{n} turns", { n: dd.turns })}</p>`}<p class="actm-few">${[on.today ? t("{n} finished", { n: done }) : "", t("{n} active sessions", { n: dd.sessions }), t("{n} messages from you", { n: dd.prompts })].filter(Boolean).join(" · ")}</p></section>${quota}${top}</div></div>
     <div class="actm-end"><button id="ovToggle" aria-expanded="${open}">${open ? `${t("Collapse")} ▴` : `${t("All statistics")} ▾`}</button></div>${more}</div>`;
   $("#ovToggle").onclick = () => { store.set("ovOpen", open ? "0" : "1"); overviewSig = ""; hideTip(); renderOverview(); };
   const g = el.firstElementChild, tip = (e) => { const c = e.target.closest("[data-tip]"); c ? showTip(c.dataset.tip, e) : hideTip(); };
   g.addEventListener("mousemove", tip); g.addEventListener("click", tip); g.addEventListener("mouseleave", hideTip);
+  if (!picks) return;
+  // A day of the map: chosen by a tap or Enter, put back by a second one, by "back to today" or by choosing today itself.
+  const pick = (date) => { pickedDay = date === td.date || date === pickedDay ? "" : date; renderOverview(); };
+  g.querySelector(".actm-map").addEventListener("click", (e) => { const r = e.target.closest("[data-day]"); if (r) pick(r.dataset.day); });
+  g.querySelector(".actm-map").addEventListener("keydown", (e) => { const r = e.target.closest("[data-day]"); if (!r || (e.key !== "Enter" && e.key !== " ")) return; e.preventDefault(); const date = r.dataset.day; pick(date); $(`#overview [data-day="${date}"]`)?.focus(); });
+  g.querySelector(".actm-back")?.addEventListener("click", () => pick(""));
 }
 // Single-series column chart: thin columns (≤24px), 4px rounded top, hairline baseline, peak labelled, tooltip per column.
 function barChart(title, days, val, tip, fmt) {

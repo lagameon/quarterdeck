@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addHours, dayHours, hasHours } from "../lib/hours";
 // @ts-ignore — a plain browser module
-import { STEPS, activityRows, compareDay, quotaBar, ranked, shadeScale, withoutHours } from "../public/activity.js";
+import { STEPS, activityRows, compareDay, quotaBar, ranked, shadeScale, shownDay, withoutHours } from "../public/activity.js";
 
 /** Runs the real lib/stats.ts on one transcript, in a time zone. Dates near now: older files' days are dropped after 35 days. */
 function bucket(tz: string, at: [string, number][], first?: object) {
@@ -74,6 +74,11 @@ test("quota: high from 80 %, very high from 95 %, an old snapshot says so, a fig
 test("the ranked list: largest first, five at most, shares of the largest, the list it came from unchanged", () => {
   const xs = [["a", 10], ["b", 40], ["c", 0], ["d", 20], ["e", 5], ["f", 1], ["g", 2]].map(([name, tokens]) => ({ name, tokens }));
   expect(ranked(xs).map((x: any) => [x.name, x.share])).toEqual([["b", 100], ["d", 50], ["a", 25], ["e", 12.5], ["g", 5]]); expect(xs[0].name).toBe("a"); expect(ranked([])).toEqual([]); expect(ranked(undefined)).toEqual([]);
+});
+test("the day that is shown: the chosen one; today when none is chosen or it is no longer on the map", () => {
+  const st = { topOut: ["now"], days: [{ date: "a", topOut: ["x"] }, { date: "b" }, { date: "c", topOut: ["c"] }], machines: [{ label: "m1", ok: true, dayTops: true }, { label: "m2", ok: true }, { label: "m3", ok: false }] };
+  expect(shownDay(st, "a")).toEqual({ i: 0, day: st.days[0], today: false, top: ["x"], lacking: ["m2", "m3"] }); expect(shownDay(st, "b").top).toBeNull();
+  for (const none of ["", "c", "gone"]) expect(shownDay(st, none)).toMatchObject({ i: 2, today: true, top: ["now"], lacking: [] });
 });
 test("the blue steps: each clearly lighter than the one before, the darkest visible on the page, an empty hour hardly", () => {
   const css = readFileSync(join(import.meta.dir, "../public/style.css"), "utf8"), hex = (n: string) => new RegExp(`--${n}: (#[0-9a-f]{6})`).exec(css)![1];

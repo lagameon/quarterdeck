@@ -1,0 +1,79 @@
+/* The "Soft" look: the classic colours, state edges and blue selection in rounder shapes with more air — switched on per device (localStorage
+   "look", <html data-look="soft">). Every selector starts from [data-look="soft"] (test/look.test.ts), so the classic look cannot be touched from
+   here. No colour of its own: only the variables of style.css and the ones it writes out for tags and the selected row.
+   To remove it: delete this file, its <link> and the line before it in index.html, its name in sw.js, and look() / lookLinks() / the day in app.js. */
+
+/* ── capsules: tags and buttons ── */
+[data-look="soft"] :is(.chip, .count, .gcount, .pjn) { border-radius: 999px; padding: 1px 8px; }
+[data-look="soft"] #side .hn { border: 0; border-radius: 999px; padding: 1px 7px; font-size: 10.5px; line-height: 16px; white-space: nowrap; background: #1b2a3c; }
+[data-look="soft"] #side .hn.ag.claude { background: #2e211b; }
+[data-look="soft"] #side .hn.ag.codex { background: #1d2b22; }
+[data-look="soft"] :is(#top, #dash, dialog .row) button:where(:not(.icon, .x, .hx, .ov-x, .ov-line, .more, #ovToggle, .dopts button)), [data-look="soft"] #dash :is(a.btnlink, .dact a.btn) { border-radius: 999px; }
+[data-look="soft"] #newBtn { padding: 6px 16px; }
+[data-look="soft"] dialog { border-radius: 16px; }
+[data-look="soft"] dialog .row button { padding: 6px 18px; }
+[data-look="soft"] #side summary .hn.ag.claude { background: #1d3150; }      /* "2 ▶": how many work, not the agent */
+[data-look="soft"] #side summary .hn.ag.codex { background: #183324; }       /* "1 ↑": how many are ready to merge */
+
+/* ── sidebar: every group one rounded container ── */
+[data-look="soft"] #sideFilter { margin: 10px 10px 4px; border-radius: 999px; padding: 7px 14px; }
+[data-look="soft"] body:not(.onelist) #sideList { padding: 0 10px 24px; }
+[data-look="soft"] #sideList .sg { margin-top: 8px; padding: 10px 10px 6px; font-size: 12px; letter-spacing: 0; text-transform: none; }
+/* A row paints the container it stands in: the first and the last row of a group carry its corners. */
+[data-look="soft"] #sideList .si { position: relative; margin: 0; padding: 8px 10px 8px 14px; border: 0; border-radius: 0; background: var(--panel2); }
+[data-look="soft"] #sideList .si .n { align-items: center; }
+[data-look="soft"] #sideList .si .n b { font-size: 13.5px; }
+[data-look="soft"] #sideList .si .d { font-size: 12px; margin-top: 1px; }
+[data-look="soft"] #sideList .si .d:empty { display: none; }
+[data-look="soft"] #sideList .si.on { background: #22304a; }
+[data-look="soft"] #sideList .sg + .si, [data-look="soft"] #sideList > .si:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+[data-look="soft"] #sideList > .si:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+[data-look="soft"] #sideList > .si:has(+ .sg), [data-look="soft"] #sideList > .si:has(+ .sgrp) { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+/* the state edge: the same colour in the same place, as a bar inside the row */
+[data-look="soft"] #sideList .si:is(.blocked, .working)::after { content: ""; position: absolute; left: 4px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent2); }
+[data-look="soft"] #sideList .si.blocked::after { background: var(--warn); }
+[data-look="soft"] #sideList :is(.si + .si, summary + .si)::before { content: ""; position: absolute; top: 0; right: 0; left: 14px; height: 1px; background: var(--line); }
+/* a project, and a folder of finished sessions: a group whose first row folds the rest */
+[data-look="soft"] #sideList .sgrp { background: var(--panel2); overflow: hidden; }
+[data-look="soft"] #sideList .sgrp.spj { border-radius: 12px; }
+[data-look="soft"] #sideList .sgrp.spj + .sgrp.spj, [data-look="soft"] #sideList .sgrp[data-g="handled"] { margin-top: 10px; border-radius: 12px; }
+[data-look="soft"] #sideList .sg + .sgrp { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+[data-look="soft"] #sideList .sgrp:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+[data-look="soft"] #sideList .sgrp:has(+ .sg), [data-look="soft"] #sideList .sgrp:has(+ [data-g="handled"]) { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+[data-look="soft"] #sideList .sgrp > summary { position: relative; min-height: 38px; padding: 7px 10px; border-radius: 0; font-size: 13.5px; }
+[data-look="soft"] #sideList .sgrp:not(.spj) + .sgrp:not([data-g="handled"]) > summary::after { content: ""; position: absolute; top: 0; right: 0; left: 14px; height: 1px; background: var(--line); }
+[data-look="soft"] #sideList .sgrp .si { padding-left: 24px; }
+[data-look="soft"] #sideList .sgrp .si:is(.blocked, .working)::after { left: 13px; }
+
+/* ── home page: rounder cards, more air; outlines and coloured edges stay ── */
+[data-look="soft"] #dash { padding: 16px 16px 40px; }
+[data-look="soft"] #dash h2 { font-size: 13px; letter-spacing: 0; text-transform: none; }
+[data-look="soft"] #dash .pjcard { border-radius: 16px; padding: 14px 16px; }
+[data-look="soft"] #dash .pjcard-name::after { border-radius: 16px; }
+[data-look="soft"] #dash :is(.pjc, .card, .coord, .hint, .tile, .chart, .top-s, .ov-line) { border-radius: 14px; }
+[data-look="soft"] #dash .pjc1 { gap: 4px; }
+[data-look="soft"] #dash .pjc1 :is(.chip, .pjn) { padding: 1px 6px; }
+[data-look="soft"] #dash .tgh { font-size: 12.5px; letter-spacing: 0; text-transform: none; }
+[data-look="soft"] #dash .card { padding: 12px 14px; margin-bottom: 10px; }
+[data-look="soft"] #dash .card .l2.lm { padding: 0; }      /* the one list's ".lm" indents this line by accident */
+[data-look="soft"] #dash .actm { border: 1px solid var(--line); border-radius: 16px; background: var(--bg); padding: 16px; }
+[data-look="soft"] #dash .machines { gap: 0; }
+[data-look="soft"] #dash .mrow { border-radius: 0; border-bottom-width: 0; padding: 9px 14px; }
+[data-look="soft"] #dash :not(.mrow) + .mrow, [data-look="soft"] #dash .mrow:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+[data-look="soft"] #dash .mrow:last-child { border-bottom-width: 1px; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+
+/* ── the activity map: a day can be chosen ── */
+[data-look="soft"] #dash .actm-row[data-day] { cursor: pointer; border-radius: 5px; }
+[data-look="soft"] #dash .actm-row[data-day]:focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }
+[data-look="soft"] #dash .actm-row.sel { box-shadow: 0 0 0 1px var(--accent2); }
+[data-look="soft"] #dash .actm-row.sel :is(.actm-day, .actm-total b) { color: var(--text); opacity: 1; }
+[data-look="soft"] #dash .actm-map.picked .actm-row:not(.sel) .actm-cells { opacity: .5; }
+[data-look="soft"] #dash .actm-back { border: 0; background: none; padding: 0; margin-left: 8px; font-size: 12px; color: var(--accent2); }
+@media (hover: hover) {
+  [data-look="soft"] #sideList .si:not(.on):hover, [data-look="soft"] #sideList .sgrp > summary:hover { background: #262b36; }
+  [data-look="soft"] #dash .actm-row[data-day]:hover .actm-day { color: var(--text); }
+  [data-look="soft"] #dash .actm-map.picked .actm-row:not(.sel):hover .actm-cells { opacity: .8; }
+}
+@media (pointer: coarse) { [data-look="soft"] #sideList .sgrp > summary, [data-look="soft"] #sideList .si { min-height: 44px; } }
+@media (max-width: 899px) { [data-look="soft"] body:not(.onelist) #sideList { padding: 0 8px 24px; } }
+@media (prefers-reduced-motion: no-preference) { [data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .actm-cells) { transition: background-color .15s ease, opacity .15s ease; } }

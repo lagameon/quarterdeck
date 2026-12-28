@@ -1158,6 +1158,12 @@ async function nodeStats(n: NodeConf, daysN: number): Promise<any | null> {
     nodeStatsCache.set(key, { at: Date.now(), d }); return d;
   } catch { return null; }
 }
+// A session's transcript, for its title. One that is gone is looked for again only after ten minutes: that search goes through every project folder.
+const statsGone = new Map<string, number>();
+function statsFile(sid: string): string | null {
+  if (Date.now() - (statsGone.get(sid) || 0) < 600_000) return null;
+  const f = findSessionFile(sid); if (f) statsGone.delete(sid); else statsGone.set(sid, Date.now()); return f;
+}
 // `localOnly`: this machine's numbers alone (what the hub asks a node for). Otherwise the hub adds every node:
 // the overview is about all your machines, like the session lists are.
 async function statsApi(daysN: number, localOnly = false) {
@@ -1173,29 +1179,31 @@ async function statsApi(daysN: number, localOnly = false) {
   for (const j of listJobs()) if (j.sessionId) names.set(j.sessionId, { name: j.name, href: `#/job/${j.id}` });
   const five = (by: Record<string, number>) => Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([sid, tok]) => {
     const n = names.get(sid); if (n) return { ...n, tokens: tok };
-    const f = findSessionFile(sid); const t = f ? transcriptInfo(f, basename(join(f, ".."))) : null;
+    const f = statsFile(sid); const t = f ? transcriptInfo(f, basename(join(f, ".."))) : null;
     return { name: t?.title || sid.slice(0, 8), href: `#/t/${sid}`, tokens: tok };
   });
   // `top`: by output, fresh input and cache writes together. `topOut`: by output alone, the measure of a day's `out`; null while the cache has no such figures.
   const top = five(today?.sessions || {}), topOut = c.v >= 4 ? five(today?.outs || {}) : null;
-  const last = days[days.length - 1];
+  // The same list for every day (the page shows it for the day that is chosen); no link where the transcript is gone.
+  if (c.v >= 4) for (const d of days) d.topOut = five(c.days[d.date]?.outs || {}).map((x) => (x.href.startsWith("#/t/") && !statsFile(x.href.slice(4)) ? { ...x, href: "" } : x));
+  const last = days[days.length - 1], dayTops = (xs: any[]) => xs.every((x) => Array.isArray(x.topOut));
   if (localOnly) return { ready: true, updatedAt: c.updatedAt, days, top, topOut, quota: null };
-  const machines: any[] = [{ id: FLEET.self.id, label: FLEET.self.label, ok: true, hours: hasHours(days), out: last.out, inp: last.inp + last.cr }];
+  const machines: any[] = [{ id: FLEET.self.id, label: FLEET.self.label, ok: true, hours: hasHours(days), dayTops: dayTops(days), out: last.out, inp: last.inp + last.cr }];
   const theirs = await Promise.all(FLEET.nodes.map((n) => nodeStats(n, daysN)));
   type Top = { name: string; href: string; tokens: number; node?: string }[]; let all = top as Top, allOut = topOut as Top | null;
   FLEET.nodes.forEach((n, i) => {
     const d = theirs[i]; if (!d) { machines.push({ id: n.id, label: n.label, ok: false }); return; }
+    const fromNode = (xs: any): Top => (Array.isArray(xs) ? xs : []).map((x: any) => ({ name: String(x.name), href: x.href ? `${String(x.href)}/${n.id}` : "", tokens: Number(x.tokens) || 0, node: n.label }));
     for (const x of d.days as any[]) {
       const m = days.find((y) => y.date === x.date); if (!m) continue;
       for (const k of ["out", "inp", "cr", "turns", "prompts", "tools", "sessions"]) m[k] += Number(x[k]) || 0;
-      m.hours = addHours(m.hours, x.hours);
+      m.hours = addHours(m.hours, x.hours); if (Array.isArray(x.topOut)) m.topOut = (m.topOut || []).concat(fromNode(x.topOut));
       for (const [k, v] of Object.entries(x.models || {})) m.models[k] = (m.models[k] || 0) + (Number(v) || 0);
     }
-    const t = d.days[d.days.length - 1]; machines.push({ id: n.id, label: n.label, ok: true, hours: hasHours(d.days), out: t?.out || 0, inp: (t?.inp || 0) + (t?.cr || 0) });
-    const fromNode = (xs: any): Top => (Array.isArray(xs) ? xs : []).map((x: any) => ({ name: String(x.name), href: `${String(x.href)}/${n.id}`, tokens: Number(x.tokens) || 0, node: n.label }));
+    const t = d.days[d.days.length - 1]; machines.push({ id: n.id, label: n.label, ok: true, hours: hasHours(d.days), dayTops: dayTops(d.days), out: t?.out || 0, inp: (t?.inp || 0) + (t?.cr || 0) });
     all = all.concat(fromNode(d.top)); if (d.topOut) allOut = (allOut || []).concat(fromNode(d.topOut));
   });
-  const most = (xs: Top) => xs.sort((a, b) => b.tokens - a.tokens).slice(0, 5); all = most(all); if (allOut) allOut = most(allOut);
+  const most = (xs: Top) => xs.sort((a, b) => b.tokens - a.tokens).slice(0, 5); all = most(all); if (allOut) allOut = most(allOut); for (const d of days) if (d.topOut) d.topOut = most(d.topOut);
   return { ready: true, updatedAt: c.updatedAt, days, top: all, topOut: allOut, quota: await quotaStatus(), machines: FLEET.nodes.length ? machines : undefined };
 }
 
