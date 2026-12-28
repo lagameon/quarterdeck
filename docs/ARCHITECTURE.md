@@ -37,10 +37,10 @@ Five ideas explain most of the code:
 |---|---|
 | `server.ts` | The server: everything that touches the system. Divided by `// ───── name ─────` banners |
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
-| `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health) and `watchdog.ts` |
+| `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
 | `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `pjtext.js` (reads a coordinator's messages), `sw.js` |
-| `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
+| `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
 ### State on disk
@@ -108,10 +108,11 @@ The lists on the dashboard: background sessions, resumable transcripts, tmux ses
 Your Codex sessions as conversations, started and resumed in tmux; the installed version and its update.
 
 - **Where:** *Codex sessions*: `codexScan`, `listCodex`, `actCodexStart`, `codexRefresh`, `actCodexUpdate`; the file format is in `lib/codex.ts`. The screen check
-  `cxAskTick` / `CX_ASK` sits in *session index*.
+  `cxAskTick` (the question texts: `codexAsks` in `lib/codex.ts`) sits in *session index*.
 - **Endpoints:** `POST /api/codex/start` (`cwd`, `prompt`, or `resume`; `quiet` = no notify hook, `noAsk` = never stop to ask), `POST /api/codex/update`.
 - **State:** `codexSeen` / `codexById` (first line of each file), `codex_tmux.json`, and `codexPending`: a session started
-  here is matched to the first new record in the same folder.
+  here gets the record whose first message is the one it was started with (`claimCodex`). Records are written by a process all Codex terminals share, so a process id
+  does not help. Two terminals with the same message, or none, in one folder at the same time stay unlinked rather than being guessed. A terminal counts as closed only after two answers of tmux without it (`Terminals`); a failed query (`tmuxAnswer`) changes nothing.
 - **Depends on:** `~/.codex/sessions`, tmux (names begin with `cx-`), npm or Homebrew for updates.
 
 ### Transcript parsing and the tail stream
@@ -182,7 +183,7 @@ Tokens and activity per day, for the overview and for project budgets.
 ### Per-session changes
 
 - **Where:** *per-session changes*: `sessionChanges`. **Endpoint:** `GET /api/changes?session=`.
-- It lists the files named in the session's own Edit/Write calls and diffs each with git. Files changed through shell commands do not appear. It scans the main transcript only; edits made by sub-agents, which have files of their own, are not found, although the comment there says so.
+- It lists the files named in the session's own Edit/Write calls and diffs each with git. Files changed through shell commands do not appear. It scans the main transcript only; edits made by sub-agents, which have files of their own, are not found.
 
 ### Push notifications, preferences, marks
 
@@ -204,7 +205,7 @@ One page for several machines.
 ### Machine health and build id
 
 - **Where:** `lib/machine.ts` (`startHealth`, `buildId`, `PROTOCOL`), `machineInfo` in *this machine: build + health*. **Endpoint:** `GET /api/hello`.
-- `buildId` hashes `server.ts`, `menu.ts`, `package.json`, `bun.lock`, `lib/` and `public/`. **`scripts/` is not in it.**
+- `buildId` hashes `server.ts`, `menu.ts`, `package.json`, `bun.lock`, `lib/`, `public/` and the two scripts that run on every machine, `scripts/qd` and `scripts/qd-notify`. The rest of `scripts/` is not in it.
   `scripts/deploy-node.sh` uses the id to prove that a node runs the new code.
 - `PROTOCOL` is a number to raise when hub and node must be updated together; the page warns about a node with a lower one.
 - `lib/watchdog.ts` kills the process when its main thread hangs, so that the service manager restarts it.
@@ -212,6 +213,16 @@ One page for several machines.
 ### Weekly self-check
 
 - **Where:** *weekly self-check*: `runSelfCheck` runs `scripts/selfcheck.ts` against this server with a throw-away session. **Endpoint:** `POST /api/selfcheck`. **State:** `selfcheck.json`.
+
+### Project check
+
+- **Where:** `scripts/pjcheck.ts`, run by hand (`bun run pjcheck --cwd <folder>`), never by the server or the GitHub workflow: it needs a Claude login.
+- It starts this checkout's server on a free port with a temporary config, builds a project around a throw-away Haiku session and walks
+  through threads, reports, limits, pause, budget, rename and removal; two Codex threads and a review too, when Codex trusts the folder already.
+- **Not covered:** branches and merging (`test/land*.test.ts`), and Codex's questions in its terminal (`test/codex-server.test.ts`).
+- **Clean-up is kept trivial** (the comment above `type Run` says how): nothing is created in the folder, there is no git, Codex's configuration is
+  only read, processes are stopped only through their handles. A killed run is not cleaned up after; the next one says what it left. Keep it that way: `test/pjcheck.test.ts` fails when the script gets the means to do more.
+- **Names:** every session of both checks is called `qd self-check` or `qd self-check …` (`lib/selfname.ts`); `watchJobs` and the page's `notifyTransitions` keep those out of pushes, toasts and sounds.
 
 ### Other agents and hooks
 
@@ -234,8 +245,9 @@ A coordinator session hands work to threads (Claude Code or Codex, on any machin
   text a coordinator, thread or reviewer is given. A project's record lives on the machine its coordinator runs on.
 - **`scripts/qd`** is what the coordinator runs. It passes its arguments to `POST /api/pj` on the same machine; `pjCommand` carries them out and answers in plain text.
 - **`POST /api/project`** is the page's side (`pjAct`): `op` = `create`, `update`, `pause`, `resume`, `remove`, `land`, `review`, `done`, `reopen`.
-- **`/api/land`** works on the machine that has the branch: GET shows what would be merged (`diff=1` adds the diff), POST merges (`landInfo`, `actLand`).
+- **`/api/land`** works on the machine that has the branch: GET shows what would be merged (`diff=1` adds the diff), POST merges (`landInfo`, `actLand`; the merge itself is `mergeBranch` in `lib/land.ts`).
 - **`machine(node, path, body)`** is the one way to call any machine's API, this one included.
+- **`projectThreadModel`** in the config (`PJ_MODEL`) is the model of the Claude threads started by `pjCommand`, reviewers included; without it, the account's default.
 - **State:** `projects.json`; in memory the hourly limiter, merge information, the coordinator's last words, the quota.
 
 `pjTick` runs every 3 s and, for each project:
@@ -248,7 +260,17 @@ A coordinator session hands work to threads (Claude Code or Codex, on any machin
 
 Each round trip passes the `Limiter`; over the hourly limit the project pauses. A **review** is an ordinary thread named
 `review-…`, started with `reviewTask` and marked finished after its report. **Merging** is a plain `git merge` in the project
-folder. `pjNodeWatch` sends the push for projects that live on other machines.
+folder (`lib/land.ts`). It is refused while the folder has a merge, rebase, cherry-pick or revert of the user's open, or unresolved
+conflicts, or is on no branch. The thread's branch is resolved once, as `refs/heads/…`, and that commit is what is checked and merged. Then `git merge-tree --write-tree` tries the merge without touching the index or the files (**git 2.38 or newer**; an older one is
+refused with that message): on conflicts the error names the files and the folder is untouched. It is also refused when anything
+exists on disk where the branch adds a file (or where it needs a folder): git would replace an ignored file without a word. The disk itself is
+asked (`lstat`), so its own rules for case and Unicode apply. This also refuses a rename that only changes case on a disk that ignores case,
+and a tracked file that becomes a folder or the other way round: those are merged by hand. Only then, and only if the
+folder's branch and HEAD are still what was checked, does the real merge run, with autostash off and `branch.<name>.mergeoptions` emptied.
+**Success is read from the folder, not from the exit code**: same branch as before, no open merge, the thread's commit contained in HEAD. Only
+then does `pjAct` mark the thread as merged and tell the coordinator. Otherwise the folder stays as git left it and the error says what was found.
+**Nothing here ever aborts or resets in the user's folder**: whose merge state it is cannot be told afterwards. One gap is accepted: a file that
+appears in the folder in the instant between the last check and git's own merge. `pjNodeWatch` sends the push for projects that live on other machines.
 
 ### Plug-ins
 
@@ -295,7 +317,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 - *Reports and commands*: `pjtext.js` recognises `[report from thread …]`, `[from Quarterdeck] …` and `qd` calls in shell commands. Its patterns must match the texts in `lib/projects.ts`.
 
 **i18n.** The English text is the key: `t("…")` in `app.js`, `data-i18n` in `index.html`, translations in `zh` in
-`i18n.js`. Texts the server writes itself use `tr()` and the `ZH` table in `server.ts`.
+`i18n.js`. Where one English word needs two translations, the second use has its own key, and `en` holds the English to show for it. Texts the server writes itself use `tr()` and the `ZH` table in `server.ts`; `test/i18n.test.ts` fails on a key written twice and on a `tr()` text without Chinese.
 
 **Service worker** (`sw.js`). Shows pushes, opens the session on a tap, and serves the page's own files from a copy while
 fetching the current ones (`isShell` lists which). So a device shows the previous version once after an update, then offers a reload. `/api/` and `/ws/` are never cached.
@@ -303,7 +325,7 @@ fetching the current ones (`isShell` lists which). So a device shows the previou
 ## What it relies on that is not a public interface
 
 This is what breaks when Claude Code or Codex updates. Paths under `~/.claude` apply to each profile's directory. After an
-update run `scripts/selfcheck.ts`.
+update run `scripts/selfcheck.ts` and `scripts/pjcheck.ts`.
 
 ### Claude Code: files
 
@@ -364,7 +386,7 @@ A question's tool call is written only after the answer. `pendingQuestion` works
 | First line `session_meta`: `id` or `session_id`, `cwd`, `originator`, `source`, `thread_source`, `cli_version` | `codexMeta` |
 | `response_item` payloads: `message`, `custom_tool_call`, `function_call`, `local_shell_call` and their `…_output`; `compacted`; the `exec_command({cmd: …})` script; output with `chunk_id` and `exit_code` | `codexEvents` |
 | `task_started`, `task_complete`, `turn_aborted` | `codexState` |
-| Questions on the screen, last 30 lines: "Would you like to run the following command?", "Press enter to confirm or esc to cancel", "Trust this folder?", "Do you trust the …", "Allow Codex to …" | `CX_ASK`, in `cxAskTick`; `scripts/selfcheck.ts` looks for "Trust this folder" |
+| Questions on the screen, anywhere on it: "Would you like to run the following command?", "Press enter to confirm or esc to cancel", "Trust this folder?", "Do you trust the …", "Allow Codex to …" | `codexAsks`, in `cxAskTick`; `scripts/selfcheck.ts` looks for "Trust this folder" |
 | `codex resume <id>`, `-c notify=…`, `-a never`, `--`, `--version`; a `notify` line in `~/.codex/config.toml` | `actCodexStart`, `codexRefresh` |
 | The JSON given to the notify program: `type`, `last-assistant-message` | `agentNotify` |
 | Install locations of npm and Homebrew packages | `codexInstall` |
@@ -386,7 +408,7 @@ groups in `coordBlock`, and the places that filter by state (`threadBarHtml`, `p
 colours in `style.css`. Finished is not such a state: it is `thread.done`, shown as `"done"` by `pjView`. Tests: `test/projects.test.ts`, `test/pjtext.test.ts`.
 
 **A new string on the page.** Write it in English in `t("…")`, or as `data-i18n` in `index.html`, and add the Chinese under the
-same key in `public/i18n.js`. Search for the key first: a second entry silently replaces the first. A text sent by the server goes through `tr()` and `ZH`.
+same key in `public/i18n.js`. Search for the key first: a second entry silently replaces the first (the tests catch it). A text sent by the server goes through `tr()` and `ZH`.
 
 **A new setting of a project.**
 

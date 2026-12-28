@@ -12,8 +12,10 @@ import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
-import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
+import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
+import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
+import { mergeBranch } from "./lib/land";
 import { join, basename, dirname } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
 import type { ServerWebSocket } from "bun";
@@ -99,6 +101,20 @@ const ZH: Record<string, string> = {
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   "Paused": "已暂停",
+  "git could not read the state of {dir}. Nothing was merged.": "git 读不出 {dir} 的状态。没有合并任何内容。",
+  "a merge": "合并", "a rebase": "变基（rebase）", "a cherry-pick": "拣选（cherry-pick）", "a revert": "还原（revert）", "a cherry-pick or revert": "拣选或还原（cherry-pick / revert）",
+  "{dir} is in the middle of {what}: finish or abort it there first. Nothing was merged.": "{dir} 里有一个还没做完的{what}：请先在那里完成或中止它。没有合并任何内容。",
+  "{dir} has unresolved conflicts ({files}): resolve them first. Nothing was merged.": "{dir} 里有未解决的冲突（{files}）：请先解决。没有合并任何内容。",
+  "git could not merge {branch}: {said}": "git 没能合并 {branch}：{said}",
+  "{dir} is now in the middle of a merge: finish it there (git commit) or abort it (git merge --abort).": "{dir} 现在停在一个没做完的合并里：请在那里完成它（git commit）或中止它（git merge --abort）。",
+  "{branch} adds files where something already exists in {dir}, for example a file that is not in git (untracked or ignored): {files}. Merging could replace it. Move or rename it first, or merge by hand. Nothing was merged.": "{branch} 要新增的文件，在 {dir} 里同样的位置已经有东西了，比如没有进 git 的文件（未跟踪或被忽略）：{files}。合并可能会把它覆盖掉。请先移走或改名，或手动合并。没有合并任何内容。",
+  "{dir} changed while the merge was being checked. Nothing was merged: look at it and try again.": "检查期间 {dir} 有了变化。没有合并任何内容：请看一下再试。",
+  "{dir} is not on a branch (detached HEAD), so there is nothing to merge into: switch to a branch there first. Nothing was merged.": "{dir} 现在不在任何分支上（detached HEAD），没有可以并入的分支：请先在那里切换到一个分支。没有合并任何内容。",
+  "no branch": "（没有分支）", "{dir} is now on {now}, not on {was}": "{dir} 现在在 {now} 上，不在 {was} 上", "{branch} is not part of what is checked out there": "那里当前的内容不包含 {branch}",
+  "git reported no error, but {branch} is not merged as it should be. Everything was left as it is": "git 没有报错，但 {branch} 并没有正常合并。一切保持原样",
+  "{branch} conflicts with the folder in: {files}. Nothing in the folder was touched. The thread's work has to be brought up to date with the folder first (merge the folder's branch into {branch} there), then merge again.": "{branch} 和项目目录有冲突：{files}。目录里什么都没动。要先让这个对话串把目录的最新内容并进 {branch}，再来合并。",
+  "Merging from here needs git 2.38 or newer on that machine ({v}). Nothing was merged: merge {branch} by hand, or update git.": "在这里合并需要那台机器上的 git 不低于 2.38（现在是 {v}）。没有合并任何内容：请手动合并 {branch}，或更新 git。",
+  "Paused: too many round trips between the coordinator and its threads. Look at it, then resume.": "已暂停：协调者和对话串之间来回太多次。看一下情况，再点继续。",
   "today's budget is used up ({u} of {m} tokens)": "今天的预算用完了（已用 {u}，上限 {m} token）",
   "the account's quota is at {n}% (the project stops at {m}%)": "账号额度已用到 {n}%（项目设定到 {m}% 暂停）",
   " (only a folder above it is trusted, which background sessions don't accept)": "（只有上级文件夹被信任，后台会话不认）",
@@ -265,6 +281,7 @@ type Job = {
   detail: string; needs: unknown; output: unknown; intent: string; cwd: string;
   createdAt: string; updatedAt: string; pid?: number; profile: string;
   phase?: "working" | "idle" | "waiting"; activityAt?: number;
+  use?: { d: number; w: number };                               // tokens used today and in the last 7 days
   wt?: { path: string; branch: string; origin: string };       // the git worktree a session works in, and the folder it came from
   ctx?: { used: number; limit?: number; compactions?: number }; // how full its context is; where it compacted last time; how often it has
 };
@@ -416,22 +433,23 @@ function scanTranscripts(limit: number, exclude: Set<string>): Transcript[] {
 }
 
 type TmuxS = { kind: "tmux"; name: string; windows: number; attached: number; activity: number; path: string; command: string };
-// Codex sessions ("cx-…" in tmux) that wait at a question in their terminal — an approval for a command, or whether to
-// trust a folder. Codex writes nothing to its record while it waits, so the screen is the only place to see it.
-const CX_ASK = /Would you like to run the following command\?|Press enter to confirm or esc to cancel|Trust this folder\?|Do you trust the (files|contents) |Allow Codex to /;
+// Codex sessions ("cx-…" in tmux) that wait at a question in their terminal (codexAsks).
 let cxAsking = new Set<string>(), cxAskAt = 0;
 async function cxAskTick(names: string[]) {
   if (Date.now() - cxAskAt < 2500) return; cxAskAt = Date.now(); const s = new Set<string>();
-  await Promise.all(names.filter((n) => /^cx-/.test(n)).map(async (n) => { try { const r = await run(["tmux", "capture-pane", "-p", "-t", n], { timeoutMs: 3000 }); if (r.code === 0 && CX_ASK.test(r.out.split("\n").slice(-30).join("\n"))) s.add(n); } catch {} }));
+  await Promise.all(names.filter((n) => /^cx-/.test(n)).map(async (n) => { try { const r = await run(["tmux", "capture-pane", "-p", "-t", n], { timeoutMs: 3000 }); if (r.code === 0 && codexAsks(r.out)) s.add(n); } catch {} }));
   cxAsking = s;
 }
-async function listTmux(): Promise<TmuxS[]> {
-  const r = await run(["tmux", "list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{pane_current_path}\t#{pane_current_command}"], { timeoutMs: 3000 });
-  if (r.code !== 0) return [];
-  return r.out.trim().split("\n").filter(Boolean).map((l) => {
+// `asked`: when tmux was asked. A query that failed keeps the last list and has asked = 0: it is no evidence that a session is gone.
+let tmuxLast: TmuxS[] = [];
+async function listTmux(): Promise<{ list: TmuxS[]; asked: number }> {
+  const asked = Date.now(), r = await run(["tmux", "list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{pane_current_path}\t#{pane_current_command}"], { timeoutMs: 3000 });
+  const lines = tmuxAnswer(r); if (!lines) return { list: tmuxLast, asked: 0 };
+  tmuxLast = lines.map((l) => {
     const [name, w, a, act, path, command] = l.split("\t");
     return { kind: "tmux", name, windows: +w, attached: +a, activity: +act * 1000, path, command } as TmuxS;
   });
+  return { list: tmuxLast, asked };
 }
 
 // ───────────────────────────── transcript parsing ─────────────────────────────
@@ -549,10 +567,8 @@ type CodexFile = { path: string; meta: CodexMeta; title?: string };
 const codexSeen = new Map<string, CodexFile | null>();                       // path → its first line (which never changes); null = not a session
 const codexById = new Map<string, CodexFile>();
 const codexTmux: Record<string, string> = confRead("codex_tmux.json", {});   // session id → the tmux session it runs in
-let codexPending: { tmux: string; cwd: string; at: number }[] = [];         // started from here, session id not known yet
+let codexPending: CodexStart[] = [];         // started from here, session id not known yet
 let codexScanAt = 0;
-function readHead(path: string, n: number): string { const fd = openSync(path, "r"); try { const b = Buffer.alloc(n); const k = readSync(fd, b, 0, n, 0); return b.subarray(0, k).toString("utf8"); } finally { closeSync(fd); } }
-function readTail(path: string, n: number): string { const fd = openSync(path, "r"); try { const size = statSync(path).size; const k = Math.min(n, size); const b = Buffer.alloc(k); readSync(fd, b, 0, k, size - k); return b.toString("utf8"); } finally { closeSync(fd); } }
 function codexScan() {
   if (Date.now() - codexScanAt < 8000) return; codexScanAt = Date.now();
   const ls = (d: string) => { try { return readdirSync(d).sort().reverse(); } catch { return [] as string[]; } };
@@ -574,17 +590,27 @@ function codexTitle(cf: CodexFile): string {
   if (title) cf.title = title;                                               // a session without a message yet is asked again next time
   return title || `Codex ${cf.meta.id.slice(0, 8)}`;
 }
-function listCodex(tmuxNames: string[]) {
+const codexTerms = new Terminals(), codexGone = new Map<string, string>();   // terminal → the session it ran, should it turn up again
+function listCodex(tmux: { list: TmuxS[]; asked: number }) {
   codexScan();
   const mine = [...codexById.values()].filter((c) => c.meta.mine);
-  // A session started from here: the first new session in that folder is the one running in that tmux session.
-  codexPending = codexPending.filter((p) => Date.now() - p.at < 15 * 60_000 && tmuxNames.includes(p.tmux));
-  for (const p of [...codexPending]) {
-    const c = mine.filter((x) => x.meta.cwd === p.cwd && Date.parse(x.meta.at) >= p.at - 5000 && !codexTmux[x.meta.id]).sort((a, b) => Date.parse(a.meta.at) - Date.parse(b.meta.at))[0];
-    if (c) { codexTmux[c.meta.id] = p.tmux; codexPending = codexPending.filter((x) => x !== p); confWrite("codex_tmux.json", codexTmux); }
+  // Sessions started from here get the record that begins with the message they were started with (claimCodex). One whose
+  // terminal was closed stays for a while as a rival: a record it may have left must not go to another.
+  codexPending = codexPending.filter((p) => Date.now() - p.at < 30 * 60_000);
+  codexTerms.read(tmux.asked ? tmux.list.map((x) => x.name) : null, tmux.asked, [...codexPending.map((p) => p.tmux), ...Object.values(codexTmux), ...codexGone.keys()]);
+  for (const p of codexPending) p.gone = codexTerms.gone(p.tmux);
+  if (codexPending.some((p) => !p.gone)) {
+    const since = Math.min(...codexPending.map((p) => p.at));
+    const recs = mine.filter((c) => !codexTmux[c.meta.id] && Date.parse(c.meta.at) >= since && codexPending.some((p) => p.cwd === c.meta.cwd))
+      .map((c) => { let first = ""; try { first = codexFirst(readHead(c.path, 2_000_000)); } catch {} return { id: c.meta.id, cwd: c.meta.cwd, at: Date.parse(c.meta.at), first }; });
+    const got = claimCodex(codexPending, recs);
+    for (const g of got) codexTmux[g.id] = g.tmux;
+    if (got.length) { codexPending = codexPending.filter((p) => !got.some((g) => g.tmux === p.tmux)); confWrite("codex_tmux.json", codexTmux); }
   }
-  let dropped = false; for (const [id, name] of Object.entries(codexTmux)) if (!tmuxNames.includes(name)) { delete codexTmux[id]; dropped = true; }
-  if (dropped) confWrite("codex_tmux.json", codexTmux);
+  let changed = false;
+  for (const [id, name] of Object.entries(codexTmux)) if (codexTerms.gone(name)) { delete codexTmux[id]; codexGone.set(name, id); changed = true; }
+  for (const [name, id] of codexGone) if (!codexTerms.gone(name)) { codexGone.delete(name); if (!codexTmux[id]) { codexTmux[id] = name; changed = true; } }
+  if (changed) confWrite("codex_tmux.json", codexTmux);
   const out: any[] = [];
   for (const c of mine) {
     let mtime = 0; try { mtime = statSync(c.path).mtimeMs; } catch { continue; }
@@ -678,9 +704,10 @@ async function actCodexStart(body: any) {
   if (body.noAsk) cmd.push("-a", "never");                                   // a project's thread that must not stop to ask: Codex's sandbox stays on, a refused command fails instead
   if (resume) cmd.push("resume", resume);
   if (prompt) cmd.push("--", prompt);                                         // "--": a message that starts with "-" is not an option
-  const r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
+  const at = Date.now(), r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
   if (r.code !== 0) { console.warn(`[codex] start failed: ${(r.err || r.out).trim().slice(0, 200)}`); return json({ error: (r.err || r.out || "tmux failed").trim().slice(0, 300) }, 500); }
-  if (resume) { codexTmux[resume] = name; confWrite("codex_tmux.json", codexTmux); } else codexPending.push({ tmux: name, cwd, at: Date.now() });
+  codexTerms.saw(name, Date.now());                                            // a list asked for before this moment says nothing about it
+  if (resume) { codexTmux[resume] = name; confWrite("codex_tmux.json", codexTmux); } else codexPending.push({ tmux: name, cwd, at, prompt });
   console.log(`[codex] ${resume ? "resume " + resume.slice(0, 8) : "new"} in tmux ${name}`);
   return json({ ok: true, tmux: name });
 }
@@ -697,7 +724,7 @@ const openSockets = new Set<ServerWebSocket<WsData>>();
 const RING = 400_000;
 class Pty {
   proc: any; chunks: Uint8Array[] = []; bytes = 0; clients = new Set<ServerWebSocket<WsData>>();
-  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false;
+  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false; ready: Promise<void> = Promise.resolve();   // set by getPty
   // Server-side mirror of the screen, so the Chat view can see menus that only exist in the TUI.
   screen = new HeadlessTerm({ cols: 120, rows: 36, allowProposedApi: true, scrollback: 0 });
   constructor(public key: string, cmd: string[], cwd: string, extraEnv: Record<string, string> = {}) {
@@ -836,7 +863,7 @@ function getPty(key: string): Pty | null {
     const idle = [...ptys.values()].filter((x) => x.clients.size === 0).sort((x, y) => x.lastClientAt - y.lastClientAt)[0];
     if (!idle) return null; idle.kill(); ptys.delete(idle.key);
   }
-  p = new Pty(key, t.cmd, t.cwd, t.env); ptys.set(key, p);
+  p = new Pty(key, t.cmd, t.cwd, t.env); ptys.set(key, p); p.ready = whenReady(p);
   console.log(`[pty] spawn ${key}: ${t.cmd.join(" ")}`);
   return p;
 }
@@ -845,9 +872,18 @@ setInterval(() => {
   for (const [k, p] of ptys) if (p.clients.size === 0 && Date.now() - p.lastClientAt > 30 * 60_000) { console.log(`[pty] reap ${k}`); p.kill(); ptys.delete(k); }
 }, 60_000);
 
-async function waitQuiet(p: Pty, quietMs = 1200, maxMs = 10000) {
-  const start = Date.now();
-  while (Date.now() - start < maxMs) { if (Date.now() - p.lastOut > quietMs) return; await Bun.sleep(150); }
+// A terminal that has just been opened drops what is typed while it starts. Whoever opened it — a key, a message, the menu
+// check, a page — it is ready once Claude Code's input box or a menu stands on its screen for half a second (a session at
+// work never falls quiet), or when nothing has been printed for a while. Everything that types for the user waits for this one promise,
+// and so keeps its order. Only the Terminal view does not: what is typed there goes to the screen the person sees.
+async function whenReady(p: Pty) {
+  const start = Date.now(); let drawn = 0;
+  while (!p.exited && Date.now() - start < 12_000) {
+    if (Date.now() - p.lastOut > 1500) return;
+    const lines = p.lines(); drawn = inputBox(lines) !== null || parseMenu(lines) ? drawn || Date.now() : 0;
+    if (drawn && Date.now() - drawn >= 500) return;
+    await Bun.sleep(100);
+  }
 }
 
 
@@ -948,10 +984,9 @@ async function actUpload(req: Request, url: URL) {
 }
 async function actSend(body: any) {
   const key = normKey(String(body.target || "")); const text = String(body.text ?? "");
-  const fresh = !ptys.get(key) || ptys.get(key)!.exited;
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   agentCleared(key);
-  if (fresh) await waitQuiet(p, 1500, 12000);
+  await p.ready;
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
   let stuck = false, retries = 0;
   if (body.enter !== false) {
@@ -981,10 +1016,11 @@ function opensOverview(key: string, p: Pty, data: string): boolean {
   const prompt = [...lines].reverse().find((l) => /^\s*[❯>]/.test(l));           // the input line: "❯" + what was typed
   return !!prompt && /^\s*[❯>]\s*$/.test(prompt);                               // empty → Left would open the overview
 }
-function actKeys(body: any) {
+async function actKeys(body: any) {
   const key = normKey(String(body.target || ""));
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   const data = String(body.data || "");
+  await p.ready;
   if (opensOverview(key, p, data)) return json({ ok: true, blocked: "overview" });
   p.write(data); return json({ ok: true });
 }
@@ -1107,7 +1143,7 @@ async function actStop(body: any) {
 }
 
 // ───────────────────────────── per-session changes ─────────────────────────────
-// Files this session edited (from its own Edit/Write tool calls, incl. subagents), each with
+// Files this session edited (from its own Edit/Write tool calls; what its sub-agents edited is not included), each with
 // its current git diff vs HEAD. Session-scoped on purpose: many sessions share one dirty tree.
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const repoRootCache = new Map<string, string | null>();
@@ -1288,7 +1324,6 @@ const machineInfo = () => { const h = health(); return { node: FLEET.self, codex
 // quietly. With "selfCheck": { "cwd": "<a trusted empty folder>", "day": 1, "hour": 4, "codex": false } in the config,
 // scripts/selfcheck.ts runs once a week against this server (a throw-away Haiku session: question → answer → message →
 // close), and a failure is pushed and shown on the dashboard. POST /api/selfcheck runs it now.
-const SELF_NAME = "qd self-check";
 const SELF: { cwd?: string; day?: number; hour?: number; codex?: boolean } | null = CONFIG.selfCheck && typeof CONFIG.selfCheck === "object" ? CONFIG.selfCheck : null;
 let selfLast: { at: string; ok: boolean; failed: string[]; version?: string; results?: unknown[]; error?: string } | null = confRead("selfcheck.json", null);
 let selfBusy = false;
@@ -1449,7 +1484,7 @@ function watchJobs() {
     const st = now.get(key)!, prev = lastStates.get(key);
     const url = node ? `/#/job/${j.id}/${node.id}` : `/#/job/${j.id}`, at = node ? `[${node.label}] ` : "";
     if (st === prev) continue;
-    if (j.name === SELF_NAME) continue;                        // the self-check's throw-away session is nobody's news
+    if (isSelfCheck(j.name)) continue;                         // the checks' throw-away sessions are nobody's news
     if (st === "done" && pj.projects.some((p) => (!node && p.coordinator?.id === j.id) || p.threads.some((t) => t.agent === "claude" && t.id === j.id && t.node === (node?.id || "")))) continue;
     // …and the same for a project that lives on another machine (its own server tells its coordinator; pjNodeWatch pushes when that one asks for the user)
     if (st === "done" && node && (nodeState.get(node.id)?.data?.projects || []).some((p: any) => p.coordinator?.id === j.id || (p.threads || []).some((t: any) => t.agent === "claude" && t.id === j.id && !t.node))) continue;
@@ -1564,6 +1599,8 @@ const tripsMax = (p: Project) => (CONFIG.projectTripsPerHour != null ? Number(CO
 const pjLimiter = new Map<string, Limiter>(), pjPending = new Map<string, number>(), pjLandCache = new Map<string, { key: string; info: any }>();
 const pjCoord = new Map<string, { stamp: string; text: string; state: string }>();
 let pjCodexLocal: any[] = [];
+// "projectThreadModel" in config.json: the model of the Claude threads a coordinator starts, reviewers included; absent = the account's default.
+const PJ_MODEL = String(CONFIG.projectThreadModel || "").trim();
 const limiterOf = (p: Project) => { let l = pjLimiter.get(p.id); if (!l) pjLimiter.set(p.id, (l = new Limiter(tripsMax(p)))); l.max = tripsMax(p); return l; };
 const nodeLabel = (n: string) => (n ? FLEET.nodes.find((x) => x.id === n)?.label || n : FLEET.self.label);
 const nodeByName = (s: string) => { const k = String(s || "").toLowerCase(); if (!k || k === FLEET.self.label.toLowerCase() || k === FLEET.self.id?.toLowerCase?.()) return ""; return FLEET.nodes.find((n) => n.id.toLowerCase() === k || n.label.toLowerCase() === k)?.id ?? null; };
@@ -1612,9 +1649,10 @@ function pjView() {
         // files this thread's unmerged work shares with another thread's unmerged work: merging both will need care
         const overlap = mine?.ahead > 0 && mine.files?.length ? p.threads.filter((o) => o !== t && !o.done).map((o) => { const li = pjLandCache.get(`${p.id}/${o.name}`)?.info; if (!li?.ahead || li.root !== mine.root || o.node !== t.node) return null;
           const same = (li.files || []).filter((f: string) => mine.files.includes(f)); return same.length ? { with: o.name, n: same.length, files: same.slice(0, 3) } : null; }).filter(Boolean) : [];
+        // `quiet`: seconds, but in whole minutes — a value that moves with every poll would defeat the "nothing changed" answer
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
         const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
-        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.round((Date.now() - j.activityAt) / 1000)) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.floor((Date.now() - j.activityAt) / 60_000) * 60) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
@@ -1632,7 +1670,7 @@ async function pjTick() {
   try { pjNodeWatch(); } catch {}
   if (pjBusy || !pj.projects.length) return; pjBusy = true;
   try {
-    if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { const names = (await listTmux()).map((x) => x.name); await cxAskTick(names); pjCodexLocal = listCodex(names); } catch {} }
+    if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { const tm = await listTmux(); await cxAskTick(tm.list.map((x) => x.name)); pjCodexLocal = listCodex(tm); } catch {} }
     const snap = pjSnapshot(); let dirty = false; await pjQuotaTick();
     for (const p of pj.projects) {
       const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
@@ -1733,9 +1771,10 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   if (cmd === "send") {
     const t = find(rest[0] || ""); const text = rest.slice(1).join(" ").trim(); if (!t || !text) return "usage: send <name> \"message\" — see: threads";
     const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "gone") return `${t.name} is closed; start a new thread instead`;
+    const back = !!t.done;                                    // asked before: pjTick may see it at work, and open, before the message is confirmed
     const r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text });
     if (r.stuck) return `NOT delivered to ${t.name}: the text stayed in its input box`;
-    const back = !!t.done; delete t.done; t.state = "working"; pjSave(); return `sent to ${t.name}${back ? " (it was marked finished and is open again)" : ""}`;
+    delete t.done; t.state = "working"; pjSave(); return `sent to ${t.name}${back ? " (it was marked finished and is open again)" : ""}`;
   }
   const name = threadName(flags.name || ""), task = rest.join(" ").trim(), agent = flags.agent === "codex" ? "codex" : "claude";
   if (!name || !task) return 'usage: start --agent claude|codex --name <short-name> "task"';
@@ -1745,7 +1784,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   const root = p.roots.find((r) => r.node === node); if (!root) return `this project has no folder on ${nodeLabel(node)}. It is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting" }; let startedIn = "";
   try {
-    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: pjMode(p.mode), prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
+    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: pjMode(p.mode), ...(PJ_MODEL ? { model: PJ_MODEL } : {}), prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
     else { const r = await machine(node, "/api/codex/start", { cwd: root.cwd, prompt, quiet: true, noAsk: pjMode(p.mode) === "bypassPermissions" || /^review-/.test(name) }); t.tmux = r.tmux; }
   } catch (e: any) { return `could not start ${name}: ${e?.message || e}`; }
   p.threads.push(t); pjSave(); console.log(`[project] ${p.name}: started ${name} [${agent}] on ${nodeLabel(node)}`);
@@ -1788,7 +1827,7 @@ async function pjAct(b: any) {
     const cwd = String(b.cwd || "").replace(/\/+$/, ""); if (!cwd || !existsSync(cwd)) return json({ error: `folder not found on ${FLEET.self.label}: ${cwd}` }, 400);
     if (pj.projects.some((x) => x.roots[0].node === "" && x.roots[0].cwd === cwd)) return json({ error: "this folder has a coordinator already" }, 409);
     const np: Project = { id: Math.random().toString(16).slice(2, 8), name: String(b.name || basename(cwd)).slice(0, 60), instructions: String(b.instructions || "").slice(0, 16000), roots: [{ node: "", cwd }, ...cleanRoots(b.roots).filter((r) => r.node !== "")],
-      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: pjMode(b.mode), dailyTokens: Math.max(0, Math.min(5e9, Math.round(Number(b.dailyTokens) || 0))), quotaStop: Math.max(0, Math.min(100, Math.round(Number(b.quotaStop) || 0))), coordinator: null, threads: [], notes: [], created: Date.now() };
+      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: pjMode(b.mode), dailyTokens: Math.max(0, Math.min(5e9, Math.round(Number(b.dailyTokens) || 0))), quotaStop: Math.max(0, Math.min(100, Math.round(Number(b.quotaStop) || 0))), ...(b.checkMinutes !== undefined ? { checkMinutes: Math.max(0, Math.min(1440, Math.round(Number(b.checkMinutes) || 0))) } : {}), coordinator: null, threads: [], notes: [], created: Date.now() };
     // Sessions that exist already can be taken in: one becomes the coordinator, others its threads. They keep running as
     // they are; the coordinator is sent the rules as a message, the threads are not sent anything.
     const jobsNow = listJobs(), adoptId = String(b.coordinatorId || "");
@@ -1855,22 +1894,20 @@ async function landInfo(id: string) {
   if (!/^[0-9a-f]{6,12}$/.test(id)) return null;
   const j = listJobs().find((x) => x.id === id); if (!j?.wt?.origin || !j.wt.branch) return null;
   const g = (args: string[], cwd = j.wt!.origin) => run(["git", "-C", cwd, ...args], { timeoutMs: 15000 });
-  const ahead = await g(["rev-list", "--count", `HEAD..${j.wt.branch}`]); if (ahead.code !== 0) return null;
-  const stat = await g(["diff", "--shortstat", `HEAD...${j.wt.branch}`]); const dirty = await g(["status", "--porcelain"], j.wt.path);
-  const head = await g(["rev-parse", "--short", j.wt.branch]);
-  const names = Number(ahead.out.trim()) > 0 ? await g(["diff", "--name-only", `HEAD...${j.wt.branch}`]) : null;
+  const ref = `refs/heads/${j.wt.branch}`;                      // in full: a tag of the same name would be taken first
+  const ahead = await g(["rev-list", "--count", `HEAD..${ref}`]); if (ahead.code !== 0) return null;
+  const stat = await g(["diff", "--shortstat", `HEAD...${ref}`]); const dirty = await g(["status", "--porcelain"], j.wt.path);
+  const head = await g(["rev-parse", "--short", ref]);
+  const names = Number(ahead.out.trim()) > 0 ? await g(["diff", "--name-only", `HEAD...${ref}`]) : null;
   return { branch: j.wt.branch, root: j.wt.origin, ahead: Number(ahead.out.trim()) || 0, stat: stat.out.trim(), files: names?.code === 0 ? names.out.split("\n").filter(Boolean).slice(0, 400) : [], uncommitted: dirty.code === 0 ? dirty.out.split("\n").filter(Boolean).length : 0, head: head.out.trim() };
 }
 async function actLand(b: any) {
   const info = await landInfo(String(b.id || "")); if (!info) return json({ error: "this session has no branch of its own to merge" }, 400);
   if (!info.ahead) return json({ ok: false, error: "nothing to merge: the folder already has this branch's commits", ...info }, 409);
-  const m = await run(["git", "-C", info.root, "merge", "--no-edit", info.branch], { timeoutMs: 60000 });
-  if (m.code !== 0) {                                           // conflicts or local changes in the way: leave the folder as it was
-    await run(["git", "-C", info.root, "merge", "--abort"], { timeoutMs: 15000 });
-    return json({ ok: false, error: `git could not merge ${info.branch}: ${(m.out + m.err).trim().split("\n").slice(0, 4).join(" · ").slice(0, 400)}`, ...info }, 409);
-  }
+  const m = await mergeBranch(run, info.root, info.branch, tr);
+  if (!m.ok) return json({ ok: false, error: m.out, ...info }, 409);
   console.log(`[land] merged ${info.branch} into ${info.root}`);
-  return json({ ok: true, ...info, out: (m.out + m.err).trim().split("\n").slice(-2).join(" · ").slice(0, 300) });
+  return json({ ok: true, ...info, head: m.tip!.slice(0, info.head.length), out: m.out.split("\n").slice(-2).join(" · ").slice(0, 300) });
 }
 
 // ───────────────────────────── server ─────────────────────────────
@@ -1944,7 +1981,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
     if (path === "/api/land" && req.method === "GET") {
       const info: any = await landInfo(url.searchParams.get("id") || ""); if (!info) return json({ error: "no branch" }, 404);
       if (url.searchParams.get("diff")) {                       // what merging would bring in, for reading before the merge
-        const d = await run(["git", "-C", info.root, "diff", `HEAD...${info.branch}`], { timeoutMs: 20000 });
+        const d = await run(["git", "-C", info.root, "diff", `HEAD...refs/heads/${info.branch}`], { timeoutMs: 20000 });
         info.diff = d.code === 0 ? d.out.slice(0, 400_000) : ""; info.cut = d.out.length > 400_000;
       }
       return json(info);
@@ -1970,10 +2007,10 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const jobs = listJobs();
       const jobSids = new Set(jobs.map((j) => j.sessionId));
       const transcripts = listTranscripts(Number(url.searchParams.get("limit") || 40), jobSids);
-      const tmux0 = await listTmux(); await cxAskTick(tmux0.map((x) => x.name));
+      const tm = await listTmux(), tmux0 = tm.list; await cxAskTick(tmux0.map((x) => x.name));
       const tmux = tmux0.map((x) => ({ ...x, agent: agentOf(x.name), ...(cxAsking.has(x.name) ? { ask: true } : {}) }));
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
-      let codex: any[] = []; try { codex = listCodex(tmux.map((x) => x.name)).map((c: any) => (c.tmux && cxAsking.has(c.tmux) ? { ...c, asking: true } : c)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
+      let codex: any[] = []; try { codex = listCodex(tm).map((c: any) => (c.tmux && cxAsking.has(c.tmux) ? { ...c, asking: true } : c)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
       pjCodexLocal = codex;
       return json({ jobs, transcripts, tmux, codex, cwds, marks, projects: pjView(), handoffs: Object.fromEntries(handoffs), ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }
@@ -2061,10 +2098,9 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
         // Ensures an attach client exists so the screen mirror is live, then reports the current menu (if any).
         const key = normKey(String(body.target || ""));
         if (!targetCommand(key)) return json({ error: "bad target" }, 400);
-        const fresh = !ptys.get(key) || ptys.get(key)!.exited;
         const p = getPty(key); if (!p) return json({ error: "too many open terminals" }, 429);
         p.lastClientAt = Date.now();
-        if (fresh) await waitQuiet(p, 800, 6000);
+        await p.ready;
         return json({ menu: parseMenu(p.lines()) });
       }
       if (path === "/api/new") return actNew(body);
@@ -2078,7 +2114,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/project") return pjAct(body);
       if (path === "/api/pj") {                              // scripts/qd, from a coordinator on this machine only
         if (auth.who !== "local") return json({ error: "only from this machine" }, 403);
-        try { return json({ text: await pjCommand(String(body.project || ""), Array.isArray(body.argv) ? body.argv.map(String).slice(0, 12) : []) }); } catch (e: any) { return json({ text: `error: ${e?.message || e}` }); }
+        try { return json({ text: await pjCommand(String(body.project || ""), Array.isArray(body.argv) ? body.argv.map(String) : []) }); } catch (e: any) { return json({ text: `error: ${e?.message || e}` }); }
       }
       if (path === "/api/keys") return actKeys(body);
       if (path === "/api/stop") return actStop(body);

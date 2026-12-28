@@ -21,6 +21,58 @@ export function codexMeta(head: string): CodexMeta | null {
     mine: originator !== "codex_exec" && !!source && str("thread_source") !== "subagent" };
 }
 
+// Which record belongs to which terminal? Codex does not say: the record is written by a background process that all
+// terminals share, so neither a process id nor an open file leads from one to the other, and folder and time fit every
+// session started there at that moment. What a terminal alone has is the message it was started with: it is the first
+// message in its record, word for word. (A project's thread is told its own name in it, so no two are the same.)
+// Nothing is guessed. A record that two terminals could have written — the same message twice, or two started without
+// one — is given to neither; the terminal can still be opened as a terminal.
+export type CodexStart = { tmux: string; cwd: string; at: number; prompt: string; gone?: number };   // at: before it was launched · gone: when its terminal was seen closed
+export type CodexRecord = { id: string; cwd: string; at: number; first: string };
+const words = (s: string) => s.replace(/\s+/g, " ").trim();
+// What Codex itself puts before the first message, in a user's name (codex-cli 0.145 – 0.180; every record on one machine was looked at):
+// two blocks, each a text of its own, and the instructions of an AGENTS.md. Nothing else is skipped: what a person writes may begin with a tag.
+const INJECTED = [/^<environment_context>[\s\S]*<\/environment_context>\s*$/, /^<recommended_plugins>[\s\S]*<\/recommended_plugins>\s*$/, /^# AGENTS\.md instructions for [^\n]+\n\n<INSTRUCTIONS>[\s\S]*<\/INSTRUCTIONS>\s*$/];
+/** The first message a person gave in a record, unshortened; "" while there is none. */
+export function codexFirst(head: string): string {
+  for (const l of head.split("\n")) {
+    if (!l.includes('"role":"user"')) continue;
+    let p: any; try { p = JSON.parse(l).payload; } catch { continue; }
+    if (p?.type === "message" && p.role === "user") for (const c of p.content || []) if (typeof c?.text === "string" && c.text.trim() && !INJECTED.some((re) => re.test(c.text))) return c.text;
+  }
+  return "";
+}
+export function claimCodex(starts: CodexStart[], records: CodexRecord[]): { id: string; tmux: string }[] {
+  const has = (r: CodexRecord, prompt: string) => words(r.first) === words(prompt);
+  const could = (s: CodexStart, r: CodexRecord) => r.cwd === s.cwd && r.at >= s.at && r.at <= (s.gone ?? Infinity) &&
+    (words(s.prompt) ? has(r, s.prompt) : !!r.first && !starts.some((o) => words(o.prompt) && has(r, o.prompt)));
+  return starts.filter((s) => !s.gone).flatMap((s) => {
+    const mine = records.filter((r) => could(s, r));
+    return mine.length === 1 && !starts.some((o) => o !== s && could(o, mine[0])) ? [{ id: mine[0].id, tmux: s.tmux }] : [];
+  });
+}
+
+/** Which terminals are gone. One is only when two answers of tmux, asked at least two seconds apart and after it was last seen, do not
+ *  name it; a query that failed says nothing, and one that turns up again is back. Times are when tmux was asked, not when it answered. */
+export class Terminals {
+  private seen = new Map<string, number>(); private missing = new Map<string, { since: number; sure: boolean }>();
+  saw(name: string, at: number) { if (at >= (this.seen.get(name) || 0)) { this.seen.set(name, at); this.missing.delete(name); } }
+  /** One reading: `names` = what tmux listed, null = it could not be asked. `known`: the terminals that matter. */
+  read(names: string[] | null, asked: number, known: string[]) {
+    if (names) for (const n of known) {
+      if (names.includes(n)) { this.saw(n, asked); continue; }
+      const m = this.missing.get(n); if (asked <= (this.seen.get(n) || 0)) continue;                  // asked before it was there
+      if (!m) this.missing.set(n, { since: asked, sure: false }); else if (asked - m.since >= 2000) m.sure = true;
+    }
+    for (const x of [this.seen, this.missing]) for (const n of x.keys()) if (!known.includes(n)) x.delete(n);
+  }
+  /** When it was first missed, once that is certain; undefined = there, or not known to be gone. */
+  gone(name: string): number | undefined { const m = this.missing.get(name); return m?.sure ? m.since : undefined; }
+}
+/** What `tmux list-sessions` said: its lines, or null when that is no answer (killed, not started, an error). No server running = no sessions. */
+export const tmuxAnswer = (r: { code: number; out: string; err: string }): string[] | null =>
+  r.code === 0 ? r.out.split("\n").filter(Boolean) : r.code > 0 && /no server running|No such file or directory|no sessions/i.test(r.err) ? [] : null;
+
 type Ev = { k: string; id: string; ts: string; [x: string]: unknown };
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…" : s);
 const textOf = (content: unknown) => (Array.isArray(content) ? content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("\n") : typeof content === "string" ? content : "");
@@ -63,6 +115,12 @@ export function codexEvents(line: string): Ev[] {
   }
   return [];
 }
+
+// Does a Codex terminal wait at a question — an approval for a command, or whether to trust a folder? Codex writes nothing
+// to its record while it waits, so the screen is the only place to see it. The whole visible screen counts: the trust
+// question is drawn at the top of an otherwise empty one.
+const ASKS = /Would you like to run the following command\?|Press enter to confirm or esc to cancel|Trust this folder\?|Do you trust the (files|contents) |Allow Codex to /;
+export const codexAsks = (screen: string) => ASKS.test(screen);
 
 // Is a turn running? The last `task_started` / `task_complete` in the tail of the file says so.
 // `quietMs`: how long ago the file was last written. A turn whose start marker lies further back than the tail that was

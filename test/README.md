@@ -4,7 +4,11 @@
 bun test
 ```
 
-No Claude Code, no network and no running Quarterdeck needed; it takes well under a second.
+No Claude Code, no network and no running Quarterdeck needed; it takes about forty seconds, nearly all of it in the files that start a server and in the two `land` files, which work in
+throw-away git repositories (git 2.38 or newer).
+
+Some tests start a server and have to listen on a local port. Where that is not allowed — a sandbox — they are skipped, and their
+names say why (`portTest` in `port.ts`).
 
 ## Why these tests
 
@@ -17,6 +21,11 @@ bullet blinks, a table drawn as a box. Each of those is now a test built on what
 | `livetext.test.ts` | The reply shown while it is being written: recorded screens are replayed and the text must only grow — no jumping back, no repeated lines, tables as Markdown tables, nothing during a tool call. |
 | `tasknote.test.ts` | Both ways a "background task finished" notification appears in a transcript. |
 | `stats.test.ts` | Usage numbers: each message once, also when a transcript moves to another folder, across accounts. |
+| `land.test.ts` | Merging a thread's branch: whatever the user has in the folder survives, and only what is really merged is reported as merged. |
+| `land-server.test.ts` | The same through a server of its own, with an invented home folder and a stand-in for `claude`: when a thread is marked as merged and the coordinator is told. |
+
+| `codex-server.test.ts`, `keys-server.test.ts` | Which Codex record belongs to which terminal, notifications, `projectThreadModel`; the first keys to a terminal nobody had opened. Through a server of its own, with stand-ins for `claude`, `codex` and `tmux`. |
+| `pjcheck.test.ts` | What `scripts/pjcheck.ts` may remove when it cleans up, and above all what it must leave alone. |
 
 `fixtures/` holds screens recorded from real, throw-away sessions (Claude Code 2.1.332), with the banner and status
 line made anonymous.
