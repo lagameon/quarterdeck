@@ -1,6 +1,8 @@
 // UI language. The English text is the key; a missing translation falls back to English, so a new string never
 // breaks the page — it just shows in English until someone adds it here. {name} = a value filled in at runtime.
 // Language: "lang" in the server's config.json ("en" default, "zh"); a device can override it (stored locally).
+// Convention: every key is a plain quoted string ("…" or '…') — no computed keys, no bare names, no template strings —
+// and is written once (test/i18n.test.ts).
 let lang = "en";
 export const getLang = () => lang;
 export function setLang(l) { lang = DICT[l] ? l : "en"; document.documentElement.lang = lang === "zh" ? "zh-CN" : "en"; }
