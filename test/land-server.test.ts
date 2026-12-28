@@ -1,9 +1,10 @@
 // The Merge button through a real server: when a thread counts as merged and its coordinator is told. The server runs on a
 // free port with an invented home folder and a stand-in for `claude`, so it sees no real session and needs no login.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { canListen, portTest } from "./port";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-land-server-"))), H = join(T, "home"), P = join(H, "proj"), conf = join(T, "conf");
 const env: Record<string, string> = { PATH: process.env.PATH || "", HOME: H, TMUX_TMPDIR: T, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -17,6 +18,7 @@ const press = async () => { const r = await fetch(`http://127.0.0.1:${port}/api/
 const refused = async (says: string) => { const { status, d } = await press(); expect(d.error).toContain(says); expect(status).toBe(409); await Bun.sleep(200); expect(landed()).toBeUndefined(); expect(told()).toBe(0); };
 
 beforeAll(async () => {
+  if (!canListen) return;
   for (const d of [P, conf, join(H, ".claude/jobs/aaaa1111"), join(H, ".claude/jobs/cccc3333")]) mkdirSync(d, { recursive: true });
   g("init", "-q", "-b", "main"); g("config", "user.name", "Alex"); g("config", "user.email", "alex@example.com");
   put(join(P, "a.txt"), "base\n"); g("add", "-A"); g("commit", "-qm", "base"); g("checkout", "-qb", "thread-b"); put(join(P, "t.txt"), "thread\n"); g("add", "-A"); g("commit", "-qm", "thread");
@@ -34,7 +36,7 @@ beforeAll(async () => {
 }, 20_000);
 afterAll(async () => { server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });
 
-test("not merged, not marked, nobody told — then merged, marked and told once", async () => {
+portTest("not merged, not marked, nobody told — then merged, marked and told once", async () => {
   const hook = join(P, ".git/hooks/post-merge"), start = g("rev-parse", "HEAD"), tip = g("rev-parse", "refs/heads/thread-b");
   // a file of the user's that git ignores
   put(join(P, ".git/info/exclude"), "t.txt\n"); put(join(P, "t.txt"), "mine\n");
