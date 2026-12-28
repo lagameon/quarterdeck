@@ -611,17 +611,32 @@ const pjRec = (p) => (data.projects || []).find((x) => (x.roots[0].node || "") =
 const TSTATE = { starting: "starting", working: "working", idle: "stopped (thread)", asking: "asks you", gone: "closed", offline: "machine offline", done: "task finished" };
 const threadHref = (t) => (t.agent === "claude" ? hrefOf("job", t.id, t.node) : t.codexId ? hrefOf("cx", t.codexId, t.node) : hrefOf("tmux", t.tmux, t.node));
 // The first thing on the home page: every coordinated project in one glance — what its coordinator said last (or what
-// it needs from you), how many threads run, how many wait to be merged. A card opens the project.
+// it needs from you) and its threads. A card opens the project. On a phone a strip of small cards with counts; beside
+// the sidebar (`wide`) larger ones, on which every open thread is a link.
 function renderPjStrip(show) {
-  const el = $("#pjStrip"); if (!el) return; const ps = show ? data.projects || [] : [];
+  const el = $("#pjStrip"); if (!el) return; const ps = show ? data.projects || [] : [], big = wide();
   const html = ps.map((r) => {
     const c = r.coordinator, last = c?.last || "", need = (last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || "", asks = !!need || c?.state === "blocked";
     const live = r.threads.filter((x) => x.state !== "gone" && x.state !== "done"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length, ask = live.filter((x) => x.state === "asking").length;
-    const line = (need || last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 150);
-    return `<a class="pjc ${asks || ask ? "blocked" : run || c?.state === "working" ? "working" : ""}" href="${projHref(r.roots[0].cwd, r.roots[0].node)}"><div class="pjc1"><b>${esc(r.name)}</b>${r.paused ? `<span class="chip blocked">⏸</span>` : ""}${asks || ask ? `<span class="chip blocked">${t("needs you")}</span>` : ""}${run ? `<span class="chip working">${run} ▶</span>` : ""}${merge ? `<span class="chip tomerge">${merge} ↑</span>` : ""}<span class="pjn">${live.length}</span></div><div class="pjc2 ${need ? "need" : ""}">${esc(line) || `<i>${t("the coordinator has not said anything yet")}</i>`}</div></a>`;
+    const line = (need || last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, big ? 500 : 150), href = projHref(r.roots[0].cwd, r.roots[0].node);
+    const cls = asks || ask ? "blocked" : run || c?.state === "working" ? "working" : "", said = esc(line) || `<i>${t("the coordinator has not said anything yet")}</i>`;
+    const marks = `${r.paused ? `<span class="chip blocked">⏸</span>` : ""}${asks || ask ? `<span class="chip blocked">${t("needs you")}</span>` : ""}`;
+    if (big) return bigCard(r, { live, cls, href, said, marks, need: !!need });
+    return `<a class="pjc ${cls}" href="${href}"><div class="pjc1"><b>${esc(r.name)}</b>${marks}${run ? `<span class="chip working">${run} ▶</span>` : ""}${merge ? `<span class="chip tomerge">${merge} ↑</span>` : ""}<span class="pjn">${live.length}</span></div><div class="pjc2 ${need ? "need" : ""}">${said}</div></a>`;
   }).join("");
+  el.classList.toggle("pjcards", big);
   if (el._html !== html) { el._html = html; el.innerHTML = html; }
   el.hidden = !html;
+}
+// What a thread needs from you — the groups of the project page, the colours of the dots on a project's card.
+const threadGroup = (x) => (x.state === "done" ? "done" : x.state === "asking" ? "ask" : x.land?.ahead > 0 && x.state !== "working" ? "merge" : x.state === "working" || x.state === "starting" ? "run" : "rest");
+// The project's link covers the whole card (a link cannot hold other links); the threads' links lie above it.
+function bigCard(r, { live, cls, href, said, marks, need }) {
+  const home = r.roots[0].node || "", done = r.threads.filter((x) => x.state === "done").length, rest = !cls && !live.some((x) => threadGroup(x) !== "rest");
+  const dot = (x) => { const g = threadGroup(x), state = g === "merge" ? "Ready to merge" : TSTATE[x.state] || x.state;
+    return `<a class="pjcard-th ${g}" href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
+  const foot = [r.use ? t("{n} tokens today", { n: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : "", t("{n} round trips this hour", { n: r.trips || 0 })].filter(Boolean).join(" · ");
+  return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"><div class="pjcard-top"><a class="pjcard-name" href="${href}">${esc(r.name)}</a>${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}</div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
 const landText = (land) => `${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}`;
@@ -652,9 +667,8 @@ function coordBlock(pj) {
       (x.state === "done" ? `<button class="mini" data-reopen${target(r, x)}>${t("Open again")}</button>` : x.state === "idle" || x.state === "gone" ? `<button class="mini" data-done${target(r, x)} title="${t("Out of the way and not counted; its session is kept")}">✓ ${t("Mark finished")}</button>` : "") + `</div>`;
   };
   // by what a thread needs from you: a question first, then work to merge, then what runs, what rests, what is finished
-  const grp = (x) => (x.state === "done" ? "done" : x.state === "asking" ? "ask" : x.land?.ahead > 0 && x.state !== "working" ? "merge" : x.state === "working" || x.state === "starting" ? "run" : "rest");
   const G = [["ask", "Waiting for your answer"], ["merge", "Ready to merge"], ["run", "Working"], ["rest", "Stopped"], ["done", "Finished tasks"]];
-  const rows = G.map(([k, label]) => { const xs = r.threads.filter((x) => grp(x) === k); if (!xs.length) return "";
+  const rows = G.map(([k, label]) => { const xs = r.threads.filter((x) => threadGroup(x) === k); if (!xs.length) return "";
     const body = xs.map(row).join("");
     return k === "done" ? `<details class="tgrp done" ${store.get("pjDoneOpen") === "1" ? "open" : ""}><summary class="tgh">${t(label)} <span>${xs.length}</span></summary>${body}</details>` : `<div class="tgrp ${k}"><div class="tgh">${t(label)} <span>${xs.length}</span></div>${body}</div>`; }).join("");
   return `<div class="coord" data-id="${esc(r.id)}">
@@ -835,7 +849,7 @@ function renderPage(name) {
 }
 const fmtTok = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
 let overviewSig = "";
-const ovOpen = () => route().view === "usage" || store.get("ovOpen") === "1"; // phones: the overview is one tappable line until opened
+const ovOpen = () => route().view === "usage" || store.get("ovOpen") === "1"; // the overview is one tappable line until opened; remembered on this device
 function renderOverview() {
   const st = stats; const el = $("#overview"); if (!el) return;
   const jobsNow = { run: data.jobs.filter((j) => jobState(j) === "working").length, wait: data.jobs.filter(isBlocked).length,
@@ -869,6 +883,13 @@ function renderOverview() {
     $("#ovToggle").onclick = () => { store.set("ovOpen", "1"); overviewSig = ""; renderOverview(); };
     return;
   }
+  if (!ovOpen()) {      // beside the sidebar: the three numbers looked at most, and at the end what unfolds the rest
+    const qs = !q ? [] : !q.ok || !q.bars.length ? [`<span class="near">⚠ ${t(q.bars.length ? "Quota unavailable" : "Quota")}</span>`]
+      : q.bars.map((b) => ((b.state === "ok" || (b.codex && b.state === "stale")) && b.w != null ? `<span class="${b.w >= 80 ? "near" : ""}">${esc(b.label)} ${b.w}%${b.codex && b.ageHours ? ` (${t("{h}h old", { h: b.ageHours })})` : ""}</span>` : `<span class="near">⚠ ${esc(b.label)}</span>`));
+    el.innerHTML = `<button class="ov-line ov-sum" id="ovToggle" aria-expanded="false"><span>${[t("{n} finished today", { n: `<b>${jobsNow.doneToday}</b>` }), t("{n} output tokens today", { n: `<b>${fmtTok(td.out)}</b>` }), qs.length ? `${t("Quota (7d)")}: ${qs.join(" · ")}` : ""].filter(Boolean).join(" · ")}</span><span class="ov-all">${t("All statistics")} ▾</span></button>`;
+    $("#ovToggle").onclick = () => { store.set("ovOpen", "1"); overviewSig = ""; renderOverview(); };
+    return;
+  }
   // The numbers cover every machine; say how they split, and say so when one could not be counted.
   const ms = st.machines || []; const off = ms.filter((m) => !m.ok);
   const byMachine = ms.length < 2 ? "" : `<div class="ov-m">${t("All machines")}: ${ms.filter((m) => m.ok).map((m) => `<span>${esc(m.label)} <b>${fmtTok(m.out)}</b> ${t("out")} · ${fmtTok(m.inp)} ${t("in")}</span>`).join("")}${off.length ? `<span class="warn">⚠ ${t("not counted (offline): {m}", { m: esc(off.map((m) => m.label).join(", ")) })}</span>` : ""}</div>`;
@@ -886,7 +907,7 @@ function renderOverview() {
       ${barChart(t("Active sessions per day (14 days)"), st.days, (d) => d.sessions, (d) => `${d.date}<br>${t("{s} active sessions · {p} messages from you", { s: d.sessions, p: d.prompts })}`, String)}
     </div>
     ${st.top.length ? `<div class="top-s"><div class="tl">${t("Top sessions by tokens today")}</div>${st.top.map((x) => `<a href="${x.href}"><span>${x.node ? `<i class="hostchip">${esc(x.node)}</i> ` : ""}${esc(x.name)}</span><b>${fmtTok(x.tokens)}</b></a>`).join("")}</div>` : ""}`;
-  if (!wide() && route().view !== "usage") { const b = document.createElement("button"); b.className = "ov-x"; b.textContent = "▴"; b.title = t("Collapse"); b.onclick = () => { store.set("ovOpen", "0"); overviewSig = ""; renderOverview(); }; el.querySelector("h2")?.appendChild(b); }
+  if (route().view !== "usage") { const b = document.createElement("button"); b.className = "ov-x"; b.textContent = "▴"; b.title = t("Collapse"); b.onclick = () => { store.set("ovOpen", "0"); overviewSig = ""; renderOverview(); }; el.querySelector("h2")?.appendChild(b); }
   el.querySelectorAll(".bar").forEach((b) => {
     b.addEventListener("mouseenter", (e) => showTip(b.dataset.tip, e)); b.addEventListener("mousemove", (e) => showTip(b.dataset.tip, e));
     b.addEventListener("mouseleave", hideTip); b.addEventListener("click", (e) => showTip(b.dataset.tip, e));
@@ -1015,15 +1036,18 @@ function renderDash() {
   const pinnedHtml = (pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "");
   const top = pinnedHtml + section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
     + section(t("Running"), running, anyCard);
+  const foot = (pj ? "" : `<p><button id="shellBtn">${t("Open shell (tmux “quarterdeck”)")}</button></p>` +
+    `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
+    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")} — <a href="#" data-home="new">${t("Try the new home page")}</a></p>`);
   const others = finishedSection([...rest, ...cx.filter((c) => cxState(c) === "done")]) +
     section(t("Interactive sessions (resume)"), data.transcripts.filter(mine), trCard, { limit: 8, key: "tr" }) +
     (pj && !tmuxShown.length ? "" : section("tmux", tmuxShown, tmuxCard, { empty: t("no tmux sessions") })) +
-    (pj ? "" : `<p><button id="shellBtn">${t("Open shell (tmux “quarterdeck”)")}</button></p>` +
-    `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
-    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")} — <a href="#" data-home="new">${t("Try the new home page")}</a></p>`);
+    foot;
+  // Beside the sidebar the home page has no cards of sessions: the sidebar lists the same ones. A project page keeps its columns.
+  const cols = pj ? `<div class="cols"><div class="col">${top}</div><div class="col">${others}</div></div>` : foot;
   const off = offlineHints() + (pj ? "" : machinesBlock());
   const dt = $("#dashTop"); dt.hidden = wide(); dt.innerHTML = wide() ? "" : projHead + off + top;
-  el.innerHTML = wide() ? projHead + off + hint + `<div class="cols"><div class="col">${top}</div><div class="col">${others}</div></div>` : others;
+  el.innerHTML = wide() ? projHead + off + hint + cols : others;
   $("#dash").scrollTop = y;
   if ($("#shellBtn")) $("#shellBtn").onclick = () => (location.hash = "#/shell");
   wireCards($("#dash"));
@@ -1447,7 +1471,8 @@ function go() {
   setTab(want && has[want] ? want : savedPj && has[savedPj] ? savedPj : has.pj && !savedPj ? "pj" : saved && has[saved] && (saved !== "split" || wide()) ? saved : has.chat ? (wide() && has.split && (cur.kind === "job" || cur.kind === "codex") ? "split" : "chat") : "term");
 }
 addEventListener("resize", () => {
-  applyLayout(); renderSide(); if (!cur && isHome(route().view) && newHome() && !typingNow()) renderDash();
+  const was = document.body.classList.contains("wide"); applyLayout(); renderSide();
+  if (!cur && isHome(route().view) && (newHome() ? !typingNow() : was !== wide())) renderDash();      // the previous home page: only when the sidebar comes or goes (a tablet is turned)
   if (cur?.tab === "split" && !wide()) setTab("chat");
 });
 

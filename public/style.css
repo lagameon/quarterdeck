@@ -604,6 +604,29 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 .pjc2 { color: var(--dim); font-size: 13px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .pjc2.need { color: var(--warn); }
 
+/* the same beside the sidebar: larger cards, every open thread a link (every rule starts from #dash) */
+#dash #pjStrip.pjcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; overflow: visible; padding: 2px 0 12px; }
+#dash #pjStrip.pjcards[hidden] { display: none; }
+@media (min-width: 900px) { #dash #overview h2 .ov-upd + .ov-x { margin-left: 0; } }
+@media (min-width: 1360px) { #dash #pjStrip.pjcards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+#dash .pjcard { position: relative; min-width: 0; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px; }
+#dash .pjcard.working { border-left-color: var(--accent2); } #dash .pjcard.blocked { border-left-color: var(--warn); }
+#dash .pjcard-top { display: flex; align-items: center; gap: 6px; } #dash .pjcard-top .chip { flex: none; }
+#dash .pjcard-name { font-size: 16px; font-weight: 650; color: var(--text); text-decoration: none; margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+#dash .pjcard-name::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+#dash .pjcard-said { color: var(--dim); font-size: 14px; margin-top: 6px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#dash .pjcard-said.need { color: var(--warn); } #dash .pjcard.rest .pjcard-said { -webkit-line-clamp: 1; }
+#dash .pjcard-ths { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 8px; }
+#dash .pjcard-th { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 5px 0; font-size: 13.5px; color: var(--text); text-decoration: none; }
+#dash .pjcard-th > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #dash .pjcard-th .chip { flex: none; margin: 0; }
+#dash .pjcard-th i { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+#dash .pjcard-th.run i { background: var(--accent2); animation: af-pulse2 1.2s ease-in-out infinite; } #dash .pjcard-th.ask i { background: var(--warn); } #dash .pjcard-th.merge i { background: var(--ok); }
+#dash .pjcard-th.rest { color: var(--dim); }
+#dash .pjcard-foot { color: var(--dim); font-size: 11.5px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+@media (hover: hover) { #dash .pjcard:hover { background: var(--panel2); } #dash .pjcard-th:hover > span:first-of-type { text-decoration: underline; } }
+@media (prefers-reduced-motion: reduce) { #dash .pjcard-th.run i { animation: none; } }
+#dash #overview .ov-sum { justify-content: space-between; } #dash #overview .ov-sum b { color: var(--text); font-weight: 600; } #dash #overview .ov-sum .near { color: var(--warn); } #dash #overview .ov-sum .ov-all { flex: none; color: var(--accent2); }
+
 /* Threads view: column widths, a collapsed thread, the coordinator's message box under its own column */
 #session.pjmode #composer, #session.pjmode #attachRow { width: var(--coordw, 100%); }
 #peer.col { align-items: center; } #peer.col #peerHead { flex-direction: column; padding: 8px 4px; border-bottom: 0; gap: 10px; } #peer.col #peerBody { display: none; }

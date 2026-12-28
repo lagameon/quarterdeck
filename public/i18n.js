@@ -113,6 +113,8 @@ const zh = {
   "global": "全局", "global rules": "全局规则", "parent": "上级", "parent rules": "上级规则", "this folder": "本文件夹", "this folder rules": "本文件夹规则", "auto-memory": "自动记忆",
   // a thread's report
   "machine offline": "机器离线", "Result:": "结果：", "Needs you:": "需要你决定：", "Not verified:": "没验证：", "Show all": "显示全部", "Show less": "收起", "Files ({n})": "文件（{n}）",
+  // the previous home page beside the sidebar: project cards, the statistics in one line
+  "{n} tokens today": "今天 {n} tokens", "{n} round trips this hour": "这小时往返 {n} 次", "{n} finished today": "今天完成 {n}", "{n} output tokens today": "今天输出 {n} tokens", "Quota (7d)": "额度（7 天）", "{h}h old": "{h} 小时前", "All statistics": "全部统计",
   // the one list and what is selected in it
   "1 thread": "1 条对话串", "{n} need you": "{n} 件等你", "{n} to review": "{n} 件待审查", "{n} more": "还有 {n} 条", "show fewer": "收起", "{n} finished": "已完成 {n} 条",
   "To review": "待审查", "Quiet": "安静", "No project": "不属于项目", "By state": "按状态", "By project": "按项目", "Group the list by project or by state (G)": "按项目或按状态分组（G）", "Its threads": "它的对话串", "Earlier sessions, terminals": "以前的会话、终端",
