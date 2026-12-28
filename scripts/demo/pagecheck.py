@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -298,7 +298,69 @@ def dash(b):
     T.set_viewport_size({"width": 820, "height": 1180}); pause(T, 150); ok("a tablet turned upright: the cards are there at once", T.locator("#dash .card").count() > 20 and T.locator("#pjStrip .pjc").count() == 4); T.set_viewport_size({"width": 1180, "height": 820}); pause(T, 150); ok("…and turned back", T.locator("#dash .card").count() == 0 and T.locator("#dash .pjcard").count() == 4)
     return [W, T, N, Z, U, M, Q, R, V, K, X]
 
-PARTS = {"dash": dash, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
+LOOK_FILE = Path(__file__).parent / "classic-look.json"
+LOOK_PROPS = "color backgroundColor backgroundImage backdropFilter borderTopWidth borderTopColor borderTopStyle borderLeftWidth borderLeftColor borderLeftStyle borderTopLeftRadius borderBottomRightRadius boxShadow opacity paddingTop paddingLeft marginTop marginBottom fontSize fontWeight letterSpacing textTransform lineHeight display position animationName transitionProperty content".split()
+# What the classic look is held to, view by view: each entry the first element of that kind (visible or not), "::before" = what is drawn in front of it.
+LOOK_KEYS = {
+    "home": "html;body;#top;.brand;#findBtn;#newBtn;#side;#sideFilter;.sg;.sg .sgc;.si;.si::before;.si::after;.si.blocked;.si.working;.si .n;.si .n::before;.si .n b;.si .n i;.si .d;.si .hn;.si .hn.ag.codex;.si .hn.ag.claude;.sgrp;.sgrp > summary;.sgrp > summary::before;.sgrp .si;.sgrp.spj;.sgrp > summary .hn;#dash;.pjcard;.pjcard-top::before;.pjcard.blocked;.pjcard-name;.pjcard-said;.pjcard-said.need;.pjcard-top .chip.blocked;.pjcard-th;.pjcard-th i;.pjcard-foot;.actm;.actm h3;.actm-day;.actm .s0;.actm .s1;.actm .s3;.actm .s5;.actm-big;.actm-meter span;.actm-meter i;.actm-meter i.high;.actm-bar i;.actm .chip.host;#ovToggle;.hint;.hint.warn;.machines;.mrow;.mrow b;.langrow;.langrow a;#shellBtn",
+    "phone": "#top;#dash;#dash h2;#dash h2 .count;.pjc;.pjc1::before;.pjc2;.card;.card.blocked;.card.working;.card .l1;.card .l1::before;.card .name;.card .age;.card .l2;.card .needs;.card .x;.chip.agent.claude;.chip.agent.codex;.chip.host;.ov-line;.grp > summary;.grp .gcount;.langrow",
+    "project": ".projhead h1;.pback;#projNew;.coord;.coord .chead .chip;.coord .btnlink.primary;.coord button.mini;.clast2;.tgh;.trow;.trow .tname;.trow .tstate;.trow .chip.agent;#dash .card;#dash .cols;.pstop button",
+    "conversation": "#session;#meta;#meta .chip;#meta button;.tab;.tab.on;#threadBar;#threadBar .tb;#threadBar .tb.on;#threadBar .tb i;#chat;.ev.user;.ev.assistant;.ev.report;#composer;#input;#send;#attach;#keys;#keys button;#term;#peer;#peerHead",
+    "session": ".tab.on;#meta .chip;.ev.user;.ev.assistant;.ev.assistant code;.ev.assistant pre;details.tool;details.tool .tn;details.tool .ts;#send;#term",
+    "dialog": "#newDlg;#newDlg h3;#newDlg label;#newDlg input;#newDlg textarea;#newDlg select;#newProjWrap;.pj;.pj.on;.pj b;#newDlg .row button;#newDlg .row .primary",
+    "list": "#top;#side;#listHead;.ln;#sideFilter;#grpBtn;.lg;.lr;.lr.sel;.ld;.lr b;.dp;.dh;.dp > .dq;.dact button;#paneChat",
+}
+LOOK_READ = """([keys, props]) => Object.fromEntries(keys.map(k => { const [s, p] = k.split("::"), e = document.querySelector(s); if (!e) return [k, null];
+    const c = getComputedStyle(e, p ? "::" + p : null); return [k, p && c.content === "none" ? "none" : props.map(x => c[x] ?? "").join(" | ")] }))"""
+LOOK_ALL = """() => [...document.querySelectorAll('*')].map(e => ['', '::before', '::after'].map(p => { const c = getComputedStyle(e, p || null); return ['color', 'backgroundColor', 'backgroundImage', 'borderTopWidth', 'borderTopColor', 'borderLeftWidth', 'borderRadius', 'boxShadow', 'padding', 'margin', 'fontSize', 'fontWeight', 'letterSpacing', 'textTransform', 'display', 'position', 'width', 'height', 'transitionProperty', 'content', 'backdropFilter'].map(k => c[k]).concat(c.animationName === 'none' ? c.opacity : []).join('|') }).join('#'))"""
+# Every visible text against what lies behind it, translucent layers and opacity counted in: 4.5:1, large text 3:1. Not: what is switched off, drawings, the terminal.
+LOOK_TEXT = """() => { const rgb = (s) => { const m = s.match(/[\\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m }, over = (f, b) => [0, 1, 2].map(i => f[i] * f[3] + b[i] * (1 - f[3])), L = (c) => c.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0), bad = [];
+    for (const e of document.querySelectorAll('body *')) { if (!e.getClientRects().length || e.closest('#xterm, svg, option, :disabled, [hidden]') || ![...e.childNodes].some(n => n.nodeType === 3 && /[\\p{L}\\p{N}]/u.test(n.data))) continue; if (document.querySelector('dialog[open]') && !e.closest('dialog')) continue;
+      let o = 1; const chain = []; for (let x = e; x; x = x.parentElement) { const c = getComputedStyle(x); chain.unshift([rgb(c.backgroundColor), +c.opacity, x.matches('#sideList .si.on') ? rgb(getComputedStyle(x, '::after').backgroundColor) : null]); o *= +c.opacity }
+      let bg = [28, 28, 30]; for (const [c, op, fill] of chain) { bg = over([c[0], c[1], c[2], c[3] * op], bg); if (fill) bg = over(fill, bg) } const s = getComputedStyle(e), f = rgb(s.color), px = parseFloat(s.fontSize), a = L(over([f[0], f[1], f[2], f[3] * o], bg)), b = L(bg), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+      if (r < (px >= 24 || (px >= 18.6 && +s.fontWeight >= 600) ? 3 : 4.5)) bad.push(`${e.tagName}#${e.id}.${e.className} ${e.textContent.trim().slice(0, 18)} ${r.toFixed(2)}`) } return [...new Set(bad)] }"""
+def look(b):
+    """The two looks. Classic (the default) is held to recorded values (--record writes them anew: only after a wanted change of the classic look)."""
+    def at(w, h, hash_="", look_=None, home="old", settle=False):
+        st = S.home_state(); st["api"].update({"/api/sessions": copy.deepcopy(F.DASH), "/api/stats": F.DASH_STATS})
+        if hash_.startswith("#/job"): st.pop("chats")
+        ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script(f"localStorage.setItem('home', '{home}')" + (f"; if (!localStorage.getItem('look')) localStorage.setItem('look', '{look_}')" if look_ else "")); pg.st, pg.errs = st, []; pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.goto(S.BASE + "/" + hash_); return pg
+    PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
+    views = lambda lk=None: {"home": at(1440, 900, look_=lk), "phone": at(390, 844, look_=lk), "project": at(1440, 900, PROJ, lk), "conversation": at(1440, 900, "#/job/c0de0001", lk), "session": at(1440, 900, "#/job/a41c07e2", lk), "dialog": at(1440, 900, look_=lk), "list": at(1180, 820, look_=lk, home="new")}
+    print("the classic look"); V = views(); pause(V["list"], 2500); V["dialog"].click("#newBtn"); pause(V["dialog"], 500)
+    got = {v: pg.evaluate(LOOK_READ, [LOOK_KEYS[v].split(";"), LOOK_PROPS]) for v, pg in V.items()}
+    if "--record" in sys.argv: LOOK_FILE.write_text(json.dumps(got, indent=1, ensure_ascii=False) + "\n"); print("recorded; not there:", [(v, k) for v in got for k, x in got[v].items() if x is None]); return list(V.values())
+    was = json.loads(LOOK_FILE.read_text())
+    for v in V:
+        diff = [f"{k}: {p} {a!r} → {c!r}" for k in was[v] if was[v][k] != got[v].get(k) for p, a, c in zip(LOOK_PROPS, (was[v][k] or "gone").split(" | "), (got[v].get(k) or "gone").split(" | ")) if a != c]
+        ok(f"{v}: {len(was[v])} elements as recorded {diff[:4] or ''}", was[v].keys() == got[v].keys() and was[v] == got[v])
+    off = V["home"].evaluate(LOOK_ALL); V["home"].evaluate("[...document.styleSheets].find(x => (x.href || '').includes('look-apple')).disabled = true"); same = V["home"].evaluate(LOOK_ALL)
+    ok(f"no element of the classic page is touched by the second stylesheet ({len(off)} elements)", len(off) > 1000 and off == same); ok("…and the page says nothing about a look", all(pg.evaluate("!document.documentElement.hasAttribute('data-look')") for pg in V.values()))
+    print("switching"); W = V["home"]; W.evaluate("document.querySelector('[data-setlook=apple]').click()"); W.wait_for_load_state(); pause(W, 1500); cs = lambda pg, s, k, p=None: pg.evaluate("([s, k, p]) => getComputedStyle(document.querySelector(s), p)[k]", [s, k, p])
+    ok("Apple: at once, and after a reload", W.evaluate("document.documentElement.dataset.look") == "apple" and cs(W, "body", "backgroundColor") == "rgb(28, 28, 30)" and (W.reload(), pause(W, 1200), W.evaluate("document.documentElement.dataset.look"))[2] == "apple"); ok("the row names both, the chosen one is not a link", "Look: Classic · Apple" in W.inner_text("#dashBody") and W.locator("[data-setlook]").count() == 1)
+    links = "[...document.querySelectorAll('#body a, #body button')].map(e => [e.getAttribute('href'), e.id, e.innerText.replace(/\\s+/g, ' ').trim().toLowerCase()]).filter(x => !/look|classic|apple/.test(x[2]))"
+    A = views("apple"); pause(A["list"], 2500); A["dialog"].click("#newBtn"); pause(A["dialog"], 500)
+    print("the Apple look")
+    for v in ("project", "conversation", "session", "phone", "list"): ok(f"{v}: the same links and buttons in the same order", A[v].evaluate(links) == V[v].evaluate(links))
+    for v, pg in A.items(): bad = pg.evaluate(LOOK_TEXT); ok(f"{v}: every visible text is readable where it stands {bad[:5] or ''}", not bad)
+    H = A["home"]; w = H.evaluate("[...new Set([...document.querySelectorAll('#top *, #side *, #dash *')].filter(e => e.offsetWidth && !['400', '600'].includes(getComputedStyle(e).fontWeight)).map(e => `${getComputedStyle(e).fontWeight} ${e.tagName}.${e.className}`))]"); ok(f"regular and semibold, no other weight {w or ''}", not w)
+    ok("no card has an outline or a shadow", H.evaluate("[...document.querySelectorAll('.pjcard, .actm, .mrow, .hint')].every(e => { const c = getComputedStyle(e); return parseFloat(c.borderTopWidth) + parseFloat(c.borderLeftWidth) === 0 && c.boxShadow === 'none' })"))
+    grp = H.evaluate("""() => { const v = [], rad = (e, a, b) => { const c = getComputedStyle(e); return [parseFloat(c[a]), parseFloat(c[b])].join() }; let cur = []; const flush = () => { if (cur.length) v.push([rad(cur[0], 'borderTopLeftRadius', 'borderTopRightRadius'), rad(cur.at(-1), 'borderBottomLeftRadius', 'borderBottomRightRadius'), ...cur.slice(1).map(e => rad(e, 'borderTopLeftRadius', 'borderTopRightRadius')), ...cur.slice(0, -1).map(e => rad(e, 'borderBottomLeftRadius', 'borderBottomRightRadius'))]); cur = [] };
+        for (const e of document.querySelector('#sideList').children) { if (e.matches('.sg')) { flush(); continue } if (parseFloat(getComputedStyle(e).marginTop) > 0) flush(); cur.push(e) } flush(); return v }""")
+    ok(f"every group of the sidebar is rounded at its two ends and nowhere between: {len(grp)} groups", len(grp) > 5 and all(g[0] == g[1] == "12,12" and set(g[2:]) <= {"0,0"} for g in grp))
+    ok("a line between rows, none above the first", cs(H, "#sideList .sg + .si", "content", "::before") == "none" and H.evaluate("getComputedStyle(document.querySelector('#sideList .sg + .si + .si'), '::before').height") == "1px")
+    dots = H.evaluate("['blocked', 'working', ''].map(c => { const x = getComputedStyle(document.querySelector(c ? `#sideList .si.${c} .n` : '#sideList .si:not(.blocked, .working) .n'), '::before'); return [x.backgroundColor, x.width, x.animationName] })"); ok(f"the state is a dot, and only work moves: {dots}", [d[0] for d in dots] == ["rgb(255, 159, 10)", "rgb(10, 132, 255)", "rgba(255, 255, 255, 0.3)"] and all(d[1] == "8px" for d in dots) and [d[2] != "none" for d in dots] == [False, True, False])
+    ld = A["list"].evaluate("['needs', 'review', 'bad', 'working', 'quiet'].map(k => { const e = document.querySelector(`#sideList .lr.${k} > .ld`); return e && getComputedStyle(e).backgroundColor })"); ok(f"the one list keeps a colour per state: {ld}", len({x for x in ld if x}) == sum(x is not None for x in ld) >= 4)
+    H.emulate_media(reduced_motion="reduce"); ok("with reduced motion nothing does", H.evaluate("['#side *', '#dash *'].every(s => [...document.querySelectorAll(s)].every(e => getComputedStyle(e, '::before').animationName === 'none' && getComputedStyle(e).animationName === 'none' && !/background/.test(getComputedStyle(e).transitionProperty)))")); H.emulate_media(reduced_motion="no-preference")
+    T = at(1180, 820, look_="apple"); pause(T, 1500); low = T.evaluate("[...document.querySelectorAll('#sideList .si, #sideList summary')].filter(e => e.offsetHeight).map(e => e.offsetHeight)"); ok(f"for a finger every row is at least 44 px: {min(low)}", len(low) > 20 and min(low) >= 44)
+    H.evaluate("document.querySelector('#dash').scrollTop = 300"); bx = H.evaluate("['#top', '#dash', '#side'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.top, r.bottom] })"); ok("the page scrolls behind the top bar, which is a material, and so is the sidebar; nothing else is", bx[1][0] == 0 < bx[0][1] and [s for s in ("#top", "#side", "#dash", ".pjcard", ".actm", "#sideList") if "blur" in cs(H, s, "backdropFilter")] == ["#top", "#side"])
+    ok("the first card and the first row are not under it", (H.evaluate("document.querySelector('#dash').scrollTop = 0"), H.evaluate("Math.min(document.querySelector('.pjcard').getBoundingClientRect().top, document.querySelector('#sideFilter').getBoundingClientRect().top)"))[1] > bx[0][1]); ok("a conversation begins below it", A["session"].evaluate("document.querySelector('#meta').getBoundingClientRect().top >= document.querySelector('#top').getBoundingClientRect().bottom"))
+    P = A["phone"]; ok("phone: nothing sticks out, fields keep the 16 px that stop iOS from zooming", P.evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#dash').scrollWidth <= innerWidth") and all(x.evaluate("['#input', '#newPrompt', '#findInput', '#sideFilter'].every(s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize) >= 16)") for x in (P,)))
+    Zp = at(1440, 900, look_="apple"); Zp.st["api"]["/api/ui"] = {"lang": "zh"}; Zp.evaluate("localStorage.setItem('lang', 'zh')"); Zp.reload(); pause(Zp, 1200); ok("Chinese", "外观: 经典 · Apple 风格" in Zp.inner_text("#dashBody"))
+    W.evaluate("document.querySelector('[data-setlook=classic]').click()"); W.wait_for_load_state(); pause(W, 1500); ok("back to classic: as recorded again", W.evaluate(LOOK_READ, [LOOK_KEYS["home"].split(";"), LOOK_PROPS]) == was["home"])
+    return [*V.values(), *A.values(), T, Zp]
+
+PARTS = {"dash": dash, "look": look, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

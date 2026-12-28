@@ -126,6 +126,9 @@ const newHome = () => store.get("home") === "new";
 const refreshPlugins = () => Promise.all(plug.refresh.map((f) => Promise.resolve().then(f).catch((e) => console.warn(e))));
 // Language: this device's own choice (the switch at the bottom of the dashboard), else the server's "lang" setting.
 const LANGS = [["en", "English"], ["zh", "中文"]];
+// The look is this device's choice, too: "classic" (the default) or "apple" (public/look-apple.css). index.html sets it before the first paint.
+const look = () => (store.get("look") === "apple" ? "apple" : "classic");
+const lookLinks = () => `${t("Look")}: ${[["classic", t("Classic")], ["apple", t("Apple")]].map(([k, n]) => (k === look() ? `<b>${n}</b>` : `<a href="#" data-setlook="${k}">${n}</a>`)).join(" · ")}`;
 // Both start from what this device saw last time (no waiting on the network) and are refreshed in the background;
 // a changed server setting applies on the next open.
 async function initLang() {
@@ -1069,7 +1072,7 @@ function renderDash() {
     + section(t("Running"), running, anyCard);
   const foot = (pj ? "" : `<p><button id="shellBtn">${t("Open shell (tmux “quarterdeck”)")}</button></p>` +
     `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
-    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")} — <a href="#" data-home="new">${t("Try the new home page")}</a></p>`);
+    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")} — ${lookLinks()} — <a href="#" data-home="new">${t("Try the new home page")}</a></p>`);
   const others = finishedSection([...rest, ...cx.filter((c) => cxState(c) === "done")]) +
     section(t("Interactive sessions (resume)"), data.transcripts.filter(mine), trCard, { limit: 8, key: "tr" }) +
     (pj && !tmuxShown.length ? "" : section("tmux", tmuxShown, tmuxCard, { empty: t("no tmux sessions") })) +
@@ -1136,6 +1139,7 @@ function wireCards(root) {
   all("[data-cxu]", (b) => (b.onclick = () => updateCodex(b.dataset.cxu, b.dataset.label, b.dataset.how, b)));
   all("[data-quiet]", (a) => (a.onclick = async (e) => { e.preventDefault(); try { data.notifyPrefs = await api("/api/notify-prefs", { quiet: a.dataset.quiet }); renderDash(); } catch (err) { toast(err.message); } }));
   all("[data-lang]", (a) => (a.onclick = (e) => { e.preventDefault(); store.set("lang", a.dataset.lang); location.reload(); }));
+  all("[data-setlook]", (a) => (a.onclick = (e) => { e.preventDefault(); store.set("look", a.dataset.setlook); location.reload(); }));
   all("[data-home]", (a) => (a.onclick = (e) => { e.preventDefault(); store.set("home", a.dataset.home); location.hash = ""; go(); }));
 }
 
@@ -1427,7 +1431,7 @@ function renderUsage() {
   for (const k of ["#homeA", "#pjStrip", "#dashTop"]) $(k).hidden = true; $("#pluginTop").hidden = sideOn() || !newHome();
   renderOverview();
   setBlock($("#dashBody"), `<h2>${t("Machines")}</h2>${offlineHints()}${machinesBlock()}<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
-    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")} — ${newHome() ? `<a href="#" data-home="old">${t("Back to the old home page")}</a>` : `<a href="#" data-home="new">${t("Try the new home page")}</a>`}</p>`, wireCards);
+    `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")} — ${lookLinks()} — ${newHome() ? `<a href="#" data-home="old">${t("Back to the old home page")}</a>` : `<a href="#" data-home="new">${t("Try the new home page")}</a>`}</p>`, wireCards);
 }
 
 async function removeJob(id, node = "") {

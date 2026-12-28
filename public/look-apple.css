@@ -1,0 +1,215 @@
+/* The "Apple" look: a second appearance of the same page, switched on per device (localStorage "look", <html data-look="apple">).
+   Appearance only. Every selector starts from [data-look="apple"] (test/look.test.ts), so the classic look cannot be touched from here, and
+   removing the look is: delete this file, its <link> and the line before it in index.html, its name in sw.js, and look() / lookLinks() in app.js.
+   Sidebar, home page, session cards, top bar and buttons are restyled; everything else only takes the colours. */
+
+/* ── colours ── the ones used for text are held to their contrast on every surface by test/look.test.ts ── */
+[data-look="apple"] {
+  color-scheme: dark;
+  --page: #1c1c1e; --raised: #2c2c2e; --fill: #3a3a3c; --sep: rgba(84, 84, 88, .6); --well: #141416;
+  --label: #ffffff; --label2: rgba(255, 255, 255, .6); --label3: rgba(255, 255, 255, .3);   /* label3: marks without a meaning, never text */
+  --blue: #0a84ff; --orange: #ff9f0a; --green: #30d158; --red: #ff453a;                     /* dots, bars, outlines */
+  --blue-text: #5eadff; --red-text: #ff8b84; --blue-button: #0071e3;                        /* the same blue and red one step lighter as text, blue one step darker under white */
+  --control: rgba(118, 118, 128, .24); --control-on: rgba(118, 118, 128, .36);
+  /* tags: a fill of the colour at 18 %, the text a light step of it */
+  --tag-blue: rgba(10, 132, 255, .18); --tag-orange: rgba(255, 159, 10, .18); --tag-green: rgba(48, 209, 88, .18); --tag-clay: rgba(217, 119, 87, .18); --tag-teal: rgba(64, 200, 224, .18); --tag-purple: rgba(191, 90, 242, .18); --tag-gray: rgba(174, 174, 178, .18);
+  --ink-blue: #7cbdff; --ink-orange: #ffb84d; --ink-green: #5fdc7e; --ink-clay: #f0ab90; --ink-teal: #7fd3e6; --ink-purple: #dda0ff; --ink-gray: #c7c7cc;
+  --bar: 52px; --bar-all: calc(var(--bar) + env(safe-area-inset-top));
+  /* the page's own names */
+  --bg: var(--page); --panel: var(--raised); --panel2: var(--fill); --line: var(--sep); --text: var(--label); --dim: var(--label2);
+  --accent: var(--blue-text); --accent2: var(--blue-text); --ok: var(--green); --warn: var(--orange); --bad: var(--red-text); --user: #1d3a5c;
+}
+/* the colours that are written out in style.css */
+[data-look="apple"] :is(.ev.assistant pre, .ev pre, .ev.assistant code, .diff, .mc.assistant pre) { background: var(--well); }
+[data-look="apple"] .ev.assistant pre code { background: none; }
+[data-look="apple"] :is(.tab.on, .mm-notify button.on, #jump, .mc-jump, button.primary, .dp .primary, .dact .primary, a.btnlink.primary) { background: var(--blue-button); border-color: transparent; color: #ffffff; }
+[data-look="apple"] :is(#findList .si.sel, .pj.on) { background: var(--fill); }
+[data-look="apple"] :is(#promptCard, #threadAsks) { background: #2b2518; }
+[data-look="apple"] .ev.assistant p.needsyou { background: var(--tag-orange); }
+[data-look="apple"] :is(.dtext, #paneChat .mc.assistant) { color: rgba(255, 255, 255, .8); }
+[data-look="apple"] #undoBar { background: #f2f2f7; }
+[data-look="apple"] .ld { background: #7c7c80; }
+[data-look="apple"] #sheetGrip i { background: #7c7c80; }
+[data-look="apple"] .working > .ld, [data-look="apple"] .working .dh .ld { background: var(--blue); }
+[data-look="apple"] .needs > .ld, [data-look="apple"] .needs .dh .ld { background: var(--orange); }
+[data-look="apple"] .review > .ld, [data-look="apple"] .review .dh .ld { background: var(--green); }
+[data-look="apple"] .bad > .ld, [data-look="apple"] .bad .dh .ld { background: var(--red); }
+[data-look="apple"] .chart .bar path { fill: var(--blue); }
+[data-look="apple"] .chart .bar:hover path { fill: var(--blue-text); }
+[data-look="apple"] :is(.pb, .tile.warn, #swBtn.warn, .ev.activity.warn, .pb.warn, .pb.md) { border-color: var(--sep); }
+[data-look="apple"] :is(.pb.md, #newMem .mlk) { color: var(--ink-gray); }
+[data-look="apple"] #newMem .ml { border-left-color: var(--sep); }
+[data-look="apple"] .dopts button:hover { border-color: var(--blue); }
+[data-look="apple"] * { scrollbar-color: #48484a transparent; }
+[data-look="apple"] ::-webkit-scrollbar-thumb { background-color: #48484a; }
+[data-look="apple"] ::-webkit-scrollbar-thumb:hover { background-color: #636366; }
+[data-look="apple"] :focus-visible { outline-color: var(--blue); }
+
+/* ── tags: capsules without an outline ── */
+[data-look="apple"] :is(.chip, .hn, .count, .gcount, .pjn) { border: 0; border-radius: 999px; padding: 1px 8px; font-size: 11px; line-height: 16px; font-weight: 400; background: var(--tag-gray); color: var(--ink-gray); }
+[data-look="apple"] .chip:is(.working, .live) { background: var(--tag-blue); color: var(--ink-blue); }
+[data-look="apple"] .chip:is(.blocked, .hot), [data-look="apple"] .chip.host.off { background: var(--tag-orange); color: var(--ink-orange); }
+[data-look="apple"] .chip:is(.done, .tomerge) { background: var(--tag-green); color: var(--ink-green); }
+[data-look="apple"] .chip.acct { background: var(--tag-purple); color: var(--ink-purple); }
+[data-look="apple"] :is(.chip.agent.claude, .si .hn.ag.claude) { background: var(--tag-clay); color: var(--ink-clay); }
+[data-look="apple"] :is(.chip.agent.codex, .si .hn.ag.codex) { background: var(--tag-teal); color: var(--ink-teal); }
+[data-look="apple"] .sgrp > summary .hn.ag.claude { background: var(--tag-blue); color: var(--ink-blue); }      /* "2 ▶": how many work — not the agent */
+[data-look="apple"] .sgrp > summary .hn.ag.codex { background: var(--tag-green); color: var(--ink-green); }     /* "1 ↑": how many are ready to merge */
+
+[data-look="apple"] #side .hn { padding: 1px 6px; }
+
+/* ── top bar ── the content of the home page scrolls behind it; every other view begins below it ── */
+[data-look="apple"] body { padding-top: 0; }
+[data-look="apple"] body > header#top { position: relative; z-index: 5; height: var(--bar-all); padding: env(safe-area-inset-top) 16px 0; border-bottom: 1px solid var(--sep); background: var(--page); }
+[data-look="apple"] #body { margin-top: calc(-1 * var(--bar-all)); }
+[data-look="apple"] #body > :is(#side, #session) { padding-top: var(--bar-all); }
+[data-look="apple"] #dash { padding: calc(var(--bar-all) + 16px) 16px 40px; scroll-padding-top: var(--bar-all); }
+[data-look="apple"] #home.brand { font-weight: 600; font-size: 17px; letter-spacing: 0; }
+[data-look="apple"] header#top button:not(.icon) { border: 0; border-radius: 999px; background: var(--control); }
+[data-look="apple"] header#top button.primary, [data-look="apple"] header#top .tab.on { background: var(--blue-button); color: #ffffff; }
+[data-look="apple"] #newBtn { padding: 5px 14px; font-size: 15px; }
+[data-look="apple"] #findBtn { padding: 5px 12px; }
+
+/* ── sidebar: inset grouped lists ── */
+[data-look="apple"] #side { position: relative; background: var(--page); border-right: 0; }
+[data-look="apple"] #side::after { content: ""; position: absolute; z-index: 2; top: var(--bar-all); right: 0; bottom: 0; width: 1px; background: var(--sep); }
+[data-look="apple"] #sideFilter { height: 36px; margin: 12px 8px 4px; padding: 0 12px 0 34px; border: 0; border-radius: 10px; background: var(--control) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23aeaeb2' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='6.8' cy='6.8' r='4.8'/%3E%3Cpath d='M10.4 10.4 14.4 14.4'/%3E%3C/svg%3E") 11px 50% no-repeat; }
+[data-look="apple"] #sideFilter::placeholder { color: var(--label2); opacity: 1; }
+[data-look="apple"] body:not(.onelist) #sideList { padding: 0 8px 24px; }
+[data-look="apple"] #sideList .sg { margin: 14px 0 0; padding: 6px 12px; font-size: 13px; line-height: 18px; font-weight: 400; letter-spacing: 0; text-transform: none; background: var(--page); color: var(--label2); }
+[data-look="apple"] #sideList .sg:first-child { margin-top: 4px; }
+[data-look="apple"] .sg .sgc { font-size: 13px; }
+/* A row paints the container it stands in: the first and the last row of a group carry its corners. */
+[data-look="apple"] #sideList .si { position: relative; z-index: 0; margin: 0; padding: 10px 12px; border: 0; border-radius: 0; background: var(--raised); font-size: 13px; line-height: 18px; }
+[data-look="apple"] #sideList .sg + .si, [data-look="apple"] #sideList > .si:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+[data-look="apple"] #sideList > .si:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+[data-look="apple"] #sideList > .si:has(+ .sg), [data-look="apple"] #sideList > .si:has(+ .sgrp) { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+[data-look="apple"] #sideList .si .n { gap: 6px; align-items: center; }
+[data-look="apple"] #sideList .si .n b { font-size: 15px; line-height: 20px; font-weight: 400; }
+[data-look="apple"] #sideList .si .n i { font-size: 13px; }
+[data-look="apple"] #sideList .si .d { font-size: 13px; padding-left: 16px; }
+[data-look="apple"] #sideList .si .d:empty { display: none; }
+/* the state: a dot before the name */
+[data-look="apple"] #sideList .si .n::before { content: ""; flex: none; width: 8px; height: 8px; margin-right: 2px; border-radius: 50%; background: var(--label3); }
+[data-look="apple"] #sideList .si.blocked .n::before { background: var(--orange); }
+[data-look="apple"] #sideList .si.working .n::before { background: var(--blue); animation: af-pulse2 1.6s ease-in-out infinite; }
+/* the line between two rows starts where the names start */
+[data-look="apple"] #sideList :is(.si + .si, summary + .si)::before { content: ""; position: absolute; top: 0; right: 0; left: 28px; height: 1px; background: var(--sep); }
+/* the selected row: a rounded fill inside the group */
+[data-look="apple"] #sideList .si::after { content: ""; position: absolute; z-index: -1; inset: 3px 4px; border-radius: 8px; background: transparent; }
+[data-look="apple"] #sideList .si.on::after { background: var(--fill); }
+/* a project, and a folder of finished sessions: a group whose first row folds the rest */
+[data-look="apple"] #sideList .sgrp { background: var(--raised); overflow: hidden; }
+[data-look="apple"] #sideList .sgrp.spj { border-radius: 12px; }
+[data-look="apple"] #sideList .sgrp.spj + .sgrp.spj, [data-look="apple"] #sideList .sgrp[data-g="handled"] { margin-top: 12px; border-radius: 12px; }
+[data-look="apple"] #sideList .sg + .sgrp { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+[data-look="apple"] #sideList .sgrp:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+[data-look="apple"] #sideList .sgrp:has(+ .sg), [data-look="apple"] #sideList .sgrp:has(+ [data-g="handled"]) { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+[data-look="apple"] #sideList .sgrp > summary { position: relative; gap: 6px; min-height: 40px; padding: 8px 12px; border-radius: 0; font-size: 15px; line-height: 20px; }
+[data-look="apple"] #sideList .sgrp:not(.spj) + .sgrp:not([data-g="handled"]) > summary::after { content: ""; position: absolute; top: 0; right: 0; left: 28px; height: 1px; background: var(--sep); }
+[data-look="apple"] #sideList .sgrp > summary::before { content: "›"; flex: none; width: 8px; margin-right: 2px; font-size: 17px; line-height: 20px; text-align: center; color: var(--label2); }
+[data-look="apple"] #sideList .sgrp .sgn { font-weight: 600; }
+[data-look="apple"] #sideList .sgrp:not(.spj) .sgn { font-weight: 400; }
+[data-look="apple"] #sideList .sgrp .sgc { font-size: 13px; }
+[data-look="apple"] #sideList .sgrp .si { padding-left: 28px; }
+[data-look="apple"] #sideList .sgrp .si::before { left: 44px; }
+[data-look="apple"] #sideList .sgrp summary + .si::before { left: 28px; }
+[data-look="apple"] #findList .si { border-left: 0; padding-left: 11px; border-radius: 8px; }
+[data-look="apple"] #findList .si .n::before { content: ""; align-self: center; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--label3); }
+[data-look="apple"] #findList .si.blocked .n::before { background: var(--orange); }
+[data-look="apple"] #findList .si.working .n::before { background: var(--blue); }
+[data-look="apple"] #findList .si .d { padding-left: 14px; }
+
+/* ── home page: raised cards ── */
+[data-look="apple"] #dash h2 { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; margin: 20px 0 6px; padding: 0 12px; }
+[data-look="apple"] #dash :is(.hint, .card, .pjc, .mrow, .langrow, .coord) b { font-weight: 600; }
+[data-look="apple"] #dash #pjStrip.pjcards { gap: 12px; padding-top: 0; }
+[data-look="apple"] #dash .pjcard { border: 0; border-radius: 14px; padding: 14px 16px; }
+[data-look="apple"] #dash .pjcard-name { font-size: 17px; line-height: 22px; font-weight: 600; }
+[data-look="apple"] #dash .pjcard-name::after { border-radius: 14px; }
+[data-look="apple"] #dash .pjcard-said { font-size: 15px; line-height: 20px; }
+[data-look="apple"] #dash :is(.pjcard-th, .pjcard-more) { font-size: 13px; }
+[data-look="apple"] #dash .pjcard-foot { font-size: 13px; }
+[data-look="apple"] #dash .pjcard-th i { background: var(--label3); }
+[data-look="apple"] #dash .pjcard-th.run i { background: var(--blue); }
+[data-look="apple"] #dash .pjcard-th.ask i { background: var(--orange); }
+[data-look="apple"] #dash .pjcard-th.merge i { background: var(--green); }
+/* what the coloured edge said is said by a dot before the name */
+[data-look="apple"] #dash :is(.pjcard.working .pjcard-top, .pjcard.blocked .pjcard-top, .pjc.working .pjc1, .pjc.blocked .pjc1, .card.working .l1, .card.blocked .l1)::before { content: ""; flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
+[data-look="apple"] #dash :is(.pjcard.working .pjcard-top, .pjc.working .pjc1, .card.working .l1)::before { background: var(--blue); animation: af-pulse2 1.6s ease-in-out infinite; }
+[data-look="apple"] #dash #pjStrip { gap: 12px; }
+[data-look="apple"] #dash .pjc { border: 0; border-radius: 14px; padding: 12px 14px; }
+[data-look="apple"] #dash .pjc1 { gap: 5px; }
+[data-look="apple"] #dash .pjc1 b { font-size: 15px; line-height: 22px; }      /* not 17: the card is narrow and its tags leave the name little room */
+[data-look="apple"] #dash .pjc1 :is(.chip, .pjn) { padding: 1px 6px; }
+[data-look="apple"] #dash .card { border: 0; border-radius: 12px; padding: 12px 16px; margin-bottom: 12px; }
+[data-look="apple"] #dash .card .name { font-size: 15px; line-height: 20px; }
+[data-look="apple"] #dash .card .l2.lm { padding: 0; }      /* the one list's ".lm" indents this line by accident */
+[data-look="apple"] #dash .card .age { font-size: 13px; }
+[data-look="apple"] #dash details.grp > summary { min-height: 44px; padding: 10px 12px; border-radius: 12px; }
+[data-look="apple"] #dash details.grp > summary::before { content: "›"; font-size: 17px; line-height: 20px; width: 8px; text-align: center; }
+[data-look="apple"] #dash .grp .gpath { font-size: 13px; }
+[data-look="apple"] #dash .hint { border: 0; border-radius: 14px; background: var(--raised); padding: 12px 40px 12px 16px; }
+[data-look="apple"] #dash .hint.warn { background: var(--tag-orange); }
+[data-look="apple"] #dash .hint.warn small { color: var(--label2); }
+[data-look="apple"] #dash .ov-line { border: 0; border-radius: 12px; min-height: 44px; padding: 10px 16px; }
+[data-look="apple"] #dash :is(.tile, .chart, .top-s, .coord) { border: 0; border-radius: 14px; }
+[data-look="apple"] #dash .coord { padding: 14px 16px; }
+[data-look="apple"] #dash .coord.none { background: var(--raised); }
+[data-look="apple"] #dash .projhead h1 { font-size: 22px; line-height: 28px; font-weight: 600; }
+[data-look="apple"] #dash .tgh { font-size: 13px; letter-spacing: 0; text-transform: none; }
+/* what is set back by being faint stays readable */
+[data-look="apple"] #dash .tgh span { opacity: 1; }
+[data-look="apple"] #dash :is(.tgrp.done .trow, .grp.handled) { opacity: .92; }
+/* machines: one group, a row each */
+[data-look="apple"] #dash .machines { gap: 0; margin-top: 0; }
+[data-look="apple"] #dash .mrow { position: relative; border: 0; border-radius: 0; padding: 11px 16px; font-size: 13px; }
+[data-look="apple"] #dash .mrow b { font-size: 15px; }
+[data-look="apple"] #dash :not(.mrow) + .mrow, [data-look="apple"] #dash .mrow:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+[data-look="apple"] #dash .mrow:last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+[data-look="apple"] #dash .mrow + .mrow::before { content: ""; position: absolute; top: 0; right: 0; left: 16px; height: 1px; background: var(--sep); }
+[data-look="apple"] #dash .langrow { font-size: 13px; padding: 0 12px; }
+/* statistics: the blue steps are made from the accent for the raised surface (test/look.test.ts) */
+[data-look="apple"] #dash .actm { --s0: #363639; --s1: #0062c9; --s2: #0a7ef5; --s3: #4ba3ff; --s4: #88c2ff; --s5: #c2e0ff; background: var(--raised); border-radius: 14px; padding: 16px; }
+[data-look="apple"] #dash .actm h3 { font-size: 13px; }
+[data-look="apple"] #dash .actm-row.we .actm-day { opacity: .85; }
+[data-look="apple"] #dash .actm-day i { opacity: 1; }
+[data-look="apple"] #dash .actm-cells { background-image: linear-gradient(var(--sep), var(--sep)), linear-gradient(var(--sep), var(--sep)), linear-gradient(var(--sep), var(--sep)); }
+[data-look="apple"] #dash .actm-big { font-weight: 600; }
+[data-look="apple"] #dash .actm-meter span { background: var(--control-on); }
+[data-look="apple"] #dash .actm-meter i { background: #c7c7cc; }
+[data-look="apple"] #dash .actm-meter i.high { background: var(--orange); }
+[data-look="apple"] #dash .actm-meter i.full { background: var(--red); }
+[data-look="apple"] #dash :is(.actm-bar i, .actm-total i) { background: var(--blue); }
+
+/* ── buttons: capsules ── on the home and project pages and in dialogs ── */
+[data-look="apple"] :is(#dash, dialog .row) button:where(:not(.primary, .x, .hx, .ov-x, .ov-line, .more, #ovToggle, .dopts button)) { border: 0; border-radius: 999px; background: var(--control); }
+[data-look="apple"] :is(#dash, dialog .row) :is(button.primary, a.btnlink.primary) { border: 0; border-radius: 999px; background: var(--blue-button); color: #ffffff; font-weight: 600; }
+[data-look="apple"] dialog .row button { padding: 7px 18px; }
+[data-look="apple"] dialog { border: 0; border-radius: 14px; }
+[data-look="apple"] dialog h3 { font-size: 17px; font-weight: 600; }
+
+[data-look="apple"] .dact a.btn { border: 0; border-radius: 999px; background: var(--control); }
+
+/* ── material: only the top bar and the sidebar, only where the browser can blur ── */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  [data-look="apple"] body > header#top, [data-look="apple"] body:not(.onelist) #side { background: rgba(28, 28, 30, .8); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-look="apple"] body > header#top, [data-look="apple"] body:not(.onelist) #side { background: var(--page); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* ── pointer, finger, narrow screens, motion ── */
+@media (hover: hover) {
+  [data-look="apple"] #sideList .si:not(.on):hover::after { background: rgba(58, 58, 60, .6); }
+  [data-look="apple"] #sideList .si:hover { background: var(--raised); }
+  [data-look="apple"] #dash :is(.pjcard, .card, .pjc):hover { background: var(--fill); }
+  [data-look="apple"] :is(#dash, dialog .row, header#top) button:where(:not(.primary, .icon, .x, .hx, .ov-x, .ov-line, .more, #ovToggle, .tab.on, .dopts button)):hover { background: var(--control-on); }
+}
+@media (pointer: coarse) { [data-look="apple"] #sideList .sgrp > summary, [data-look="apple"] #sideList .si { min-height: 44px; } }
+@media (min-width: 900px) { [data-look="apple"] #sideFilter { font-size: 15px; } }      /* below that style.css keeps 16 px: iOS zooms into anything smaller */
+@media (max-width: 899px) {
+  [data-look="apple"] body.in-session header#top { padding: env(safe-area-inset-top) 8px 0; }
+}
+@media (prefers-reduced-motion: no-preference) { [data-look="apple"] :is(#sideList .si::after, #dash .pjcard, #dash .card, #dash .pjc, button) { transition: background-color .18s ease; } }
+@media (prefers-reduced-motion: reduce) { [data-look="apple"] :is(#sideList .si .n, #dash .pjcard-top, #dash .pjc1, #dash .l1)::before { animation: none !important; } }

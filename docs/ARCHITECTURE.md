@@ -39,7 +39,7 @@ Five ideas explain most of the code:
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
-| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `home.js` (what is in the list, and where), `activity.js` (activity map, quota, ranking), `pjtext.js` (reads a coordinator's messages; what a thread needs), `sw.js` |
+| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `look-apple.css` (the second look: colours and appearance only, every rule under `<html data-look="apple">`; the choice is kept on the device as `look`, set before the first paint in `index.html`, offered by `lookLinks` in `app.js`), `i18n.js`, `home.js` (what is in the list, and where), `activity.js` (activity map, quota, ranking), `pjtext.js` (reads a coordinator's messages; what a thread needs), `sw.js` |
 | `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
@@ -63,7 +63,7 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | data: `reports/<project>/files-<thread>.json` | `folderMark` | How the folder looked at the thread's last report, to tell what changed since |
 | data: `outbox/` | `peerSend` | The text on its way to a coordinator; each file lives for a second |
 
-The page keeps its own small state in `localStorage` through `store` (chosen tab, language, open groups, "seen until", and a snapshot of the last session lists).
+The page keeps its own small state in `localStorage` through `store` (chosen tab, language, look, open groups, "seen until", and a snapshot of the last session lists).
 
 ## Server modules
 
@@ -485,5 +485,9 @@ same key in `public/i18n.js`. Search for the key first: a second entry silently 
 
 **A Claude Code or Codex release broke something.** Run the self-check to see what. For screens record a new case with
 `scripts/record-screens.ts`, replace private values, add a failing test, then change the parser. Keep the old shape working: the machines of a fleet are rarely on the same version.
+
+**A colour or a rule of the page.** Classic is `style.css`; `scripts/demo/pagecheck.py look` holds it to `scripts/demo/classic-look.json` (after a wanted change:
+`pagecheck.py look --record`). A colour written out in `style.css` instead of a variable also needs its counterpart in `look-apple.css`. There, mind that an id
+inside `:is(…)` or `:not(…)` gives the whole rule the weight of an id (use `:where`); text colours must be among those `test/look.test.ts` checks for contrast.
 
 **A new file for the page.** Put it in `public/` and add it to `isShell` in `sw.js`, otherwise it is fetched over the network at every start.
