@@ -76,6 +76,7 @@ Changes since 0.4.0, up to 2026-12-28.
 - The *minutes without a report* set while creating a project is kept; before, only a later change of the settings was.
 - A coordinator's message passed to `qd` without quotes arrives whole; words after the twelfth were dropped.
 - A Codex terminal that waits at a question is noticed wherever the question stands on its screen; the folder-trust question of a new Codex was missed.
+- A Codex session keeps its terminal in the lists when tmux once gives no answer or a stale one.
 - Two Codex sessions started together in one folder can no longer be shown, or reported, as each other.
 - The first key or button press sent to a terminal that was not open yet is no longer lost.
 - The throw-away sessions of both checks never notify you: no push, no chime.
