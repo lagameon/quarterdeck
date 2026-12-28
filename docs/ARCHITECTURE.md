@@ -250,8 +250,11 @@ Each round trip passes the `Limiter`; over the hourly limit the project pauses. 
 `review-…`, started with `reviewTask` and marked finished after its report. **Merging** is a plain `git merge` in the project
 folder (`lib/land.ts`). It is refused while the folder has a merge, rebase, cherry-pick or revert of the user's open, or unresolved
 conflicts. Then `git merge-tree --write-tree` tries the merge without touching the index or the files (**git 2.38 or newer**; an older one is
-refused with that message): on conflicts the error names the files and the folder is untouched. Only after a clean trial does the real merge run.
-Should that still fail (a hook, local changes in the way), the folder stays as git left it and the error says whether a merge is now open.
+refused with that message): on conflicts the error names the files and the folder is untouched. It is also refused when the branch brings a
+file where the folder has an untracked or ignored one: git would replace an ignored file without a word. Only then, and only if branch, HEAD and
+the thread's branch are still what was checked, does the real merge run, with autostash off and `branch.<name>.mergeoptions` emptied.
+**Success is read from the folder, not from the exit code**: same branch as before, no open merge, the thread's commit contained in HEAD. Only
+then does `pjAct` mark the thread as merged and tell the coordinator. Otherwise the folder stays as git left it and the error says what was found.
 **Nothing here ever aborts or resets in the user's folder**: whose merge state it is cannot be told afterwards. `pjNodeWatch` sends the push for projects that live on other machines.
 
 ### Plug-ins

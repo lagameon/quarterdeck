@@ -1,35 +1,68 @@
 // Merging a session's branch into the folder it came from. The folder is the user's: whether the merge can work is found
 // out before anything in it is touched, and nothing here ever aborts or resets, so nothing of theirs can be thrown away.
 // The messages reach the user: `tr` is the server's translation (their Chinese is in ZH, server.ts).
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 type Run = (cmd: string[], opts?: { timeoutMs?: number }) => Promise<{ code: number; out: string; err: string }>;
 type Tr = (key: string, vars?: Record<string, unknown>) => string;
 
 const few = (files: string[]) => files.slice(0, 5).join(", ") + (files.length > 5 ? ", …" : "");
+const list = (z: string) => z.split("\0").filter(Boolean);
+/** Where adding `path` meets something on disk: the path itself, or a file where it needs a folder. "" = nowhere. */
+function inTheWay(top: string, path: string): string {
+  const parts = path.split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const p = parts.slice(0, i).join("/"); let st; try { st = lstatSync(join(top, p)); } catch { return ""; }
+    if (i === parts.length || !st.isDirectory()) return p;
+  }
+  return "";
+}
 const words = (r: { code: number; out: string; err: string }) => (r.out + r.err).replace(/\0/g, " ").trim().split("\n").slice(0, 4).join(" · ").slice(0, 400) || `git: ${r.code}`;
 
 export async function mergeBranch(run: Run, root: string, branch: string, tr: Tr): Promise<{ ok: boolean; out: string }> {
   const git = (dir: string, ...args: string[]) => run(["git", "-C", dir, ...args], { timeoutMs: 60000 });
   const no = (out: string) => ({ ok: false, out });
-  // 1. Not while the user is in the middle of something there.
-  const gd = await git(root, "rev-parse", "--absolute-git-dir"), top = await git(root, "rev-parse", "--show-toplevel"), un = await git(root, "diff", "--name-only", "-z", "--diff-filter=U");
-  if (gd.code !== 0 || top.code !== 0 || un.code !== 0) return no(tr("git could not read the state of {dir}. Nothing was merged.", { dir: root }));
-  const has = (f: string) => existsSync(join(gd.out.trim(), f));
-  const marks: [string, string][] = [["MERGE_HEAD", tr("a merge")], ["rebase-merge", tr("a rebase")], ["rebase-apply", tr("a rebase")], ["CHERRY_PICK_HEAD", tr("a cherry-pick")], ["REVERT_HEAD", tr("a revert")], ["sequencer", tr("a cherry-pick or revert")]];
-  const mark = marks.find(([f]) => has(f));
-  if (mark) return no(tr("{dir} is in the middle of {what}: finish or abort it there first. Nothing was merged.", { dir: root, what: mark[1] }));
-  const open = un.out.split("\0").filter(Boolean);
-  if (open.length) return no(tr("{dir} has unresolved conflicts ({files}): resolve them first. Nothing was merged.", { dir: root, files: few(open) }));
+  const readable = tr("git could not read the state of {dir}. Nothing was merged.", { dir: root });
+  const gd = await git(root, "rev-parse", "--absolute-git-dir"), td = await git(root, "rev-parse", "--show-toplevel"); if (gd.code !== 0 || td.code !== 0) return no(readable);
+  const top = td.out.replace(/\n$/, ""), has = (f: string) => existsSync(join(gd.out.trim(), f));
+  const where = async () => ({ on: (await git(root, "symbolic-ref", "-q", "HEAD")).out.trim().replace(/^refs\/heads\//, ""), head: (await git(root, "rev-parse", "-q", "--verify", "HEAD")).out.trim() });   // on "" = no branch
+  /** Why nothing may be merged now, because the user is in the middle of something there ("" = go ahead). */
+  const busy = async (): Promise<string> => {
+    const marks: [string, string][] = [["MERGE_HEAD", tr("a merge")], ["rebase-merge", tr("a rebase")], ["rebase-apply", tr("a rebase")], ["CHERRY_PICK_HEAD", tr("a cherry-pick")], ["REVERT_HEAD", tr("a revert")], ["sequencer", tr("a cherry-pick or revert")]];
+    const mark = marks.find(([f]) => has(f)); if (mark) return tr("{dir} is in the middle of {what}: finish or abort it there first. Nothing was merged.", { dir: root, what: mark[1] });
+    const un = await git(root, "diff", "--name-only", "-z", "--diff-filter=U"); if (un.code !== 0) return readable;
+    return un.out ? tr("{dir} has unresolved conflicts ({files}): resolve them first. Nothing was merged.", { dir: root, files: few(list(un.out)) }) : "";
+  };
+  // 1. Not while the user is in the middle of something. What is merged into what is settled here.
+  const start = await where(); if (!start.head) return no(readable);
+  const first = await busy(); if (first) return no(first);
+  const tipOf = () => git(root, "rev-parse", "--verify", `${branch}^{commit}`), ref = await tipOf(), tip = ref.out.trim();
+  if (ref.code !== 0) return no(tr("git could not merge {branch}: {said}", { branch, said: words(ref) }));
   // 2. A trial that touches neither the index nor the files. From the top folder: it names files relative to where it runs.
-  const trial = await git(top.out.replace(/\n$/, ""), "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", "HEAD", branch);
+  const trial = await git(top, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", start.head, tip);
   if (trial.code === 129) return no(tr("Merging from here needs git 2.38 or newer on that machine ({v}). Nothing was merged: merge {branch} by hand, or update git.", { v: (await git(root, "--version")).out.trim(), branch }));   // 129 = git does not know these options
-  const [tree, ...files] = trial.out.split("\0").filter(Boolean);
-  if (trial.code === 1 && /^[0-9a-f]{40,64}$/.test(tree || "")) return no(tr("{branch} conflicts with the folder in: {files}. Nothing in the folder was touched. The thread's work has to be brought up to date with the folder first (merge the folder's branch into {branch} there), then merge again.", { branch, files: few(files) }));   // code 1 without a tree is an error, e.g. no such branch
+  const [tree = "", ...files] = list(trial.out);
+  if (trial.code === 1 && /^[0-9a-f]{40,64}$/.test(tree)) return no(tr("{branch} conflicts with the folder in: {files}. Nothing in the folder was touched. The thread's work has to be brought up to date with the folder first (merge the folder's branch into {branch} there), then merge again.", { branch, files: few(files) }));   // code 1 without a tree is an error
   if (trial.code !== 0) return no(tr("git could not merge {branch}: {said}", { branch, said: words(trial) }));
-  // 3. The real one. If it fails all the same (a hook, local changes in the way, something that changed since), the folder stays as git left it.
-  const m = await git(root, "merge", "--no-edit", branch);
-  if (m.code === 0) return { ok: true, out: (m.out + m.err).trim() };
-  return no(tr("git could not merge {branch}: {said}", { branch, said: words(m) }) + (has("MERGE_HEAD") ? " — " + tr("{dir} is now in the middle of a merge: finish it there (git commit) or abort it (git merge --abort).", { dir: root }) : ""));
+  // git replaces an ignored file without a word when the merge brings one of that name (or a folder where the file is, or the other way round).
+  const added = await git(top, "diff-tree", "-r", "--name-only", "-z", "--no-renames", "--diff-filter=A", start.head, tree); if (added.code !== 0) return no(readable);
+  const met = [...new Set(list(added.out).map((f) => inTheWay(top, f)).filter(Boolean))];
+  const icase = (await git(root, "config", "--type=bool", "core.ignorecase")).out.trim() === "true" ? ",icase" : "";
+  const local: string[] = [];
+  for (let i = 0; i < met.length; i += 200) { const o = await git(top, "ls-files", "--others", "-z", "--", ...met.slice(i, i + 200).map((f) => `:(top,literal${icase})${f}`)); if (o.code !== 0) return no(readable); local.push(...list(o.out)); }
+  if (local.length) return no(tr("{branch} brings files that exist in {dir} but are not in git there (untracked or ignored): {files}. Merging would replace them. Move or rename them first. Nothing was merged.", { branch, dir: root, files: few(local) }));
+  // 3. The real one, if everything is still as it was when checked. The user's settings must not change what "merge" means:
+  // the branch's mergeoptions are emptied and the options spelled out; without autostash git itself refuses when local changes are in the way.
+  const again = await busy(); if (again) return no(again);
+  const now = await where();
+  if (now.on !== start.on || now.head !== start.head || (await tipOf()).out.trim() !== tip) return no(tr("{dir} or {branch} changed while the merge was being checked. Nothing was merged: look at it and try again.", { dir: root, branch }));
+  const m = await git(root, ...(start.on ? ["-c", `branch.${start.on}.mergeoptions=`] : []), "merge", "--commit", "--no-edit", "--no-squash", "--no-autostash", "-s", "ort", branch);
+  // 4. Merged is what the folder shows, not what the exit code says. Whatever is found is left as it is.
+  const end = await where(), found: string[] = [], name = (b: string) => b || tr("no branch");
+  if (end.on !== start.on) found.push(tr("{dir} is now on {now}, not on {was}", { dir: root, now: name(end.on), was: name(start.on) }));
+  if (has("MERGE_HEAD")) found.push(tr("{dir} is now in the middle of a merge: finish it there (git commit) or abort it (git merge --abort).", { dir: root }));
+  else if ((await git(root, "merge-base", "--is-ancestor", tip, "HEAD")).code !== 0) found.push(tr("{branch} is not part of what is checked out there", { branch }));
+  if (!found.length) return { ok: true, out: (m.out + m.err).trim() };
+  return no([m.code === 0 ? tr("git reported no error, but {branch} is not merged as it should be. Everything was left as it is", { branch }) : tr("git could not merge {branch}: {said}", { branch, said: words(m) }), ...found].join(" — "));
 }
