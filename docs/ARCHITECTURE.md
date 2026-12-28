@@ -1,0 +1,402 @@
+# Architecture
+
+A map of the code for someone who has to change it and has never seen it. It describes version 0.5.0. Places are
+given as a file plus a comment banner or a function name; search for the name, line numbers move.
+
+The [README](../README.md) says what Quarterdeck does for its user and lists the configuration. This file says where that lives.
+
+## The shape of it
+
+Quarterdeck is one Bun process per machine and one web page, with no build step and no database.
+
+```
+ page (public/app.js)
+   │  HTTP polls (4 s)  ·  /ws/tail (conversation)  ·  /ws/pty (terminal)
+   ▼
+ server.ts on the hub ── /n/<id>/… ──▶ server.ts on a node (the same program)
+   │ reads                         │ drives
+   ▼                               ▼
+ ~/.claude, ~/.codex files       claude / codex / tmux in PTYs, git, tailscale
+```
+
+Five ideas explain most of the code:
+
+1. **The agents own the sessions.** Quarterdeck lists what Claude Code and Codex write to disk and types into their
+   terminals. It has no session store, so closing or restarting it does not stop a session.
+2. **What the agents write is not a public interface.** Parsing is kept in small pure functions (`menu.ts`, `lib/`)
+   with tests built from real records. See [the list of dependencies](#what-it-relies-on-that-is-not-a-public-interface).
+3. **A session's state comes from its transcript first**, and from Claude Code's `state.json` second, because the latter lags in both directions.
+4. **Hub and node are the same program.** A machine is the hub because its config has `nodes`. The page prefixes a
+   request with `/n/<id>` to reach another machine.
+5. **Nothing may block the main thread.** After startup, one-off external commands go through `run()`: asynchronous, with a
+   timeout, at most eight at once. File reads are synchronous but bounded or cached (*Changes* is the exception: it reads a whole transcript).
+
+### Files
+
+| Path | Content |
+|---|---|
+| `server.ts` | The server: everything that touches the system. Divided by `// ───── name ─────` banners |
+| `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
+| `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health) and `watchdog.ts` |
+| `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
+| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `pjtext.js` (reads a coordinator's messages), `sw.js` |
+| `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
+| `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
+
+### State on disk
+
+The config directory is `~/.config/quarterdeck` (`QUARTERDECK_CONFIG_DIR`), read and written with `confRead` / `confWrite` (mode 600).
+The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `dataDir`).
+
+| File | Kept by | Content |
+|---|---|---|
+| `config.json` | you | Settings. Most are read once at startup; `projectRoots`, `baseUrl`, `telegram`, `notifyDone` and `hideBody` are read again when used |
+| `vapid.json`, `subscriptions.json`, `push_state.json` | push | Push keys · subscribed devices · since when no device is reachable |
+| `notify_prefs.json` | push | Per-session setting and quiet hours |
+| `marks.json` | `setMarks` | Pinned and handled sessions |
+| `projects.json` | coordinated projects | Projects, their threads, notes, limits |
+| `codex_tmux.json` | Codex | Codex session id → the tmux session it runs in |
+| `selfcheck.json` | self-check | The last result |
+| data: `stats_cache.json` | `lib/stats.ts` | Token counts per day and session, read offset per transcript |
+| data: `uploads/` | attachments | Files for sessions without a usable project folder |
+
+The page keeps its own small state in `localStorage` through `store` (chosen tab, language, open groups, "seen until", and a snapshot of the last session lists).
+
+## Server modules
+
+### Accounts ("profiles")
+
+Several Claude accounts side by side. Each is a Claude Code config directory with its own login.
+
+- **Where:** `server.ts`, *accounts ("profiles")*: `PROFILES`, `profileEnv`, `profileOfJob`, `projectRoots`, `accounts`.
+- **Endpoints:** none of its own; `accounts` is part of `/api/sessions`.
+- **State:** login status refreshed in the background every 60 s; transcript roots looked up every 30 s.
+- **Depends on:** `claude auth status`. Every `claude` call for a session must pass `profileEnv(...)`, otherwise it acts on the default account.
+
+### Helpers
+
+`run` (commands), `swr` (cached value refreshed in the background), `childEnv` (the environment children get), `json`,
+`readHead`, `readTail`. They are in the *helpers* banner. The *slow links* section (`finalize`) adds an ETag and gzip to every text answer. For
+API answers the tag ignores the numeric fields `now`, `lastOk`, `at` and `startedAt`; any other field that changes on every
+call makes each poll a full download.
+
+### Auth
+
+Lets in one Tailscale login from its own untagged devices, and nobody else.
+
+- **Where:** *auth*: `authorize`, `whoisCheck`, `hostAllowed`, `fetchSiteOk`, `sameOrigin`; `lib/devices.ts` for `allowedDevices`; `authPeer` near the end.
+- **Flow:** `handle` checks the Host header, then the caller (loopback without proxy headers = `"local"`, otherwise
+  `tailscale whois`), then that the request comes from Quarterdeck's own page. All of this runs before any route.
+- **State:** `whoisCache` (5 minutes). Open WebSockets are checked again every 5 minutes.
+- **Depends on:** the `tailscale` CLI and the headers of `tailscale serve`. `/api/pj` and `/api/notify` accept only `"local"`.
+
+### Session index
+
+The lists on the dashboard: background sessions, resumable transcripts, tmux sessions.
+
+- **Where:** *session index*. Background jobs: `scanJobs` / `listJobs`. State of a turn: `transcriptPhase` with
+  `phaseOfLines` and `pendingQuestion` (`lib/phase.ts`). Context size: `lib/context.ts`. Transcripts: `scanTranscripts`,
+  `transcriptInfo`, `findSessionFile`. tmux: `listTmux`.
+- **Endpoints:** `GET /api/sessions` (the big one: every list, marks, projects, accounts, machine, preferences),
+  `/api/job?id=`, `/api/transcript-meta?session=`, `/api/last?session=|codex=` (the last two things the agent said).
+- **State:** in memory only: a job snapshot (1 s), a transcript snapshot (2 s), and caches per file keyed by modification time.
+- **Two similar functions to know:** `jobStateOf` (server, for notifications) and `jobState` (page) both combine phase and
+  `state.json` into working / blocked / done. Change them together.
+
+### Codex sessions
+
+Your Codex sessions as conversations, started and resumed in tmux; the installed version and its update.
+
+- **Where:** *Codex sessions*: `codexScan`, `listCodex`, `actCodexStart`, `codexRefresh`, `actCodexUpdate`; the file format is in `lib/codex.ts`. The screen check
+  `cxAskTick` / `CX_ASK` sits in *session index*.
+- **Endpoints:** `POST /api/codex/start` (`cwd`, `prompt`, or `resume`; `quiet` = no notify hook, `noAsk` = never stop to ask), `POST /api/codex/update`.
+- **State:** `codexSeen` / `codexById` (first line of each file), `codex_tmux.json`, and `codexPending`: a session started
+  here is matched to the first new record in the same folder.
+- **Depends on:** `~/.codex/sessions`, tmux (names begin with `cx-`), npm or Homebrew for updates.
+
+### Transcript parsing and the tail stream
+
+Turns transcript lines into the events the Chat view shows, and streams new ones.
+
+- **Where:** *transcript parsing*: `parseLine` (one line → events), `Tail` (reads what was appended; finds a file that has
+  moved). Pieces: `lib/notes.ts`, `lib/usertext.ts`, `lib/tasknote.ts`; Codex uses `codexEvents`. The stream itself is in
+  `websocket.open` near the end of the file.
+- **Events:** `user`, `assistant`, `tool`, `result`, `system`, `bgdone`, `note`, `tasks`, `task`.
+- **Endpoints:** `/ws/tail?session=|codex=&limit=&bytes=&target=`; `GET /api/subagent?session=&tool=` and
+  `GET /api/bgout?session=&task=` for sub-agents and background shells.
+
+Frames of `/ws/tail` (JSON; field `t`):
+
+| Direction | Frame | Meaning |
+|---|---|---|
+| to page | `events` | `evs`; the first one has `initial: true` and `truncated` |
+| to page | `menu` | The menu on the session's screen, or `null` |
+| to page | `live` | The reply being written, read off the screen; `settled` = that text is complete, a tool now runs |
+| to page | `run` | A running shell command: seconds, lines so far |
+| to server | `vis` | Whether this page is in front; a watched session sends no "finished" push |
+
+`menu`, `live` and `run` come only when `target` is given, because that keeps a terminal attached. New records are read about every 0.7 s, the screen every 0.35 s.
+
+### PTY hub and screen mirror
+
+One real terminal per session, shared by all devices, and a headless copy of its screen that the server can read.
+
+- **Where:** *PTY hub* (`Pty`: ring buffer, clients, `screen`, `lines`) and, under the *projects: where a session starts*
+  banner, `targetCommand`, `getPty` and the reaper.
+- **Targets:** `job:<id>` (`claude attach`), `tmux:<name>`, `shell:` (tmux session `quarterdeck`), `here:<profile>:<folder>` (an interactive `claude`).
+- **Endpoints:** `/ws/pty?target=` (to page: `hello`, binary output, `exit`, `blocked`; to server: `in`, `resize`, `redraw`);
+  `GET /api/screen?target=` (screen as text, for diagnosis); `POST /api/prompt` (the current menu); `POST /api/keys` (raw keys).
+- **Reading the screen:** `parseMenu` (`menu.ts`), `liveText` / `liveMerge` / `liveTool` (`lib/livetext.ts`), `inputBox` (`lib/notes.ts`), `opensOverview` (drops one Left key).
+- **State:** `ptys`, at most 24; one without viewers for 30 minutes is closed (the session goes on). `removing` blocks attaching to a session for a minute after it was removed, because attaching would bring it back.
+
+### Folders, trust and memory
+
+The project picker in *New session*: which folders exist, whether Claude Code trusts them, what memory a session would load.
+
+- **Where:** *projects: where a session starts, and what memory it loads*: `listProjects`, `trustOf`, `memoryLayers`, `projectDirOk`.
+- **Endpoints:** `GET /api/projects?profile=`, `GET /api/memory?profile=&dir=`.
+- **Watch out:** on macOS never touch a folder in `TCC_DIRS` from the server: the call blocks on a permission dialog.
+
+### Actions
+
+Starting, resuming, talking to, stopping and removing a session.
+
+- **Where:** *actions*: `actNew`, `actResume`, `actRm`; `actSend` and `actKeys` stand under *attachments*, `actStop` and `actClaudeUpdate` under *usage stats*.
+- **Endpoints (POST):** `/api/new`, `/api/resume`, `/api/send`, `/api/stop`, `/api/rm`, `/api/claude-update`.
+- **Sending** is a bracketed paste, then Enter, then a look at the input box: while the text is still there Enter is repeated; the answer carries `stuck` if it stays.
+- **Depends on:** the PTY hub, and `bgTrustError` (a background session needs the exact folder trusted). `trustFallback` lets a project's sessions start in the trusted folder above.
+
+### Attachments
+
+- **Where:** *attachments*: `uploadDirFor`, `actUpload`. **Endpoint:** `POST /api/upload?target=|session=&name=` with the raw file as body.
+- **State:** `<project>/.quarterdeck/uploads/`, inside the project so that Claude Code reads it without asking. Files older than 30 days are deleted at the next upload to that folder.
+
+### Usage stats
+
+Tokens and activity per day, for the overview and for project budgets.
+
+- **Where:** *usage stats*: `refreshStats` starts `lib/stats.ts` as a low-priority process every 5 minutes; `statsApi` reads its cache; the hub adds the nodes' numbers. `usageMap` gives each session its tokens for today and seven days.
+- **Endpoint:** `GET /api/stats?days=7..31` (`local=1` = this machine only).
+- **Depends on:** transcripts; optionally `quotaUrl` (`quotaStatus`). Codex usage is not counted.
+
+### Per-session changes
+
+- **Where:** *per-session changes*: `sessionChanges`. **Endpoint:** `GET /api/changes?session=`.
+- It lists the files named in the session's own Edit/Write calls and diffs each with git. Files changed through shell commands do not appear. It scans the main transcript only; edits made by sub-agents, which have files of their own, are not found, although the comment there says so.
+
+### Push notifications, preferences, marks
+
+- **Where:** *push notifications* (`sendAll`: Web Push and Telegram). What triggers them is under *other agents*: `watchJobs`
+  (every 2 s, compares states on all machines), `heldDone`, `setNotifyPrefs`, `setMarks`. Health warnings: `healthAlerts` under *weekly self-check*.
+- **Endpoints:** `GET /api/push/key`; `POST /api/push/subscribe`, `/unsubscribe`, `/test`; `POST /api/notify-prefs`; `POST /api/marks`.
+- **State:** the files above; in memory the last state of each session and the time of its last "finished" push.
+- **Only the server the devices subscribed to sends**, normally the hub. Marks and preferences are kept there too, with keys `<node>:<id>`.
+
+### Fleet
+
+One page for several machines.
+
+- **Where:** *fleet*: `FLEET`, `pollNode` (every 3 s), `fleetStatus`, `proxyToNode`; the WebSocket relay is the `proxy` kind in `websocket`.
+- **Endpoints:** `GET /api/fleet`; `/n/<id>/api/…` and `/n/<id>/ws/…` are forwarded to that node.
+- **State:** `nodeState`: the node's last `/api/sessions` answer. Offline after three failed checks.
+- **Depends on:** each node authorising the hub's Tailscale address itself.
+
+### Machine health and build id
+
+- **Where:** `lib/machine.ts` (`startHealth`, `buildId`, `PROTOCOL`), `machineInfo` in *this machine: build + health*. **Endpoint:** `GET /api/hello`.
+- `buildId` hashes `server.ts`, `menu.ts`, `package.json`, `bun.lock`, `lib/` and `public/`. **`scripts/` is not in it.**
+  `scripts/deploy-node.sh` uses the id to prove that a node runs the new code.
+- `PROTOCOL` is a number to raise when hub and node must be updated together; the page warns about a node with a lower one.
+- `lib/watchdog.ts` kills the process when its main thread hangs, so that the service manager restarts it.
+
+### Weekly self-check
+
+- **Where:** *weekly self-check*: `runSelfCheck` runs `scripts/selfcheck.ts` against this server with a throw-away session. **Endpoint:** `POST /api/selfcheck`. **State:** `selfcheck.json`.
+
+### Other agents and hooks
+
+Anything in tmux can report "needs you" or "finished" through its own hook.
+
+- **Where:** *other agents*: `agentNotify`, `agentOf`, `pushAgentEvents`; `scripts/qd-notify`, `scripts/hooks/opencode.js`.
+- **Endpoint:** `POST /api/notify` (this machine only). **State:** `agentEvents`, the last 60, in memory.
+
+### Handing a session over to a fresh one
+
+- **Where:** *handing a session over*: `actHandoff` asks for a note, `handoffTick` (every 3 s) waits for it and starts the new session; texts in `lib/context.ts`.
+- **Endpoint:** `POST /api/handoff`. **State:** `handoffs`, in memory: a restart in between forgets the request.
+- In a coordinated project the new session replaces the old one in the project's record.
+
+### Coordinated projects
+
+A coordinator session hands work to threads (Claude Code or Codex, on any machine), hears when they stop, and the user merges.
+
+- **Where:** *coordinated projects* in `server.ts`; `lib/projects.ts` has the types, `threadState`, `Limiter`, and every
+  text a coordinator, thread or reviewer is given. A project's record lives on the machine its coordinator runs on.
+- **`scripts/qd`** is what the coordinator runs. It passes its arguments to `POST /api/pj` on the same machine; `pjCommand` carries them out and answers in plain text.
+- **`POST /api/project`** is the page's side (`pjAct`): `op` = `create`, `update`, `pause`, `resume`, `remove`, `land`, `review`, `done`, `reopen`.
+- **`/api/land`** works on the machine that has the branch: GET shows what would be merged (`diff=1` adds the diff), POST merges (`landInfo`, `actLand`).
+- **`machine(node, path, body)`** is the one way to call any machine's API, this one included.
+- **State:** `projects.json`; in memory the hourly limiter, merge information, the coordinator's last words, the quota.
+
+`pjTick` runs every 3 s and, for each project:
+
+1. notes the coordinator's latest message, and pushes only if a paragraph in it begins `NEEDS YOU:`;
+2. pauses the project if its coordinator is gone or its budget is used (`pjBudget`: daily tokens, account quota);
+3. works out each thread's state, how long it has been working, and tells the coordinator after `checkMinutes`;
+4. refreshes merge information for a thread that has a branch;
+5. when a thread went idle, asks something or closed, sends `reportText` into the coordinator's conversation after about 2.5 s. Paused projects keep the report until they resume.
+
+Each round trip passes the `Limiter`; over the hourly limit the project pauses. A **review** is an ordinary thread named
+`review-…`, started with `reviewTask` and marked finished after its report. **Merging** is a plain `git merge` in the project
+folder. `pjNodeWatch` sends the push for projects that live on other machines.
+
+### Plug-ins
+
+- **Where:** *plug-ins*, types `PluginCtx` and `Plugin`. Loaded at startup from `plugins` in the config, with the server's full rights.
+- **Endpoints:** `/api/plugins` (list), `/api/p/<name>/…` (the plug-in's own API), `/plugins/<name>.js|css`.
+- **Page side:** `window.QD` in `app.js`, *plug-ins*. Both are used by code outside this repository: keep them compatible.
+
+### Remaining endpoints
+
+`GET /api/ui` (default language) and `POST /api/clientlog` (a few numbers from a device into the log, for problems seen only
+there). Any other path is a static file (*static*: `public/`, and `/vendor/` from a fixed list of packages) or falls back to the page.
+
+## The page
+
+`app.js` holds the merged answer of all machines in `data`, the open session in `cur`, and redraws from them. `poll` runs
+every 4 s; `mergeFleet` tags each item with its `node` (`""` = the machine that serves the page) and `nb(node)` gives the URL
+prefix. Painting waits while someone types. Blocks that would flicker compare their HTML with the last one (`_html`, `_sig`)
+and keep the DOM when nothing changed; do the same in new blocks.
+
+| Part | Main functions | Notes |
+|---|---|---|
+| Routing | `route`, `go`, `teardown` | `#/<view>/<id>[/<machine>]`; views `job`, `t` (transcript), `cx` (Codex), `tmux`, `shell`, `here`, `proj`, or a plug-in's page |
+| Dashboard | `renderDash`, `jobCard`, `codexCard`, `finishedSection`, `renderOverview`, `machinesBlock` | A project page is the same view narrowed to one folder |
+| Sidebar, switcher | `allItems`, `renderSide`, `renderFind` | Both draw from one flat list; the sidebar shows from 760 px |
+| Header of a session | `refreshMeta` | Stop, pin, notification setting, context, handover (`handoff`) |
+| Views | `setTab` | `chat`, `term`, `split`, `changes`, `pj`; the choice is remembered per kind of session |
+| Chat | `openChat`, `addEvent`, `renderLive`, `renderActivity`, `follow` | `/ws/tail`; the live preview element becomes the finished message |
+| Background work, tasks | `pollSub`, `pollBg`, `renderBgStrip`, `renderTasks` | |
+| Questions | `renderPrompt`, `pollPrompt` | Menu → card of buttons; an answer is keystrokes |
+| Turn dots | `navInit`, `navBuild` | |
+| Terminal | `openTerm`, `connectPty`, `fitTerm`, `renderKeys` | xterm.js on `/ws/pty`; finger scrolling is sent as mouse wheel |
+| Split view | `setTab("split")`, `fitTerm` | While a question card shows, the terminal must not ask for fewer rows, or the card flickers |
+| Composer, files | `$("#composer").onsubmit`, `addPending`, `uploadAttachments` | |
+| Changes | `loadChanges`, `diffHtml` | |
+| New session | `openNew`, `loadProjects`, `loadMemory` | |
+| Push, sounds | `ensurePush`, `pushOff`, `chime`, `speakLatest`, `notifyTransitions` | |
+
+**Coordinated projects on the page:**
+
+- *Project page*: `coordBlock` (coordinator, threads grouped by what they need), `openPjDlg` (settings), `renderPjStrip` (cards on the home page). Buttons are wired in `renderDash`.
+- *Thread bar*: `threadBarHtml`, `renderThreadBar`, `threadBarTap`: the project's conversations across the top.
+- *Threads view*: `renderPeer`, `peerThread`, `peerLayout`: one thread beside its coordinator, drawn by `miniChat`, a smaller reader of the same stream.
+- *Waiting questions*: `threadAsksTick` (every 3 s) lists asking threads above the message box; it answers only if the question is still the same.
+- *Reports and commands*: `pjtext.js` recognises `[report from thread …]`, `[from Quarterdeck] …` and `qd` calls in shell commands. Its patterns must match the texts in `lib/projects.ts`.
+
+**i18n.** The English text is the key: `t("…")` in `app.js`, `data-i18n` in `index.html`, translations in `zh` in
+`i18n.js`. Texts the server writes itself use `tr()` and the `ZH` table in `server.ts`.
+
+**Service worker** (`sw.js`). Shows pushes, opens the session on a tap, and serves the page's own files from a copy while
+fetching the current ones (`isShell` lists which). So a device shows the previous version once after an update, then offers a reload. `/api/` and `/ws/` are never cached.
+
+## What it relies on that is not a public interface
+
+This is what breaks when Claude Code or Codex updates. Paths under `~/.claude` apply to each profile's directory. After an
+update run `scripts/selfcheck.ts`.
+
+### Claude Code: files
+
+| What | Fields or shape | Used in |
+|---|---|---|
+| `jobs/<id>/state.json` | `sessionId`, `resumeSessionId`, `name`, `intent`, `state`, `tempo`, `detail`, `needs`, `output`, `cwd`, `originCwd`, `createdAt`, `updatedAt`, `worktreePath`, `worktreeBranch` | `scanJobs`, `jobSessionId`, `targetCommand`, `actRm` |
+| same | `respawnFlags` (`--model`, `--permission-mode`) | `handoffTick` |
+| `~/.claude.json` (or in the profile's directory) | `projects[<folder>].hasTrustDialogAccepted` | `trustedDirs` |
+| `projects/<folder>/<session>.jsonl` | One JSON object per line; the file moves when the session changes folder | `findSessionFile`, `Tail`, `lib/stats.ts` |
+| `projects/<folder>/memory/MEMORY.md` | Folder name = path with every other character than letters and digits as `-` | `memoryLayers` |
+| `<session>/subagents/agent-*.jsonl` and `.meta.json` | `toolUseId`, `description`, `agentType`, `model`, `requestShape` | `/api/subagent`, `lib/stats.ts` |
+| `<tmp>/claude-<uid>/<folder>/<session>/tasks/<task>.output` | Output of a background shell | `/api/bgout` |
+
+### Claude Code: transcript lines
+
+| Line | Used for | Where |
+|---|---|---|
+| Any | `timestamp`, `uuid`, `cwd`, `isMeta`, `isSidechain` | `parseLine`, `transcriptInfo` |
+| `ai-title`, `custom-title`, `last-prompt` | Title and last message in the lists | `transcriptInfo` |
+| `assistant` | `message.content` (`text`, `tool_use`), `stop_reason` (is the turn over), `usage`, `model`, `id` | `parseLine`, `lib/phase.ts`, `lib/context.ts`, `lib/stats.ts` |
+| Tool names | `AskUserQuestion`; `Edit`, `Write`, `MultiEdit`, `NotebookEdit`; `TaskCreate`, `TaskUpdate`; `Agent`, `Task`, `Bash` | `lib/phase.ts`; `EDIT_TOOLS`; `toolSummary`, `lib/notes.ts`; `addEvent` |
+| `user` with `tool_result` | `toolUseResult.backgroundTaskId`, `.agentId`, `.task`; the text "Async agent launched" | `parseLine`, `lib/notes.ts`, `addEvent` |
+| `user` text wrappers | `<task-notification>`, `<system-reminder>`, `<command-name>`, `<command-message>`, `<local-command-…>`, `<bash-input>`, `<bash-stdout>`, `<bash-stderr>`, `<pasted_content>`, `[Image #n]`, `[Image: source: …]`, `[Request interrupted by user` | `parseLine`, `lib/usertext.ts`, `lib/tasknote.ts`, `lib/notes.ts`, `lib/phase.ts` |
+| `user` with `isCompactSummary` | A compaction, not a new turn | `lib/phase.ts` |
+| `attachment` | `queued_command` (`prompt`, `origin`, `humanTurn`, `<cross-session-message>`), `task_reminder` | `lib/usertext.ts`, `lib/tasknote.ts`, `lib/notes.ts` |
+| `system` | `turn_duration`, `away_summary`, `compact_boundary` (`compactMetadata`), `informational` | `lib/phase.ts`, `lib/notes.ts`, `lib/context.ts`; `compactionsOf` greps the literal text |
+
+A question's tool call is written only after the answer. `pendingQuestion` works around that by comparing the times of `state.json` and transcript.
+
+### Claude Code: command line and behaviour
+
+| What | Where |
+|---|---|
+| `claude --bg` with `-n`, `--permission-mode`, `--model`, `--resume`, `--`; the 8-digit hex id in its output | `actNew`, `actResume`, `parseBgId` |
+| `claude attach`, `stop`, `rm`, `update`, `--version`; `agents --json --all` (`id`, `pid`) | `targetCommand`, `actStop`, `actRm`, `actClaudeUpdate`, `agentsCache`, `lib/machine.ts` |
+| `claude auth status` as JSON: `loggedIn`, `email`, `planTier`, `loginExpiresAt` | `accounts` |
+| `CLAUDE_CONFIG_DIR` separates logins and sessions | `profileEnv` |
+| Background sessions need the exact folder trusted; `attach` on a session just removed brings it back | `bgTrustError`; `beingRemoved` |
+| A background session works in a git worktree on its own branch | `landInfo`, thread texts in `lib/projects.ts` |
+| Hook JSON: `hook_event_name`, `message` | `agentNotify` |
+
+### Claude Code: the terminal screen and keys
+
+| Pattern | Where |
+|---|---|
+| Menus: numbered options, `❯`, `[ ]` / `[✔]`, rules of `─`, footer "Enter to select", "Esc to cancel", "←/→ to switch", "ctrl+g to edit", "Type something", the row of question names, "Submit" | `menu.ts` |
+| A reply being written: `⏺ `, `⎿`, "esc to interrupt", spinner line, "Running 1 shell command", box-drawn tables, line wrapping at the terminal's width | `lib/livetext.ts` |
+| The input box: between the last two rules, first line begins with `❯` | `inputBox`, for `actSend` |
+| Footer hint "← N agents" | `opensOverview` |
+| Keys: digit = choose, Tab / Shift-Tab = next / previous question, Enter = submit, Ctrl+U = clear, bracketed paste | `renderPrompt`, `actSend`, `threadAsksTick` |
+| The slash command `/rename` | `pjCommand`, `rename` |
+
+### Codex
+
+| What | Where |
+|---|---|
+| `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | `codexScan` |
+| First line `session_meta`: `id` or `session_id`, `cwd`, `originator`, `source`, `thread_source`, `cli_version` | `codexMeta` |
+| `response_item` payloads: `message`, `custom_tool_call`, `function_call`, `local_shell_call` and their `…_output`; `compacted`; the `exec_command({cmd: …})` script; output with `chunk_id` and `exit_code` | `codexEvents` |
+| `task_started`, `task_complete`, `turn_aborted` | `codexState` |
+| Questions on the screen, last 30 lines: "Would you like to run the following command?", "Press enter to confirm or esc to cancel", "Trust this folder?", "Do you trust the …", "Allow Codex to …" | `CX_ASK`, in `cxAskTick`; `scripts/selfcheck.ts` looks for "Trust this folder" |
+| `codex resume <id>`, `-c notify=…`, `-a never`, `--`, `--version`; a `notify` line in `~/.codex/config.toml` | `actCodexStart`, `codexRefresh` |
+| The JSON given to the notify program: `type`, `last-assistant-message` | `agentNotify` |
+| Install locations of npm and Homebrew packages | `codexInstall` |
+
+Also read, but steadier: `tailscale whois|status --json`, `tailscale ip -4`, tmux format strings, `df`, `nvidia-smi`, git.
+
+## Where to start for common changes
+
+Before anything else read `.claude/skills/verify/SKILL.md`: how to run a private test server and what to check.
+
+**A new endpoint.** Add it in `handle` (`server.ts`, *server*). GET routes stand in a row by path; POST routes with a JSON
+body go into the block after `req.json()`; a raw body has to be handled before that block. Auth, origin check, compression and `/n/<id>/` forwarding are
+already there. Call it with `api(nb(node) + "/api/…")` so that it reaches the right machine. If it may only be called on the
+machine itself, check `auth.who === "local"`. If a hub would break with a node that lacks it, raise `PROTOCOL`.
+
+**A new thread state.** Start with `ThreadState` and `threadState` in `lib/projects.ts`. Then `pjTick` (is it worth a
+report?), `reportText` and, if the text is new, `parseReport` in `public/pjtext.js`; `pjCommand` (what may be done in that state). On the page: `TSTATE`, the
+groups in `coordBlock`, and the places that filter by state (`threadBarHtml`, `peerThread`, `renderSide`, `renderPjStrip`);
+colours in `style.css`. Finished is not such a state: it is `thread.done`, shown as `"done"` by `pjView`. Tests: `test/projects.test.ts`, `test/pjtext.test.ts`.
+
+**A new string on the page.** Write it in English in `t("…")`, or as `data-i18n` in `index.html`, and add the Chinese under the
+same key in `public/i18n.js`. Search for the key first: a second entry silently replaces the first. A text sent by the server goes through `tr()` and `ZH`.
+
+**A new setting of a project.**
+
+1. The field in `Project` (`lib/projects.ts`), optional, with a default for old records.
+2. `pjAct` in `server.ts`: read and limit it in **both** `create` and `update`.
+3. `pjView`, so that the page gets it, and wherever it takes effect (`pjTick`, `pjCommand`, `pjBudget`).
+4. The input in the `pjDlg` dialog of `index.html`; fill it in `openPjDlg` and send it in the dialog's `close` handler.
+5. The Chinese texts, the README, a test if there is a rule to pin down.
+
+**A Claude Code or Codex release broke something.** Run the self-check to see what. For screens record a new case with
+`scripts/record-screens.ts`, replace private values, add a failing test, then change the parser. Keep the old shape working: the machines of a fleet are rarely on the same version.
+
+**A new file for the page.** Put it in `public/` and add it to `isShell` in `sw.js`, otherwise it is fetched over the network at every start.
