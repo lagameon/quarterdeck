@@ -99,6 +99,7 @@ const BIND_TS = (process.env.QUARTERDECK_BIND_TS ?? (CONFIG.bindTailscale === fa
 // the texts the server writes itself (push notifications, a few error messages). English text is the key.
 const LANG: string = ["en", "zh"].includes(CONFIG.lang) ? CONFIG.lang : "en";
 const ZH: Record<string, string> = {
+  "{branch} has changed since it was shown (now {now}). Nothing was merged: look at it again.": "{branch} 在显示之后又变了（现在是 {now}）。没有合并，请再看一下。",
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   "Paused": "已暂停",
@@ -1860,7 +1861,7 @@ async function pjAct(b: any) {
   if (b.op === "remove") { pj.projects = pj.projects.filter((x) => x !== p); pjSave(); return json({ ok: true }); }   // the sessions stay; they are ordinary sessions
   if (b.op === "land") {
     const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t || t.agent !== "claude" || !t.id) return json({ error: "no such Claude thread" }, 404);
-    let r: any; try { r = await machine(t.node, "/api/land", { id: t.id }); } catch (e: any) { return json({ error: e?.message || String(e) }, 409); }
+    let r: any; try { r = await machine(t.node, "/api/land", { id: t.id, head: b.head }); } catch (e: any) { return json({ error: e?.message || String(e) }, 409); }
     if (r.ok) {
       t.landed = r.head || "merged"; pjLandCache.delete(`${p.id}/${t.name}`); pjSave(); console.log(`[project] ${p.name}: merged ${t.name} (${r.branch})`);
       if (p.coordinator && !p.paused) machine("", "/api/send", { target: `job:${p.coordinator.id}`, text: `[from Quarterdeck] The user merged thread ${t.name}'s branch (${r.branch}, ${r.head}) into the project folder. If that thread's task is finished, mark it with: done ${t.name}` }).catch(() => {});
@@ -1893,7 +1894,7 @@ async function landInfo(id: string) {
 async function actLand(b: any) {
   const info = await landInfo(String(b.id || "")); if (!info) return json({ error: "this session has no branch of its own to merge" }, 400);
   if (!info.ahead) return json({ ok: false, error: "nothing to merge: the folder already has this branch's commits", ...info }, 409);
-  const m = await mergeBranch(run, info.root, info.branch, tr);
+  const m = await mergeBranch(run, info.root, info.branch, tr, b.head === undefined ? undefined : String(b.head));
   if (!m.ok) return json({ ok: false, error: m.out, ...info }, 409);
   console.log(`[land] merged ${info.branch} into ${info.root}`);
   return json({ ok: true, ...info, head: m.tip!.slice(0, info.head.length), out: m.out.split("\n").slice(-2).join(" · ").slice(0, 300) });

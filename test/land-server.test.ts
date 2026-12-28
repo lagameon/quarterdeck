@@ -14,8 +14,8 @@ let port = 0, server: ReturnType<typeof Bun.spawn>;
 const landed = () => JSON.parse(readFileSync(join(conf, "projects.json"), "utf8")).projects[0].threads[0].landed;
 const told = () => readFileSync(join(T, "log"), "utf8").split("local /api/send job:aaaa1111").length - 1;
 const until = async (what: () => unknown, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await what()) return true; return false; };
-const press = async () => { const r = await fetch(`http://127.0.0.1:${port}/api/project`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "land", id: "abc123", thread: "ready" }) }); return { status: r.status, d: (await r.json()) as any }; };
-const refused = async (says: string) => { const { status, d } = await press(); expect(d.error).toContain(says); expect(status).toBe(409); await Bun.sleep(200); expect(landed()).toBeUndefined(); expect(told()).toBe(0); };
+const press = async (more: object = {}) => { const r = await fetch(`http://127.0.0.1:${port}/api/project`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "land", id: "abc123", thread: "ready", ...more }) }); return { status: r.status, d: (await r.json()) as any }; };
+const refused = async (says: string, more?: object) => { const { status, d } = await press(more); expect(d.error).toContain(says); expect(status).toBe(409); await Bun.sleep(200); expect(landed()).toBeUndefined(); expect(told()).toBe(0); };
 
 beforeAll(async () => {
   if (!canListen) return;
@@ -46,8 +46,10 @@ portTest("not merged, not marked, nobody told — then merged, marked and told o
   // git reports success, but the folder ends up on another branch
   mkdirSync(join(P, ".git/hooks"), { recursive: true }); writeFileSync(hook, "#!/bin/sh\ngit checkout -q -b elsewhere\n", { mode: 0o755 });
   await refused("is now on elsewhere, not on main"); rmSync(hook); g("checkout", "-q", "main"); g("reset", "-q", "--hard", start);
+  // the branch is not what the page showed: another project's commit, a commit made since, or no commit's name at all
+  for (const head of [start.slice(0, 7), "", tip.slice(0, 3), "main", null]) await refused("has changed since it was shown", { head }); expect(g("rev-parse", "HEAD")).toBe(start);
   // nothing in the way: the user's mergeoptions and the tag of the same name change nothing
-  const { status, d } = await press(); expect(d.ok).toBe(true); expect(status).toBe(200); expect(tip.startsWith(d.head)).toBe(true);
+  const { status, d } = await press({ head: tip.slice(0, 7) }); expect(d.ok).toBe(true); expect(status).toBe(200); expect(tip.startsWith(d.head)).toBe(true);
   expect(g("rev-parse", "HEAD^2")).toBe(tip); expect(existsSync(join(P, ".git/MERGE_HEAD"))).toBe(false); expect(landed()).toBe(d.head);
   expect(await until(() => told() === 1, 3000)).toBe(true);
 }, 30_000);

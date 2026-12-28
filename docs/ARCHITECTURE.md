@@ -317,8 +317,9 @@ exactly once; `byProject` regroups the same rows; `lastReview` and `reportOf` re
 What to know before changing it:
 
 - A row's `key` (`job:`, `cx:`, `tmux:`, `co:`, `th:`) is its identity for selection, drafts and what is held back.
-- `aside` in `app.js` says whether the user has put a row out of the way: `handled` and `later` are marks on the server (`lib/marks.ts`), `sent` is local, for a row just answered. A mark `later` holds for one question or one state of the branch (`about`).
-- An answer is held for `HOLD` (4 s) because a key pressed in a session cannot be taken back. `flushHeld` sends it as soon as the user moves on, opens something or leaves the page. Before it goes out the menu is read again (`answerMenu`, `reply`).
+- `aside` in `app.js` says whether the user has put a row out of the way: `handled` and `later` are marks on the server (`lib/marks.ts`), `sent` is local, for a row just answered. A mark `later` holds for one question or one state of the branch (`about`). Where the text cannot tell two questions apart, the time of the record or the number of the report does; a row with neither cannot be put off, and one seen at work loses its mark.
+- An answer is held for `HOLD` (4 s) because a key pressed in a session cannot be taken back. `flushHeld` sends it as soon as the user moves on, opens something or leaves the page. Before it goes out, what was shown (`hn.shown`) is compared with what is asked now (`askedNow`): the whole menu (`menuSig`), the text, and whether the session has gone on since. On any difference nothing is sent and the row is shown again.
+- An action never looks at what is open. A button carries its target as it was drawn (`target`, `targetOf`): project, machine, thread, session, commit; `stillThere` refuses when that has changed, and the server merges only the commit that was shown (`head` in `op: "land"`).
 - The menu on a session's screen is asked for only for the selected row: `/api/prompt` opens a terminal client on the server.
 - The conversation under the row is a `miniChat` with `unwatched`: it must not count as being read, or the phone gets no push.
 - `newHome()` is the switch back to the previous home page, kept on the device; both draw into `#dash`.

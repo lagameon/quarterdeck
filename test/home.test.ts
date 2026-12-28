@@ -1,6 +1,6 @@
 // The one list (public/home.js): what surfaces where, in which order, and that nothing is listed twice.
 import { describe, expect, test } from "bun:test";
-import { byProject, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, reportOf } from "../public/home.js";
+import { byProject, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, reportOf } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -82,11 +82,33 @@ describe("as real sessions write it", () => {
   });
 });
 
+describe("later is for one question", () => {
+  const about = (d: any, start: string) => { let a: any; rows(d, (k, x) => { if (k.startsWith(start)) a = x; return ""; }); return a; };
+  test("a Codex thread has no text for its question: the time of its record tells the next one apart (reviewer's case)", () => {
+    const at = (mtime: any) => about({ projects: [project("1", [thread("x", "asking", { agent: "codex", id: undefined, codexId: "cx", note: "" })])], codex: [{ id: "cx", state: "blocked", mtime }] }, "th:");
+    expect(at(min(9))).toBe(at(min(9))); expect(at(min(9))).not.toBe(at(min(2))); expect(at(undefined)).toBeNull();      // nothing to go by: it cannot be put off
+  });
+  test("two menus that read the same are two questions; so are two reports with the same decision", () => {
+    const menu = (activityAt: number) => about({ jobs: [job("a", "blocked", 1, { needs: "Proceed?", phase: "waiting", activityAt })] }, "job:"); expect(menu(1000)).not.toBe(menu(2000)); expect(menu(1000)).toBe(menu(1000));
+    const rep = (n: number) => about({ projects: [project("1", [thread("m", "idle", { report: { n, at: 5, needs: ["Which?"] } })])] }, "th:"); expect(rep(1)).not.toBe(rep(2));
+    const rev = (when: number) => about({ projects: [project("1", [thread("m", "idle"), thread("r", "done", { report: { at: when, review: { of: "m", verdict: "PROBLEMS", first: "x" } } })])] }, "th:"); expect(rev(1)).not.toBe(rev(2));
+  });
+  test("a question in words stays put off although the record grows by a recap", () => {
+    const words = (activityAt: number) => about({ jobs: [job("a", "blocked", 1, { needs: "Which?", phase: "idle", activityAt })] }, "job:"); expect(words(1000)).toBe(words(2000));
+  });
+});
+test("a menu is the same one only if everything it says is the same, in the same order (reviewer's case: options reordered)", () => {
+  const o = (n: number, label: string, desc = "", more = {}) => ({ n, label, desc, selected: false, checked: null, ...more }), m = (options: any[], more = {}) => menuSig({ title: "Which?", tabs: "", options, input: null, multiSelect: false, ...more }), was = m([o(1, "Red"), o(2, "Blue")]);
+  expect(m([o(2, "Red"), o(1, "Blue")])).not.toBe(was); expect(m([o(1, "Blue"), o(2, "Red")])).not.toBe(was); expect(m([o(1, "Red", "dark"), o(2, "Blue")])).not.toBe(was); expect(m([o(1, "Red"), o(2, "Blue")], { title: "Which one?" })).not.toBe(was);
+  expect(m([o(1, "Red"), o(2, "Blue", "", { selected: true })])).toBe(was);          // where the cursor is does not matter,
+  expect(m([o(1, "Red"), o(2, "Type something.")], { input: 2 })).toBe(m([o(1, "Red"), o(2, "half a sen")], { input: 2 }));      // nor what is in the text field
+});
+
 describe("reports", () => {
   const rev = (o: any = {}, when = 5) => thread("review-m", "done", { report: { at: min(when), result: "", needs: [], unverified: [], review: { verdict: "PROBLEMS", of: "m", first: "It rejects valid codes.", ...o } } });
   test("without a report, or with one that is not an object, everything goes by state", () => {
     for (const report of [undefined, null, "text", 3]) expect(where(rows({ projects: [project("1", [thread("m", "idle", { report, land: land(1) })])] }), "P1/m")).toEqual(["review"]);
-    expect(reportOf({ report: { needs: "x", unverified: null, review: 7 } })).toEqual({ at: 0, result: "", needs: [], unverified: [], verdict: "", of: "", finding: "" });
+    expect(reportOf({ report: { needs: "x", unverified: null, review: 7 } })).toEqual({ n: 0, at: 0, result: "", needs: [], unverified: [], verdict: "", of: "", finding: "" });
   });
   test("a thread with decisions for the user waits for the user, although its coordinator has said nothing", () => {
     const d = (o: any) => ({ projects: [project("1", [thread("m", "idle", { land: land(1), report: { needs: ["Redirect or keep?", "Which date?"] }, ...o })])] });

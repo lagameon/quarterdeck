@@ -5,7 +5,7 @@ import { marked } from "/vendor/marked.mjs";
 import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { parseNotice, parseQdOps, parseReport } from "/pjtext.js";
-import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, needsYou, plain, reportOf } from "/home.js";
+import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, reportOf } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -530,44 +530,46 @@ function threadBarTap(name) {
 // choices as buttons. A plain choice is answered right there; anything richer (several answers, steps, typing) opens the thread.
 const tAsk = { menus: new Map(), busy: false, sent: new Map() };
 const simpleMenu = (m) => !!m && !m.multiSelect && !m.hasTabs && Array.isArray(m.options) && m.options.length > 0 && m.options.every((o) => o.checked === null || o.checked === undefined);
-// Presses an option's number, but only if the session still shows the question the user saw. onSend runs just before.
+// Presses an option's number, but only if the session still shows the question the user saw: the whole menu, and nothing written
+// to its record since (two questions can read the same). `was`: { menu, act } as drawn. onSend runs just before.
 async function answerMenu(node, id, was, n, onSend) {
-  const now = (await api(nb(node) + "/api/prompt", { target: `job:${id}` })).menu;
-  if (!simpleMenu(now) || now.title !== was?.title || now.options.length !== was.options.length) return { changed: true, menu: now || null };
+  const [now, job] = await Promise.all([api(nb(node) + "/api/prompt", { target: `job:${id}` }).then((d) => d.menu), api(nb(node) + "/api/sessions").then((d) => d.jobs.find((j) => j.id === id))]);
+  if (!was || !job || !simpleMenu(now) || menuSig(now) !== menuSig(was.menu) || activity(job) !== was.act) return { changed: true, menu: now || null };
   onSend(); await api(nb(node) + "/api/keys", { target: `job:${id}`, data: String(n) }); return { changed: false };
 }
 async function threadAsksTick() {
   const el = $("#threadAsks"); if (!el) return;
   const p = cur && !$("#session").hidden ? pjOfCur() : null;
-  const asking = p ? p.threads.filter((x) => x.state === "asking" && !threadIsCur(x)) : [];
+  const asking = p ? p.threads.filter((x) => x.state === "asking" && !threadIsCur(x)) : [], sk = (x) => `${x.node || ""}/${x.id || x.name}`;      // by session: another project can have a thread of the same name
   if (!asking.length) { tAsk.menus.clear(); if (!el.hidden) { el.hidden = true; el.innerHTML = ""; el._html = ""; fitTerm(); } return; }
   if (!tAsk.busy) {
     tAsk.busy = true;
-    try { await Promise.all(asking.filter((x) => x.agent === "claude" && x.id).map(async (x) => { try { const d = await api(nb(x.node) + "/api/prompt", { target: `job:${x.id}` }); tAsk.menus.set(x.name, d.menu || null); } catch {} })); } finally { tAsk.busy = false; }
+    try { await Promise.all(asking.filter((x) => x.agent === "claude" && x.id).map(async (x) => { try { const d = await api(nb(x.node) + "/api/prompt", { target: `job:${x.id}` }); tAsk.menus.set(sk(x), { menu: d.menu || null, act: activity(findJob(x.id, x.node)) }); } catch {} })); } finally { tAsk.busy = false; }
   }
-  for (const k of [...tAsk.menus.keys()]) if (!asking.some((x) => x.name === k)) tAsk.menus.delete(k);
+  for (const k of [...tAsk.menus.keys()]) if (!asking.some((x) => sk(x) === k)) tAsk.menus.delete(k);
+  if (pjOfCur()?.id !== p.id) return;                                             // the user has gone elsewhere meanwhile
   const html = asking.map((x) => {
-    const m = tAsk.menus.get(x.name), ok = simpleMenu(m), sent = tAsk.sent.get(x.name) > Date.now() - 6000;
-    const opts = ok ? m.options.filter((o) => o.n !== m.input).map((o) => `<button type="button" class="ta-opt" data-tn="${esc(x.name)}" data-n="${o.n}" ${sent ? "disabled" : ""}><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("") : "";
+    const m = tAsk.menus.get(sk(x))?.menu, ok = simpleMenu(m), sent = tAsk.sent.get(sk(x)) > Date.now() - 6000;
+    const opts = ok ? m.options.filter((o) => o.n !== m.input).map((o) => `<button type="button" class="ta-opt" data-sk="${esc(sk(x))}" data-node="${esc(x.node || "")}" data-id="${esc(x.id)}" data-n="${o.n}" ${sent ? "disabled" : ""}><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("") : "";
     const what = m?.title || x.note || t("waits for your answer");
     return `<div class="ta"><div class="ta-h"><span class="chip blocked">⚑ ${esc(x.title || x.name)}</span><span class="ta-q">${esc(String(what).slice(0, 400))}</span><a class="ta-open" href="${threadHref(x)}" data-open="${esc(x.name)}">${t(ok ? "Open" : "Open to answer")}</a></div>${opts ? `<div class="ta-opts">${opts}</div>` : ""}</div>`;
   }).join("");
-  if (el._html !== html) { el._html = html; el.innerHTML = html; }
+  if (el._html !== html) { el._html = html; el.innerHTML = html; } el._shown = new Map(tAsk.menus);
   if (el.hidden) { el.hidden = false; fitTerm(); }
   if (!el._wired) {
     el._wired = true;
     el.addEventListener("click", async (e) => {
-      const b = e.target.closest("button.ta-opt"), o = e.target.closest("a[data-open]"); const p = pjOfCur(); if (!p) return;
-      if (o && wide() && curIsCoord()) { e.preventDefault(); store.set(`peer:${p.id}`, o.dataset.open); store.set("peerCol", "0"); if (cur.tab !== "pj") setTab("pj", true); else peerSelect(o.dataset.open); return; }
-      if (!b) return; const x = p.threads.find((y) => y.name === b.dataset.tn); if (!x) return;
+      const b = e.target.closest("button.ta-opt"), o = e.target.closest("a[data-open]"), p = pjOfCur();
+      if (o && p && wide() && curIsCoord()) { e.preventDefault(); store.set(`peer:${p.id}`, o.dataset.open); store.set("peerCol", "0"); if (cur.tab !== "pj") setTab("pj", true); else peerSelect(o.dataset.open); return; }
+      if (!b) return; const { sk: k, node, id, n } = b.dataset;                      // the button says which session it answers, whatever is open by now
       // the question may have changed since it was drawn: answer only if the thread still shows the same one
       try {
-        const r = await answerMenu(x.node, x.id, tAsk.menus.get(x.name), b.dataset.n, () => {
-          tAsk.sent.set(x.name, Date.now()); el.querySelectorAll(`button.ta-opt[data-tn="${CSS.escape(x.name)}"]`).forEach((y) => (y.disabled = true)); b.classList.add("sending");
+        const r = await answerMenu(node, id, el._shown.get(k), n, () => {
+          tAsk.sent.set(k, Date.now()); el.querySelectorAll(`button.ta-opt[data-sk="${CSS.escape(k)}"]`).forEach((y) => (y.disabled = true)); b.classList.add("sending");
         });
-        if (r.changed) { tAsk.menus.set(x.name, r.menu); el._html = ""; toast(t("The question changed — look again")); threadAsksTick(); return; }
+        if (r.changed) { tAsk.menus.delete(k); el._html = ""; toast(t("The question changed — look again")); threadAsksTick(); return; }
         setTimeout(threadAsksTick, 900); setTimeout(() => { poll(); }, 1500);
-      } catch (err) { tAsk.sent.delete(x.name); toast(err.message); el._html = ""; threadAsksTick(); }
+      } catch (err) { tAsk.sent.delete(k); toast(err.message); el._html = ""; threadAsksTick(); }
     });
   }
 }
@@ -615,10 +617,20 @@ function renderPjStrip(show) {
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
 const landText = (land) => `${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}`;
-const diffButton = (x) => (x.agent === "claude" ? `<button class="mini" data-diff="${esc(x.id)}" data-node="${esc(x.node || "")}">${t("Changes")}</button>` : "");
-const reviewButton = (x) => `<button class="mini" data-review="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""} title="${t("A second look by a session that did not write it; the verdict goes to the coordinator")}">⚖ ${t(x.agent === "claude" ? "Review by Codex" : "Review by Claude")}</button>`;
-const mergeButton = (x, soft) => `<button class="mini ${soft ? "" : "primary"}" data-land="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>`;
-const workButtons = (x) => diffButton(x) + reviewButton(x) + mergeButton(x);
+// A button carries what it acts on, as it was when it was drawn: project and machine, thread, session, the branch's commit.
+// Nothing here may look at which project or row is open when it is pressed.
+const target = (p, x) => ` data-pj="${esc(p.id)}" data-home="${esc(p.home || "")}"${x ? ` data-th="${esc(x.name)}" data-sid="${esc(x.id || x.codexId || x.tmux || "")}" data-head="${esc(x.land?.head || "")}"` : ""}`;
+const targetOf = (b) => ({ id: b.dataset.pj, home: b.dataset.home, thread: b.dataset.th, session: b.dataset.sid, head: b.dataset.head });
+/** The project a target names, if it still is what was drawn: the same project on the same machine, the thread the same session. */
+function stillThere(tg) {
+  const p = (data.projects || []).find((r) => r.id === tg.id && (r.home || "") === tg.home), x = p && tg.thread !== undefined ? p.threads.find((y) => y.name === tg.thread) : null;
+  if (p && (tg.thread === undefined || (x && (x.id || x.codexId || x.tmux || "") === tg.session))) return p;
+  toast(t("This has changed since it was shown — look again"), 6000); return null;
+}
+const diffButton = (x) => (x.agent === "claude" ? `<button class="mini" data-diff="${esc(x.id)}" data-node="${esc(x.node || "")}" data-head="${esc(x.land?.head || "")}">${t("Changes")}</button>` : "");
+const reviewButton = (p, x) => `<button class="mini" data-review${target(p, x)} ${x.state === "working" ? "disabled" : ""} title="${t("A second look by a session that did not write it; the verdict goes to the coordinator")}">⚖ ${t(x.agent === "claude" ? "Review by Codex" : "Review by Claude")}</button>`;
+const mergeButton = (p, x, soft) => `<button class="mini ${soft ? "" : "primary"}" data-land${target(p, x)} ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>`;
+const workButtons = (p, x) => diffButton(x) + reviewButton(p, x) + mergeButton(p, x);
 const overlapHtml = (x) => (x.overlap || []).map((o) => `<span class="toverlap">⚠ ${t("{n} files also changed by {w}", { n: o.n, w: o.with })}: ${esc(o.files.join(", "))}${o.n > o.files.length ? " …" : ""}</span>`).join("");
 function coordBlock(pj) {
   const r = pjRec(pj);
@@ -628,8 +640,8 @@ function coordBlock(pj) {
     const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
     return `<div class="trow ${x.state}"><a class="tname" href="${threadHref(x)}"${x.title ? ` title="${esc(x.name)}"` : ""}>${esc(x.title || x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}${x.state === "working" && x.since ? ` ${ago(x.since)}` : ""}</span>${x.state === "working" && x.quiet !== null && x.quiet >= 600 ? `<span class="tquiet" title="${t("Nothing new in its record for that long: a long command, or it hangs")}">${t("quiet for {d}", { d: ago(Date.now() - x.quiet * 1000) })}</span>` : ""}${x.use && x.use.w ? `<span class="tuse" title="${t("today")} · ${t("7 days")}">${fmtTok(x.use.d)} · ${fmtTok(x.use.w)}</span>` : ""}` +
       `<span class="tnote">${stuck ? `<a href="${hrefOf("tmux", x.tmux, x.node)}">${t("may be waiting in its terminal (a folder Codex has not seen asks to be trusted)")}</a>` : esc(x.note || "")}</span>` +
-      (land && land.ahead > 0 ? `<span class="tland">${landText(land)}</span>${workButtons(x)}${overlapHtml(x)}` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") +
-      (x.state === "done" ? `<button class="mini" data-reopen="${esc(x.name)}">${t("Open again")}</button>` : x.state === "idle" || x.state === "gone" ? `<button class="mini" data-done="${esc(x.name)}" title="${t("Out of the way and not counted; its session is kept")}">✓ ${t("Mark finished")}</button>` : "") + `</div>`;
+      (land && land.ahead > 0 ? `<span class="tland">${landText(land)}</span>${workButtons(r, x)}${overlapHtml(x)}` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") +
+      (x.state === "done" ? `<button class="mini" data-reopen${target(r, x)}>${t("Open again")}</button>` : x.state === "idle" || x.state === "gone" ? `<button class="mini" data-done${target(r, x)} title="${t("Out of the way and not counted; its session is kept")}">✓ ${t("Mark finished")}</button>` : "") + `</div>`;
   };
   // by what a thread needs from you: a question first, then work to merge, then what runs, what rests, what is finished
   const grp = (x) => (x.state === "done" ? "done" : x.state === "asking" ? "ask" : x.land?.ahead > 0 && x.state !== "working" ? "merge" : x.state === "working" || x.state === "starting" ? "run" : "rest");
@@ -1014,8 +1026,8 @@ function renderDash() {
   if ($("#pjPause")) $("#pjPause").onclick = () => pjOp("pause");
   if ($("#pjResume")) $("#pjResume").onclick = () => pjOp("resume");
   if ($("#pjRemove")) $("#pjRemove").onclick = () => { if (confirm(t("Remove the coordinator set-up of this project?\nIts sessions stay as ordinary sessions; nothing is deleted."))) pjOp("remove"); };
-  wireWork($("#dash"), () => rec);
-  $("#dash").querySelectorAll("[data-done], [data-reopen]").forEach((b) => (b.onclick = async () => { b.disabled = true; await pjOp(b.dataset.done ? "done" : "reopen", { thread: b.dataset.done || b.dataset.reopen }); }));
+  wireWork($("#dash"));
+  $("#dash").querySelectorAll("[data-done], [data-reopen]").forEach((b) => (b.onclick = async () => { const tg = targetOf(b); if (!stillThere(tg)) return; b.disabled = true; await projectOp(tg, b.matches("[data-done]") ? "done" : "reopen", { thread: tg.thread }); }));
   $("#dash").querySelector("details.tgrp.done")?.addEventListener("toggle", (e) => store.set("pjDoneOpen", e.target.open ? "1" : "0"));
   if ($("#projNew")) $("#projNew").onclick = () => { openNew(); if (pj.node && [...$("#newHost").options].some((o) => o.value === pj.node)) $("#newHost").value = pj.node; else if (!pj.node) $("#newHost").value = ""; fillNewHost(true); $("#newCwd").value = pj.cwd; renderProjects(); loadMemory(); };
   if ($("#projStop")) $("#projStop").onclick = async () => {
@@ -1026,26 +1038,28 @@ function renderDash() {
   rememberGroups($("#dash"), "details.grp");
   el.querySelector(".hint .hx")?.addEventListener("click", () => { store.set("hintHidden", "1"); renderDash(); });
 }
+/** `rec`: { id, home } — taken from what was drawn. */
 async function projectOp(rec, op, extra = {}) { try { const r = await api(nb(rec.home) + "/api/project", { op, id: rec.id, ...extra }); await poll(); return r; } catch (e) { toast(e.message, 9000); return null; } }
-// Changes, Review and Merge under `root`; recOf(button) = the project the button belongs to.
-function wireWork(root, recOf) {
+// Changes, Review and Merge under `root`. Each button acts on what it carries itself (`target`).
+function wireWork(root) {
   // "Changes": what merging this thread would bring in, opened under its row
   root.querySelectorAll("[data-diff]").forEach((b) => (b.onclick = async () => {
     const row = b.closest(".trow, .dact"), next = row.nextElementSibling;
     if (next?.classList.contains("tdiff")) { next.remove(); pjDiffOpen.delete(b.dataset.diff); return; }
     const box = document.createElement("div"); box.className = "tdiff"; box.innerHTML = `<div class="empty">${t("loading…")}</div>`; row.after(box); pjDiffOpen.add(b.dataset.diff);
-    const had = pjDiffCache.get(b.dataset.diff); if (had) box.innerHTML = had.html;          // a redraw of the page must not blank what is being read
+    const ck = `${b.dataset.node}|${b.dataset.diff}|${b.dataset.head}`, had = pjDiffCache.get(ck); if (had) box.innerHTML = had.html;          // a redraw of the page must not blank what is being read
     if (had && Date.now() - had.at < 30_000) return;
-    try { const r = await api(nb(b.dataset.node) + `/api/land?id=${encodeURIComponent(b.dataset.diff)}&diff=1`); const html = r.diff ? diffHtml(r.diff) + (r.cut ? `<div class="empty">${t("(cut — the change is longer)")}</div>` : "") : `<div class="empty">${t("no diff")}</div>`; pjDiffCache.set(b.dataset.diff, { at: Date.now(), html }); if (box.isConnected) box.innerHTML = html; }
+    try { const r = await api(nb(b.dataset.node) + `/api/land?id=${encodeURIComponent(b.dataset.diff)}&diff=1`); const html = r.diff ? diffHtml(r.diff) + (r.cut ? `<div class="empty">${t("(cut — the change is longer)")}</div>` : "") : `<div class="empty">${t("no diff")}</div>`; pjDiffCache.set(ck, { at: Date.now(), html }); if (box.isConnected) box.innerHTML = html; }
     catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }));
   for (const id of pjDiffOpen) root.querySelector(`[data-diff="${CSS.escape(id)}"]`)?.click();   // the page was redrawn: keep what was open, open
   root.querySelectorAll("[data-review]").forEach((b) => (b.onclick = async () => {
-    b.disabled = true; const r = await projectOp(recOf(b), "review", { thread: b.dataset.review }); if (r?.text) toast(r.text, 7000);
+    const tg = targetOf(b); if (!stillThere(tg)) return;
+    b.disabled = true; const r = await projectOp(tg, "review", { thread: tg.thread, session: tg.session }); if (r?.text) toast(r.text, 7000);
   }));
   root.querySelectorAll("[data-land]").forEach((b) => (b.onclick = async () => {
-    if (!confirm(t("Merge the work of thread {n} into the project folder?", { n: b.dataset.land }))) return;
-    b.disabled = true; const r = await projectOp(recOf(b), "land", { thread: b.dataset.land }); if (r?.ok) toast(t("merged") + (r.out ? `: ${r.out}` : ""), 6000);
+    const tg = targetOf(b), p = stillThere(tg); if (!p || !confirm(t("Merge the work of thread {n} into the project folder?", { n: `${p.name} › ${tg.thread}` })) || !stillThere(tg)) return;
+    b.disabled = true; const r = await projectOp(tg, "land", { thread: tg.thread, session: tg.session, head: tg.head }); if (r?.ok) toast(t("merged") + (r.out ? `: ${r.out}` : ""), 6000);
   }));
 }
 // The small buttons and links on cards and in the page's footer.
@@ -1065,22 +1079,22 @@ function wireCards(root) {
 // ───────────── the one list, and beside it whatever is selected ─────────────
 // Left: every session and project in exactly one row (home.js decides which group). Right on a wide screen, or in a
 // sheet from the bottom on a phone: the selected row, with what can be done about it. In a conversation the list stays.
-const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), open: new Set(), later: false, undo: null, undoTimer: 0, asking: false };
+const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), open: new Set(), later: false, shown: null, undo: null, undoTimer: 0, asking: false };
 const byPj = () => store.get("listBy") === "project";
 const snoozeOf = (s) => (s ? data.marks?.later?.[markKey(s)] : null);
 function aside(key, about, s) {
   if (hn.held.has(key) || hn.sent.get(key) > Date.now() - 20_000) return "sent";       // just answered: gone at once, back if it still waits
-  const z = snoozeOf(s); if (z && z.until > Date.now() && z.about === String(about).slice(0, 300)) return "later";   // a new question comes back at once
+  const z = about === null ? null : snoozeOf(s); if (z && z.until > Date.now() && z.about === String(about).slice(0, 300)) return "later";   // a new question comes back at once
   return s && isHandled(s) ? "handled" : "";
 }
-const listNow = () => listRows(data, { jobs: listedJobs(), jobState, cxState, cxTmux, cxLinked, tmuxNeeds, needsText, outText, aside });
+const listNow = (out = aside) => listRows(data, { jobs: listedJobs(), jobState, cxState, cxTmux, cxLinked, tmuxNeeds, needsText, outText, aside: out });
 const rowOf = (key, g = listNow()) => flat(g).find((r) => r.key === key);
 const convHref = (r) => (r.who === "session" ? hrefOf("job", r.id, r.node) : r.who === "codex" ? hrefOf("cx", r.id, r.node) : r.who === "tmux" ? hrefOf("tmux", r.id, r.node) : r.who === "coordinator" ? (r.id ? hrefOf("job", r.id, r.node) : projHref(r.p.roots[0].cwd, r.p.roots[0].node)) : threadHref(r.x));
 const pressable = (r) => (r.who === "session" || r.who === "coordinator" || (r.who === "thread" && r.x.agent === "claude")) && !!r.id;   // its questions can be answered from here
 const markable = (r) => (r.job ? r.job : r.cx);
 const inWords = (r) => (r.who === "coordinator" && !r.menuOnly) || !!r.asks?.length;      // asked in a message or a report, not by a menu on the screen
 const canHandle = (r) => r.kind !== "work" && r.kind !== "paused" && !!markable(r) && !(r.who === "coordinator" && r.kind === "rest");
-const canLater = (r) => hot(r) && !!markable(r);
+const canLater = (r) => hot(r) && !!markable(r) && r.about !== null;
 const hot = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
 const lookOf = (r) => ({ ask: "needs", paused: "needs", problems: "bad", merge: "review", work: "working", rest: "quiet" })[r.kind];
 const rowTitle = (r, inPj) => (r.who === "thread" ? (inPj || !hot(r) ? r.name : `${r.p.name} › ${r.name}`) : r.who === "coordinator" && inPj ? t("Coordinator") : r.name);
@@ -1095,6 +1109,9 @@ function rowHtml(r, o = {}) {
 function renderList() {
   const g = listNow(), n = counts(g), q = $("#sideFilter").value.trim().toLowerCase(), here = isDashView(route().view) ? "" : location.hash;
   if (!here) settle(g);
+  // Seen at work or at rest: what it was put off for is over, and asking the same again is a new question.
+  const over = flat(g).filter((r) => !hot(r) && !r.aside && snoozeOf(markable(r))).map((r) => markKey(markable(r)));
+  if (over.length && !document.body.classList.contains("stale")) { for (const k of over) delete data.marks.later[k]; setMark(over.map((key) => ({ key, later: null }))); }
   const hit = (r) => !q || `${rowTitle(r)} ${r.p?.name || ""} ${rowText(r)} ${hostLabel(r.node)}`.toLowerCase().includes(q), o = { here };
   const ms = [{ online: true, machine: data.machine, accounts: data.accounts }, ...(fleet.nodes || []).map((x) => ({ online: x.online, machine: x.data?.machine, accounts: x.data?.accounts }))];
   setBlock($("#listHead"), `<span class="lc"><b class="${n.needs ? "needs" : ""}">${t("{n} need you", { n: n.needs })}</b> · <b class="${n.review ? "review" : ""}">${t("{n} to review", { n: n.review })}</b> · ${t("{n} working", { n: n.working })}</span><a class="lu ${route().view === "usage" ? "on" : ""}" href="#/usage">${t("Usage")}${ms.some((m) => machineTrouble(m)) || data.push?.lost ? `<i title="${t("A machine needs a look")}"></i>` : ""}</a><button class="ln" data-new title="${t("New session (Alt+N)")}">＋</button>`, (el) => { el.querySelector("[data-new]").onclick = openNew; });
@@ -1143,39 +1160,69 @@ function hold(r, label, run, back) {
 function flushHeld() { if (!hn.held.size) return; hideUndo(); for (const f of [...hn.held.values()]) f(); }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushHeld(); });
 addEventListener("pagehide", flushHeld); addEventListener("hashchange", flushHeld);
-const handle = (r) => { const s = markable(r); if (!s || !canHandle(r)) return; flushHeld(); (data.marks ||= {}).handled = { ...data.marks.handled, [markKey(s)]: Date.now() + 5000 }; setMark([{ key: markKey(s), handled: true }]); showUndo(t("Handled"), async () => { await setMark([{ key: markKey(s), handled: false }]); select(r.key); }); goNext(r.key); };
+const handle = (r) => { flushHeld(); const s = markable(r); if (!s || !canHandle(r)) return; (data.marks ||= {}).handled = { ...data.marks.handled, [markKey(s)]: Date.now() + 5000 }; setMark([{ key: markKey(s), handled: true }]); showUndo(t("Handled"), async () => { await setMark([{ key: markKey(s), handled: false }]); select(r.key); }); goNext(r.key); };
 const later = (r, until) => { if (!canLater(r)) return; flushHeld(); const key = markKey(markable(r)), about = String(r.about || "").slice(0, 300); (data.marks ||= {}).later = { ...data.marks.later, [key]: { until, about } }; setMark([{ key, later: { until, about } }]); showUndo(t("Back at {t}", { t: clock(until) }), async () => { await setMark([{ key, later: null }]); select(r.key); }); goNext(r.key); };
+// Before an answer goes out, the question it was given to is compared with what is asked now — all of it. `was` is what was
+// on the screen when the answer was given: { row, menu }. Returns "" or why it must not be sent, with the menu that is there.
+async function askedNow(was) {
+  const r = was.row, now = await freshRow(r); if (!now || now.id !== r.id || (r.kind === "ask" && now.kind !== "ask")) return { changed: true };
+  const { menu } = await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` });
+  if (r.kind !== "ask") return { changed: !!menu, menu };                       // a message to a session that was not asking anything (see unsent): only not into a menu
+  if (was.menu) return { changed: !simpleMenu(menu) || menuSig(menu) !== menuSig(was.menu) || activity(now.job) !== activity(r.job), menu };      // two menus can read the same: the record has moved on between them
+  if (menu || now.sig !== r.sig) return { changed: true, menu };
+  return { changed: activity(now.job) !== activity(r.job) && (await saidSince(r)), menu };                                                          // the record also grows without a new message (a recap)
+}
+/** The row as its machines have it at this moment: what the hub knows of another machine is a few seconds old. */
+async function freshRow(r) {
+  const [loc, fl] = await Promise.all([api("/api/sessions"), api("/api/fleet").catch(() => null)]), nodes = [];
+  for (const n of fl?.nodes || []) nodes.push(n.id === r.node || n.id === r.p?.home ? { ...n, data: { ...n.data, ...(await api(nb(n.id) + "/api/sessions")) } } : n);
+  data = mergeFleet(loc, fl ? { ...fl, nodes } : null); return rowOf(r.key, listNow(() => ""));
+}
+/** Has the session been spoken to, or said anything, since the row was drawn? Unknown counts as yes. */
+const saidSince = (r) => new Promise((done) => {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${nb(r.node)}/ws/tail?session=${encodeURIComponent(r.job?.sessionId || "")}&limit=40`), end = (v) => { clearTimeout(timer); done(v); ws.close(); }, timer = setTimeout(() => end(true), 6000);
+  ws.onmessage = (m) => { let d; try { d = JSON.parse(m.data); } catch { return; } if (d.t === "events") { const said = (d.evs || []).filter((e) => e.k === "assistant" || e.k === "user"); end(!said.length || said.some((e) => !(Date.parse(e.ts) <= activity(r.job)))); } }; ws.onerror = () => end(true);
+});
+/** Not sent: the row is shown again as it is now, unless the user is in the middle of writing something else. */
+function bringBack(r, why, menu) {
+  hn.sent.delete(r.key); if (menu !== undefined) hn.menus.set(r.key, menu); else hn.menus.delete(r.key); toast(`${rowTitle(r)}: ${why}`, 8000);
+  if (route().view === "list" && !document.activeElement?.matches?.(".dreply textarea") && rowOf(r.key)) { hn.sel = r.key; hn.later = hn.more = false; } renderList(); renderPane(); lookAtSel(); return false;
+}
+const CHANGED = () => t("The question changed, your answer was not sent — look again");
 function pick(r, n) {
-  const m = hn.menus.get(r.key), o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
-  hold(r, `${t("Answered")}: ${o.label}`, async () => { const x = await answerMenu(r.node, r.id, m, n, () => {}); if (x.changed) { hn.menus.set(r.key, x.menu); toast(`${rowTitle(r)}: ${t("The question changed — look again")}`, 8000); return false; } hn.menus.delete(r.key); });
+  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return; const was = { row: r, menu: m };
+  hold(r, `${t("Answered")}: ${o.label}`, async () => {
+    const now = await askedNow(was); if (now.changed) return bringBack(r, CHANGED(), now.menu);
+    await api(nb(r.node) + "/api/keys", { target: `job:${r.id}`, data: String(n) }); hn.menus.delete(r.key);
+  });
 }
 function reply(r, text) {
   hn.drafts.delete(r.key);
   hold(r, t("Reply sent"), async () => {
-    // a menu may have come up since: text pasted into a menu would pick something
-    const back = (msg) => { hn.drafts.set(r.key, text); toast(`${rowTitle(r)}: ${msg}`, 8000); return false; };
+    const back = (why, menu) => { hn.drafts.set(r.key, text); return bringBack(r, why, menu); };
     try {
-      const { menu } = await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` }); if (menu) { hn.menus.set(r.key, menu); return back(t("The question changed — look again")); }
-      if ((await api(nb(r.node) + "/api/send", { target: `job:${r.id}`, text })).stuck) return back(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"));
+      const now = await askedNow({ row: r }); if (now.changed) return back(CHANGED(), now.menu);
+      if ((await api(nb(r.node) + "/api/send", { target: `job:${r.id}`, text })).stuck) return back(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"), null);
     } catch (e) { return back(e.message); }
   }, () => hn.drafts.set(r.key, text));
 }
 // ── What the selected row shows ──
 // The menu on its screen (asking for it opens a terminal client on the server: only ever for the one row that is selected)
 // and its last message, read once from the conversation's stream.
+const replying = () => typingNow() && !!document.activeElement?.matches?.(".dreply textarea");      // not under the fingers of somebody who is writing there
 async function lookAtSel() {
   const r = hn.sel && rowOf(hn.sel); if (!r || document.hidden || !newHome() || route().view !== "list") return;
   if (!sideOn()) readLast(r);
   if (r.kind !== "ask" || !pressable(r) || inWords(r) || hn.asking) return;
   hn.asking = true; try { hn.menus.set(r.key, (await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` })).menu || null); } catch {} finally { hn.asking = false; }
-  if (hn.sel === r.key) { if (!typingNow()) renderPane(); } else lookAtSel();
+  if (hn.sel === r.key) { if (!replying()) renderPane(); } else lookAtSel();
 }
 setInterval(lookAtSel, 4000);
 function readLast(r) {
   const s = r.job || r.cx, q = r.job?.sessionId ? `session=${encodeURIComponent(r.job.sessionId)}` : r.cx ? `codex=${encodeURIComponent(r.cx.id)}` : ""; if (r.who === "coordinator" || !q) return;
   const stamp = stampOf(s), had = hn.last.get(r.key); if (had?.stamp === stamp) return; hn.last.set(r.key, { stamp, text: had?.text || "" });
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${nb(r.node)}/ws/tail?${q}&limit=40`), end = setTimeout(() => ws.close(), 8000);
-  ws.onmessage = (m) => { let d; try { d = JSON.parse(m.data); } catch { return; } if (d.t !== "events") return; clearTimeout(end); ws.close(); hn.last.set(r.key, { stamp, text: (d.evs || []).filter((e) => e.k === "assistant" && e.text).pop()?.text || "" }); if (hn.sel === r.key && !typingNow()) renderPane(); };
+  ws.onmessage = (m) => { let d; try { d = JSON.parse(m.data); } catch { return; } if (d.t !== "events") return; clearTimeout(end); ws.close(); hn.last.set(r.key, { stamp, text: (d.evs || []).filter((e) => e.k === "assistant" && e.text).pop()?.text || "" }); if (hn.sel === r.key && !replying()) renderPane(); };
 }
 const K = (k) => `<kbd>${k}</kbd>`;
 function lastHtml(r, skip = "") {
@@ -1193,46 +1240,53 @@ function paneHtml(r) {
     main = r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq">${esc(r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
     if (simpleMenu(m)) main += `<div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
     // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
-    else if (pressable(r) && !r.menuOnly && (inWords(r) || (m === null && r.job?.phase !== "waiting"))) main += `<form class="dreply"><textarea rows="2" enterkeyhint="send" placeholder="${t("Reply…")}"></textarea><button class="primary">${t("Send")}</button></form>`;
+    else if (pressable(r) && !r.menuOnly && (inWords(r) || (m === null && r.job?.phase !== "waiting"))) main += replyBox();
     else if (m !== undefined || !pressable(r)) main += `<div class="dnote">${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
-    main += unverified(r) + lastHtml(r, q); if (x?.land?.ahead > 0) acts.push(mergeButton(x, true), diffButton(x));
+    main += unverified(r) + lastHtml(r, q); if (x?.land?.ahead > 0) acts.push(mergeButton(p, x, true), diffButton(x));
   } else if (r.kind === "paused") {
-    main = `<div class="dq">${t("Paused")}: ${esc(t(r.text))}</div><div class="dnote">${t("Nothing is started or sent, and reports wait, until you resume.")}</div>`; acts.push(`<button class="primary" data-resume>${t("Resume")}</button>`); main += lastHtml(r);
+    main = `<div class="dq">${t("Paused")}: ${esc(t(r.text))}</div><div class="dnote">${t("Nothing is started or sent, and reports wait, until you resume.")}</div>`; acts.push(`<button class="primary" data-resume${target(p)}>${t("Resume")}</button>`); main += lastHtml(r);
   } else if (r.kind === "problems" || r.kind === "merge") {
     const rv = lastReview(p, x), by = rv && p.threads.find((y) => y.name === rv.by), bad = r.kind === "problems", land = x.land, title = reportOf(x)?.result || plain(x.note);
     main = `<div class="dq">${esc(title || t("ready to merge"))}</div>${rv ? `<div class="dv ${bad ? "bad" : "ok"}"><b>${t(bad ? "Review: problems" : "Review: OK")}</b> ${esc(rv.finding)}</div>` : `<div class="dnote">${t("Not reviewed yet")}</div>`}` +
       (land?.ahead > 0 ? `<div class="dnote">${esc(land.stat || "")}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</div>` : "") + (x.overlap?.length ? `<div class="dover">${overlapHtml(x)}</div>` : "") + unverified(r) + lastHtml(r, title);
     const read = by ? `<a class="btn ${bad ? "primary" : ""}" href="${threadHref(by)}">${t("Read the review")}</a>` : "";
-    acts.push(bad ? read : "", land?.ahead > 0 ? mergeButton(x, bad) : "", bad ? "" : read, land?.ahead > 0 ? diffButton(x) : ""); sec = reviewButton(x) + sec;
+    acts.push(bad ? read : "", land?.ahead > 0 ? mergeButton(p, x, bad) : "", bad ? "" : read, land?.ahead > 0 ? diffButton(x) : ""); sec = reviewButton(p, x) + sec;
   } else if (r.who === "coordinator") {
     const xs = flat(listNow()).filter((y) => y.who === "thread" && y.p === p);
     main = `<div class="dsaid">${md(beforeNeed(p.coordinator?.last) || t("the coordinator has not said anything yet"))}</div>` + (xs.length ? `<div class="dths">${xs.map((y) => `<div class="lr ${lookOf(y)}" data-k="${esc(y.key)}"><i class="ld"></i><b>${esc(y.name)}</b><span>${esc(plain(rowText(y)))}</span><em>${ago(y.at)}</em></div>`).join("")}</div>` : "");
   } else main = `<div class="dsaid">${esc(r.text)}</div>${lastHtml(r, r.text)}`;
+  main += unsent(r);
   const pjLine = r.who === "coordinator" ? `<div class="dfoot"><a href="${projHref(p.roots[0].cwd, p.roots[0].node)}">${t("Project page")}</a>${p.use?.d ? ` · ${t("today {d}", { d: fmtTok(p.use.d) })}` : ""} · ${t("{n} finished", { n: p.threads.filter((y) => y.state === "done").length })}</div>` : "";
-  return `<div class="dp ${lookOf(r)}" data-k="${esc(r.key)}"><div class="dh"><i class="ld"></i><b>${esc(r.name)}</b><span>${where}</span><em>${st}</em></div>${main}` +
+  return `<div class="dp ${lookOf(r)}" data-k="${esc(r.key)}" data-sid="${esc(r.id || "")}"><div class="dh"><i class="ld"></i><b>${esc(r.name)}</b><span>${where}</span><em>${st}</em></div>${main}` +
     `<div class="dact">${acts.join("")}${!sideOn() && !hn.more && (r.kind === "problems" || r.kind === "merge") ? `<button data-more-acts>${t("More")}</button>` : `<span class="dsec">${sec}</span>`}</div>${hn.later ? `<div class="dlater"><span>${t("Come back in")}</span>${laterTimes().map(([l, u], i) => `<button data-until="${u}">${K(i + 1)}${t(l)}<small>${clock(u)}</small></button>`).join("")}</div>` : ""}${pjLine}</div>`;
 }
 const unverified = (r) => { const u = (r.x && reportOf(r.x)?.unverified) || []; return u.length ? `<div class="dnote"><b>${t("Not verified")}:</b> ${esc(u.join(" · "))}</div>` : ""; };
+const replyBox = () => `<form class="dreply"><textarea rows="2" enterkeyhint="send" placeholder="${t("Reply…")}"></textarea><button class="primary">${t("Send")}</button></form>`;
+// A reply that was held back, to a session that no longer asks: the text must not vanish with the question.
+const unsent = (r) => (r.kind !== "ask" && pressable(r) && hn.drafts.get(r.key)?.trim() ? `<div class="dnote">${t("It no longer asks. Your reply was not sent:")}</div>${replyBox()}` : "");
 // Nothing selected: one calm line, and each project's latest word.
 function calmHtml(g) {
   const n = g.needs.length, m = g.review.length;
   return `<div class="dp calm"><div class="dq">${n ? t("{n} things are waiting for you", { n }) : m ? t("Nothing is waiting for you, {n} to review", { n: m }) : t("Nothing is waiting for you")}</div>${(data.projects || []).map((p) => `<div class="cw" data-k="${esc(`co:${p.home || ""}/${p.id}`)}"><b>${esc(p.name)}</b><p>${esc(plain(needsYou(p.coordinator?.last) && p.coordinator.state !== "working" ? needsYou(p.coordinator.last) : beforeNeed(p.coordinator?.last)).slice(0, 260)) || t("the coordinator has not said anything yet")}</p></div>`).join("")}</div>`;
 }
 function wirePane(el) {
-  const r = () => rowOf(el.querySelector(".dp").dataset.k), on = (sel, f) => el.querySelectorAll(sel).forEach((b) => (b.onclick = (e) => { const x = r(); if (x || b.matches("[data-k]")) f(x, b, e); }));
-  wireWork(el, () => r()?.p);
+  const r = () => shownRow(), on = (sel, f) => el.querySelectorAll(sel).forEach((b) => (b.onclick = (e) => { const x = r(); if (x || b.matches("[data-k]")) f(x, b, e); }));
+  wireWork(el);
   on("[data-e]", handle); on("[data-more-acts]", () => { hn.more = true; renderPane(); }); on("[data-h]", () => { hn.later = !hn.later; renderPane(); }); on("[data-until]", (x, b) => later(x, +b.dataset.until)); on("[data-n]", (x, b) => pick(x, +b.dataset.n));
-  on("[data-resume]", (x, b) => { b.disabled = true; projectOp(x.p, "resume"); }); on(".lr[data-k], .cw[data-k]", (_, b) => select(b.dataset.k));
+  on("[data-resume]", (_, b) => { const tg = targetOf(b); if (!stillThere(tg)) return; b.disabled = true; projectOp(tg, "resume"); }); on(".lr[data-k], .cw[data-k]", (_, b) => select(b.dataset.k));
   const f = el.querySelector(".dreply"); if (!f) return; const ta = f.querySelector("textarea"), k = hn.sel; ta.value = hn.drafts.get(k) || ""; ta.oninput = () => hn.drafts.set(k, ta.value);
   ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); f.requestSubmit(); } };
   f.onsubmit = (e) => { e.preventDefault(); const x = r(), v = ta.value.trim(); if (x && v) { ta.blur(); typedAt = 0; reply(x, v); } };
 }
+const shownRow = () => (hn.shown && hn.shown.key === hn.sel ? hn.shown.row : null);
 function renderPane() {
   if (route().view !== "list") { $("#sheet").hidden = true; paneChat(null); return; }
   const g = listNow(); settle(g); const r = hn.sel && rowOf(hn.sel, g), side = sideOn();
   for (const k of ["#pjStrip", "#dashTop", "#overview", "#dashBody"]) $(k).hidden = true;
   $("#homeA").hidden = !side; $("#pluginTop").hidden = !side || !!r; const host = side ? $("#paneTop") : $("#sheetBody"), sh = $("#sheet"); sh.hidden = side || !r;
   if (!side && !r) { paneChat(null); $("#sheetBody").innerHTML = ""; $("#sheetBody")._html = ""; return; }
+  // What is on the screen now, for whatever is pressed next: the row and the menu as they are drawn, not as they may have become.
+  hn.shown = r ? { key: r.key, row: r, menu: hn.menus.get(r.key) } : null;
   const was = host._for; setBlock(host, r ? paneHtml(r) : calmHtml(g), wirePane); host._for = hn.sel; if (was !== hn.sel) host.scrollTop = 0;
   paneChat(side ? r : null);
 }
@@ -1270,9 +1324,9 @@ $("#home").addEventListener("click", () => { if (newHome() && route().view === "
 addEventListener("keydown", (e) => {
   if (!newHome() || route().view !== "list" || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || document.querySelector("dialog[open]")) return;
   if (e.target?.matches?.("input, textarea, select")) { if (e.key === "Escape") e.target.blur(); return; }
-  const r = hn.sel && rowOf(hn.sel), k = e.key.length === 1 ? e.key.toLowerCase() : e.key, rows = [...document.querySelectorAll("#sideList .lr[data-k]")].map((x) => x.dataset.k), i = rows.indexOf(hn.sel), move = (d) => rows.length && select(rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + d))]);
+  const r = shownRow(), k = e.key.length === 1 ? e.key.toLowerCase() : e.key, rows = [...document.querySelectorAll("#sideList .lr[data-k]")].map((x) => x.dataset.k), i = rows.indexOf(hn.sel), move = (d) => rows.length && select(rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + d))]);
   const f = { j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1), z: () => undo(), g: () => $("#grpBtn").click(), Escape: () => (hn.later ? ((hn.later = false), renderPane()) : closeSheet()),
-    Enter: e.target?.closest?.("button, a") ? null : r && (() => (location.hash = convHref(r))), e: r && (() => handle(r)), h: r && canLater(r) && (() => { hn.later = !hn.later; renderPane(); }) }[k]
+    Enter: e.target?.closest?.("button, a") ? null : r && (() => (location.hash = convHref(r))), e: () => (r ? handle(r) : flushHeld()), h: r && canLater(r) && (() => { hn.later = !hn.later; renderPane(); }) }[k]
     || (/^[1-9]$/.test(k) && r ? () => (hn.later ? laterTimes()[k - 1] && later(r, laterTimes()[k - 1][1]) : pick(r, +k)) : null);
   if (f) { e.preventDefault(); f(); }
 });
@@ -1318,6 +1372,8 @@ function go() {
   $("#dash").hidden = inSession; $("#session").hidden = !inSession;
   $("#tabs").hidden = !inSession; document.body.classList.toggle("in-session", inSession); applyLayout();
   if (inSession) paneChat(null);
+  $("#threadAsks").hidden = true; $("#threadAsks")._html = $("#threadAsks").innerHTML = "";
+  if (r.view !== "list") { $("#sheet").hidden = true; if (!sideOn()) { hn.sel = ""; hn.later = hn.more = false; } }      // the sheet belongs to the list
   if (!inSession) {
     if (r.view !== lastDashView) { $("#dash").scrollTop = 0; lastDashView = r.view; } renderSide();
     if (plug.pages[r.view]) { renderPage(r.view); refreshPlugins().then(() => route().view === r.view && renderPage(r.view)); return; }

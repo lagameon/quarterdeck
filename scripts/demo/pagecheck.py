@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py        (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|phone]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
-the page sends is recorded and compared. Exit code 0 = everything passed. Takes about 40 seconds. QD_DEMO_PORT changes the port.
+the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
+about 40 seconds. QD_DEMO_PORT changes the first port.
 """
-import copy, json, sys, time
+import copy, json, os, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import shots as S, fixtures as F
@@ -28,7 +29,7 @@ def open_page(b, w, h, marks=None, lang="en"):
             if "later" in it: m["later"].pop(it["key"], None) if it["later"] is None else m["later"].__setitem__(it["key"], it["later"])
         route.fulfill(status=200, content_type="application/json", body=json.dumps(m))
     pg.route("**/api/marks", on_marks)
-    pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.on("dialog", lambda x: (pg.asked.append(x.message), x.dismiss()))
+    pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.yes = False; pg.on("dialog", lambda x: (pg.asked.append(x.message), x.accept() if pg.yes else x.dismiss()))
     pg.on("request", lambda r: pg.posts.append((r.url.split(str(S.PORT))[1], r.post_data_json)) if r.method == "POST" and "prompt" not in r.url and "marks" not in r.url else None)
     pg.goto(S.BASE); return pg
 
@@ -80,7 +81,7 @@ def desktop(b):
     D.keyboard.press("h"); D.keyboard.press("1"); pause(D, 200); next(p for p in D.st["api"]["/api/sessions"]["projects"] if p["id"] == "5e1ec7")["coordinator"]["last"] = "NEEDS YOU: something else?"; pause(D, 4300); ok("a new question does not wait until then", REL in keys(D)[:6])
     row(D, FORM).click(); pause(D, 300); D.click("#paneTop [data-diff]"); pause(D, 400); ok("Changes", "hello" in D.inner_text(".tdiff"))
     D.click("#paneTop [data-land]"); pause(D, 200); ok("Merge asks first, and no is no", len(D.asked) == 1 and not sent(D, "/api/project"))
-    D.click("#paneTop [data-review]"); pause(D, 200); ok("Review goes to the right project and thread", sent(D, "/api/project")[-1] == {"op": "review", "id": "570123", "thread": "checkout-form"})
+    D.click("#paneTop [data-review]"); pause(D, 200); ok("Review goes to the right project and thread", sent(D, "/api/project")[-1] == {"op": "review", "id": "570123", "thread": "checkout-form", "session": "5f010001"})
     row(D, STORE).click(); D.click("[data-resume]"); pause(D, 200); ok("Resume", sent(D, "/api/project")[-1] == {"op": "resume", "id": "570123"})
     print("other places")
     row(D, PAY).click(); D.keyboard.press("Enter"); pause(D, 600); ok("Enter opens the conversation, the list stays", "/job/a41c07e2" in D.url and D.is_visible("#sideList") and sel(D) == PAY)
@@ -89,6 +90,48 @@ def desktop(b):
     D.goto(S.BASE + "/#/usage"); pause(D, 400); ok("the usage page", D.locator(".tile").count() > 5); D.click('[data-home="old"]'); pause(D, 500); ok("the old home page and sidebar", D.locator(".pjc").count() == 4 and D.locator("#sideList .si").count() > 5 and D.is_hidden("#listHead") and D.is_visible("#newBtn"))
     D.reload(); pause(D, 900); ok("…and after a reload", D.locator(".pjc").count() == 4); D.keyboard.press("e"); D.locator('[data-home="new"]').first.click(); pause(D, 400); ok("back to the new one", D.locator("#sideList .lr").count() > 10)
     return [A, B, C, D, other]
+
+def reviewed(b):
+    """Cases a reviewer reproduced: an action must act on what was shown, and an answer must reach the question it was given to."""
+    print("what was shown is what is acted on"); data = lambda pg: pg.st["api"]["/api/sessions"]; job = lambda pg, i: next(j for j in data(pg)["jobs"] if j["id"] == i); proj = lambda pg, i: next(p for p in data(pg)["projects"] if p["id"] == i)
+    A, B, C, D, E, G, H, I = (open_page(b, 1180, 820) for _ in range(8)); pause(I, 1500)
+    # 1. the same thread name in two projects: open the row of one, visit the other, come back
+    next(t for t in proj(A, "5e1ec7")["threads"] if t["name"] == "webhooks")["name"] = "ranking"; pause(A, 4200); row(A, RANKING).click(); pause(A, 200)
+    A.evaluate("location.hash = '#/proj/' + encodeURIComponent('/Users/alex/code/shop-api')"); pause(A, 400); ok("(the other project has a Merge button of that name)", A.locator('.coord .trow', has_text="ranking").locator("[data-land]").count() == 1)
+    A.evaluate("location.hash = ''"); pause(A, 400); A.yes = True; A.click("#paneTop [data-review]"); pause(A, 300); A.click("#paneTop [data-land]"); pause(A, 300)
+    ok("Review and Merge go to the row's own project", [(x["op"], x["id"], x["thread"]) for x in sent(A, "/api/project")] == [("review", "5ea2c4", "ranking"), ("land", "5ea2c4", "ranking")])
+    ok("…with its session and the commit that was shown", sent(A, "/api/project") == [{"op": "review", "id": "5ea2c4", "thread": "ranking", "session": "5e010001"}, {"op": "land", "id": "5ea2c4", "thread": "ranking", "session": "5e010001", "head": "77ab10c"}])
+    ok("the question names the project", A.asked and "Search rewrite › ranking" in A.asked[-1])
+    # 2. the question changes while the answer is held
+    for pg, k in ((B, PAY), (C, PAY), (D, IMPORT), (E, REL), (G, REL), (H, IMPORT)): row(pg, k).click()
+    pause(H, 800); m = copy.deepcopy(F.MENU); m["options"][0]["label"], m["options"][1]["label"] = m["options"][1]["label"], m["options"][0]["label"]; m["options"][0]["desc"], m["options"][1]["desc"] = m["options"][1]["desc"], m["options"][0]["desc"]
+    for pg in (B, C): pg.keyboard.press("1")
+    for pg in (D, E, G, H): pg.locator(".dreply textarea").fill("72"); pg.click(".dreply button")
+    B.st["prompts"]["job:a41c07e2"] = m                                                                                   # the same options in another order
+    job(C, "a41c07e2")["activityAt"] += 1000                                                                              # a menu that reads the same, but the session has gone on
+    job(D, "1a9047c3")["needs"] = "May I delete the old customers?"                                                       # another question in words
+    proj(E, "5e1ec7")["coordinator"]["last"] = "NEEDS YOU: drop the cache instead?"
+    job(G, "c0de0001")["activityAt"] += 1000; G.st["chats"] = {**F.HOME_CHATS, "c0de0001": [F.ev("assistant", 990, 0, text=F.COORD_CHAT[-1]["text"])]}      # the same words again, in a new message
+    H.st["chats"] = {**F.HOME_CHATS, "1a9047c3": [F.ev("assistant", 991, 30, text="The dry run is clean.")]}; job(H, "1a9047c3")["activityAt"] += 1000                                                                              # the record grew, but nothing new was said
+    for pg in (B, C, D, E, G, H): pg.keyboard.press("j")
+    pause(H, 1200)
+    ok("options in another order: not sent", not sent(B, "/api/keys")); ok("…the new question is shown, and said to be new", sel(B) == PAY and B.locator(".dopts button").first.inner_text().split("\n")[1] == "Raise to 5" and "not sent" in B.inner_text("#toasts"))
+    ok("the same menu a second time: not sent", not sent(C, "/api/keys")); ok("another question in words: not sent", not sent(D, "/api/send") and "delete the old customers" in D.inner_text(".dq")); ok("…the text is still there", D.locator(".dreply textarea").input_value() == "72")
+    ok("another NEEDS YOU: not sent", not sent(E, "/api/send") and "drop the cache" in E.inner_text(".dq")); ok("the same words in a new message: not sent", not sent(G, "/api/send")); ok("the same question, only a longer record: sent", len(sent(H, "/api/send")) == 1)
+    E.locator(".dreply textarea").fill("72"); E.click(".dreply button"); proj(E, "5e1ec7")["coordinator"]["last"] = "All settled, thank you."; pause(E, 5200); n = len(sent(E, "/api/send"))
+    ok("it no longer asks: not sent, and the text is still in sight", n == 0 and sel(E) == REL and E.locator(".dreply textarea").input_value() == "72" and "no longer asks" in E.inner_text("#paneTop")); E.click(".dreply button"); E.keyboard.press("j"); pause(E, 500); ok("…and can be sent all the same", len(sent(E, "/api/send")) == 1)
+    # 4. put off, then something new from a Codex thread, which has no text of its own
+    tests = next(t for t in proj(I, "5e1ec7")["threads"] if t["name"] == "tests"); tests["state"] = "asking"; cx = data(I)["codex"][0]; pause(I, 4200); T = "th:/5e1ec7/tests"; row(I, T).click(); I.keyboard.press("h"); I.keyboard.press("1"); pause(I, 300); ok("a Codex question can be put off", T not in keys(I)[:7])
+    pause(I, 4200); ok("…and stays so", T not in keys(I)[:7]); cx["mtime"] += 60_000; pause(I, 4300); ok("its next question does not", T in keys(I)[:7])
+    I.locator("#sideList .sel").count(); row(I, T).click(); I.keyboard.press("h"); I.keyboard.press("1"); tests["state"] = "working"; pause(I, 4300); ok("seen at work: later is over", data(I)["marks"]["later"] == {})
+    # 5. one item left: E still sends what is held
+    L = open_page(b, 1180, 820); d = data(L); d["projects"] = []; d["codex"] = []; d["tmux"] = []; d["jobs"] = [j for j in d["jobs"] if j["id"] == "a41c07e2"]; L.st["api"]["/api/fleet"] = {"self": {"id": "desk", "label": "Desk"}, "nodes": []}; L.reload(); pause(L, 1500)
+    L.keyboard.press("1"); pause(L, 150); ok("(nothing else is waiting)", sel(L) == "" and not sent(L, "/api/keys")); L.keyboard.press("e"); pause(L, 400); ok("E sends the last answer, too", len(sent(L, "/api/keys")) == 1)
+    # the strip above the message box in a conversation: two projects with an asking thread of the same name and the same question
+    S2 = open_page(b, 1180, 820); q = {**F.ASK_SYN}; S2.st["prompts"]["job:5f010002"] = q; x = next(t for t in proj(S2, "570123")["threads"] if t["name"] == "product-page"); x.update(name="synonyms", state="asking"); S2.goto(S.BASE + "/#/job/c0de0002"); pause(S2, 4200)
+    S2.evaluate("window._b = document.querySelector('#threadAsks .ta-opt')"); ok("(the strip shows the question)", S2.evaluate("!!window._b")); S2.evaluate("location.hash = '#/job/c0de0003'; setTimeout(() => document.querySelector('#threadAsks').contains(window._b) && window._b.click(), 60)"); pause(S2, 700); ok("the other project's thread is not answered from it", not [k for k in sent(S2, "/api/keys") if k["target"] == "job:5f010002"])
+    S2.wait_for_selector("#threadAsks .ta-opt", timeout=6000); S2.click("#threadAsks .ta-opt"); pause(S2, 400); ok("the strip answers its own thread", sent(S2, "/api/keys") == [{"target": "job:5f010002", "data": "1"}])
+    return [A, B, C, D, E, G, H, I, L, S2]
 
 def phone(b):
     print("phone"); P = open_page(b, 390, 844); Z = open_page(b, 390, 844, lang="zh"); pause(Z, 1500)
@@ -102,18 +145,25 @@ def phone(b):
     n = len(sent(P, "/api/marks")); swipe(IMPORT, 40); ok("a short swipe does nothing", len(sent(P, "/api/marks")) == n)
     swipe(RANKING, 140); ok("to the right: handled", "handled" in sent(P, "/api/marks")[-1]["items"][0] and "2 to review" in head(P)); swipe(REL, -140); ok("to the left: later", "later" in sent(P, "/api/marks")[-1]["items"][0]); ok("no sheet comes up by itself", P.is_hidden("#sheet"))
     ok("nothing sticks out sideways", P.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    row(P, IMPORT).tap(); pause(P, 300); P.locator("#sheet .dsec a.btn").tap(); pause(P, 500); ok("Open closes the sheet", P.is_hidden("#sheet") and P.is_visible("#session")); P.tap("#back"); pause(P, 400); ok("…also after coming back", P.is_hidden("#sheet") and P.is_visible("#sideList"))
     P.goto(S.BASE + "/#/usage"); pause(P, 400); ok("usage, with a way back", P.is_visible("#back") and P.is_hidden("#side")); P.tap("#back"); pause(P, 300); ok("…to the list", P.is_visible("#sideList"))
     row(Z, FORM).tap(); pause(Z, 300); txt = Z.inner_text("#listHead") + Z.inner_text("#sheet"); ok("Chinese", "6 件等你" in txt and "审查有问题" in txt and "看审查" in txt and "没验证的" in txt and "Merge" not in txt)
     return [P, Z]
 
+PARTS = {"desktop": desktop, "reviewed": reviewed, "phone": phone}
 def main():
+    if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
+        runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]
+        out = [r.communicate()[0] for r in runs]; print("".join(out)); bad = [part for part, r in zip(PARTS, runs) if r.returncode]
+        print(f"FAILED in: {', '.join(bad)}" if bad else "all passed"); sys.exit(bool(bad))
     srv = S.start_server()
     try:
         with sync_playwright() as p:
-            b = p.webkit.launch(); pages = desktop(b) + phone(b); errs = [e for pg in pages for e in pg.errs]; ok(f"no page errors {errs or ''}", not errs)
+            # "due to access control checks" is how WebKit words a request cut off by a reload
+            b = p.webkit.launch(); pages = PARTS[sys.argv[1]](b); errs = [e for pg in pages for e in pg.errs if "due to access control checks" not in e]; ok(f"no page errors {errs or ''}", not errs)
             for pg in pages: pg.unroute_all(behavior="ignoreErrors")
             b.close()
     finally: srv.kill()
-    print(f"{failed} failed" if failed else "all passed"); sys.exit(bool(failed))
+    sys.exit(bool(failed))
 
 if __name__ == "__main__": main()
