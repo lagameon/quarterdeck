@@ -459,7 +459,7 @@ function miniChat(host, o) {
     form.onsubmit = async (e) => {
       e.preventDefault(); const text = ta.value.trim(); if (!text || !o.target) return;
       const p = add("user pending", null, text); p.dataset.text = text.replace(/\s+/g, " ").trim(); scroller.scrollTop = scroller.scrollHeight; ta.value = ""; grow();
-      try { const r = await api(nb(o.node) + "/api/send", { target: o.target, text }); if (r.stuck) { p.remove(); ta.value = text; toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")); } }
+      try { const r = await api(nb(o.node) + "/api/send", { target: o.target, text, shown: shownAs(null, 0, newToken()) }); if (r.stuck) { p.remove(); ta.value = text; toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")); } }
       catch (err) { p.remove(); ta.value = text; toast(err.message, 6000); }
     };
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && ((wide() && !e.shiftKey) || e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); } });
@@ -1085,7 +1085,7 @@ function wireCards(root) {
 // ───────────── the one list, and beside it whatever is selected ─────────────
 // Left: every session and project in exactly one row (home.js decides which group). Right on a wide screen, or in a
 // sheet from the bottom on a phone: the selected row, with what can be done about it. In a conversation the list stays.
-const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), going: new Set(), doubt: new Set(), open: new Set(), later: false, shown: null, undo: null, undoTimer: 0, asking: false };
+const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), going: new Map(), doubt: new Set(), open: new Set(), later: false, shown: null, undo: null, undoTimer: 0, asking: false };
 const byPj = () => store.get("listBy") === "project";
 const snoozeOf = (s) => (s ? data.marks?.later?.[markKey(s)] : null);
 function aside(key, about, s, asks) {
@@ -1105,7 +1105,7 @@ const canLater = (r) => hot(r) && !!markable(r) && r.about !== null;
 const hot = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
 const lookOf = (r) => ({ ask: "needs", paused: "needs", problems: "bad", merge: "review", work: "working", rest: "quiet" })[r.kind];
 const rowTitle = (r, inPj) => (r.who === "thread" ? (inPj || !hot(r) ? r.name : `${r.p.name} › ${r.name}`) : r.who === "coordinator" && inPj ? t("Coordinator") : r.name);
-const rowText = (r) => (r.aside === "later" ? t("back at {t}", { t: clock(snoozeOf(markable(r))?.until) }) : r.kind === "paused" ? `${t("Paused")}: ${t(r.text)}` : r.kind === "problems" ? [t("review: problems"), r.text].filter(Boolean).join(" — ") : r.kind === "merge" && lastReview(r.p, r.x)?.verdict === "OK" ? [t("review: OK"), r.text].filter(Boolean).join(" — ") : r.text || (r.kind === "work" ? t("working") : r.kind === "rest" ? t("stopped (thread)") : r.kind === "merge" ? t("ready to merge") : ""));
+const rowText = (r) => (r.aside === "sent" && (hn.held.has(r.key) || hn.going.has(r.key)) ? t("sending your answer…") : r.aside === "later" ? t("back at {t}", { t: clock(snoozeOf(markable(r))?.until) }) : r.kind === "paused" ? `${t("Paused")}: ${t(r.text)}` : r.kind === "problems" ? [t("review: problems"), r.text].filter(Boolean).join(" — ") : r.kind === "merge" && lastReview(r.p, r.x)?.verdict === "OK" ? [t("review: OK"), r.text].filter(Boolean).join(" — ") : r.text || (r.kind === "work" ? t("working") : r.kind === "rest" ? t("stopped (thread)") : r.kind === "merge" ? t("ready to merge") : ""));
 const waited = (r) => (Date.now() - r.at < 60_000 ? t("asked just now") : t("waiting {t}", { t: ago(r.at) }));
 const clock = (x) => (x ? new Date(x).toLocaleString([], new Date(x).toDateString() === new Date().toDateString() ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "");
 function rowHtml(r, o = {}) {
@@ -1165,20 +1165,21 @@ function hold(r, label, { path, body, was, done, refused, back }) {
   flushHeld(); const e = { step: "held" }; let timer = 0;
   const go = async (leaving) => {
     if (e.step !== "held" && !(leaving && e.step === "checking")) return;      // on its way already
-    clearTimeout(timer); hn.sent.set(r.key, Date.now()); hn.held.delete(r.key); hn.going.add(go);
+    clearTimeout(timer); hn.sent.set(r.key, Date.now()); hn.held.delete(r.key); hn.going.set(r.key, go);
     try {
       if (!leaving) { e.step = "checking"; const now = await askedNow(was); if (e.step !== "checking") return; if (now.changed) return refused(CHANGED(), now.menu); }
       e.step = "sent"; const res = await api(path, body, { keepalive: true });
-      if (res.stuck) return refused(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"), null); done();
+      if (res.stuck) return refused(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"), null);
+      done(); toast(t("Sent to {n}", { n: rowTitle(r) }), 2500);                  // said only now: the server has taken it
     } catch (err) { if (e.step !== "sent" || !leaving || document.visibilityState === "visible" || err.changed) refused(err.changed ? CHANGED() : err.message); }
-    finally { if (e.step === "sent" || !leaving) { hn.going.delete(go); poll(); } }
+    finally { if (e.step === "sent" || !leaving) { if (hn.going.get(r.key) === go) hn.going.delete(r.key); poll(); } }
   };
   hn.held.set(r.key, go); goNext(r.key);
   if (!checksShown(r.node) || JSON.stringify(body).length > 50_000) { go(); return; }
   timer = setTimeout(go, HOLD); showUndo(label, () => { clearTimeout(timer); e.step = "undone"; hn.held.delete(r.key); back?.(); select(r.key); });
 }
 // Going on to something else is the end of the time to think again: what is held goes out now, and Undo goes with it.
-function flushHeld(leaving = false) { if (hn.held.size) hideUndo(); for (const f of [...hn.held.values(), ...(leaving ? hn.going : [])]) f(leaving); }
+function flushHeld(leaving = false) { if (hn.held.size) hideUndo(); for (const f of [...hn.held.values(), ...(leaving ? hn.going.values() : [])]) f(leaving); }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushHeld(true); });
 addEventListener("pagehide", () => flushHeld(true)); addEventListener("hashchange", () => flushHeld());
 // "Handled" is for what the row shows. A question or a piece of work: this one and no other (a mark with `about`), so that one
@@ -1223,12 +1224,12 @@ function bringBack(r, why, menu) {
 const CHANGED = () => t("The question changed, your answer was not sent — look again");
 function pick(r, n) {
   const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
-  hold(r, `${t("Answered")}: ${o.label}`, { was: { row: r, menu: m }, path: nb(r.node) + "/api/keys", body: { target: `job:${r.id}`, data: String(n), shown: shownAs(m, activity(r.job), newToken()) },
+  hold(r, t("Sending in a moment: {what}", { what: o.label }), { was: { row: r, menu: m }, path: nb(r.node) + "/api/keys", body: { target: `job:${r.id}`, data: String(n), shown: shownAs(m, activity(r.job), newToken()) },
     done: () => hn.menus.delete(r.key), refused: (why, menu) => bringBack(r, why, menu) });
 }
 function reply(r, text) {
   hn.drafts.delete(r.key); hn.doubt.delete(r.key); onItsWay(r.key, text); const keep = () => { onItsWay(r.key, null); hn.drafts.set(r.key, text); };
-  hold(r, t("Reply sent"), { was: { row: r }, path: nb(r.node) + "/api/send", body: { target: `job:${r.id}`, text, shown: r.kind === "ask" ? shownAs(null, activity(r.job), newToken()) : { menu: "" } },
+  hold(r, t("Sending in a moment: {what}", { what: text.replace(/\s+/g, " ").slice(0, 60) }), { was: { row: r }, path: nb(r.node) + "/api/send", body: { target: `job:${r.id}`, text, shown: r.kind === "ask" ? shownAs(null, activity(r.job), newToken()) : { menu: "" } },
     done: () => onItsWay(r.key, null), refused: (why, menu) => { keep(); bringBack(r, why, menu); }, back: keep });
 }
 // A reply is kept on the device until it is known to have arrived. If the page was closed (or killed) before that, the text is
@@ -1437,7 +1438,7 @@ function go() {
   refreshMeta(); renderKeys(); renderSide();
   $("#input").placeholder = t(cur.kind === "codex" && !cur.target ? "Message → resumes this Codex session in a terminal…" : cur.kind === "transcript" ? "Message → resumes this session in the background…" : wide() ? "Message…  (Enter send · Shift+Enter newline)" : "Message…");
   syncSend();
-  restoreKept();
+  openDraft();
   const saved = store.get(`tab:${cur.kind}:${wide() ? "w" : "n"}`);
   const savedPj = has.pj ? store.get("tab:coord") : null;
   const want = wantTab; wantTab = "";                           // a link that asked for a particular view (e.g. "Changes" on the project page)
@@ -2044,7 +2045,8 @@ function renderKeys() {
 
 // ───────────── composer ─────────────
 const input = $("#input");
-const syncSend = () => { $("#send").disabled = !input.value.trim() && !attach.files.length; };
+const sendingTo = new Set();                                       // conversations (ctxKey) with a message on its way
+const syncSend = () => { $("#send").disabled = (!input.value.trim() && !attach.files.length) || (!!cur && sendingTo.has(ctxKey(cur))); };
 
 // ───────────── attachments: pictures and files sent with a message ─────────────
 // The file is uploaded to the session's machine (into its project folder, see the server) and the message names the
@@ -2063,13 +2065,14 @@ async function shrinkImage(f) {
   return blob && (heic || blob.size < f.size) ? new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" }) : f;
 }
 async function addFiles(list) {
+  const files = attach.files;                                     // of this conversation, also if another one is open when a picture has been made smaller
   for (const f0 of list) {
-    if (attach.files.length >= ATTACH_COUNT) { toast(t("At most {n} files per message", { n: ATTACH_COUNT })); break; }
+    if (files.length >= ATTACH_COUNT) { toast(t("At most {n} files per message", { n: ATTACH_COUNT })); break; }
     let f = f0; try { f = await shrinkImage(f0); } catch {}
     if (f.size > ATTACH_MAX) { toast(t("{name} is larger than 25 MB", { name: f.name })); continue; }
-    attach.files.push(f);
+    files.push(f);
   }
-  renderAttach();
+  if (files === attach.files) renderAttach();
 }
 function renderAttach() {
   const el = $("#attachRow"); el.hidden = !attach.files.length;
@@ -2077,11 +2080,11 @@ function renderAttach() {
   el.querySelectorAll("[data-ax]").forEach((b) => (b.onclick = () => { attach.files.splice(+b.dataset.ax, 1); renderAttach(); }));
   syncSend();
 }
-async function uploadAttachments(ctx, files) {
+async function uploadAttachments(ctx, files, here) {
   const where = ctx.kind === "transcript" ? `session=${encodeURIComponent(ctx.id)}` : `target=${encodeURIComponent(ctx.target)}`;
   const paths = []; let asked = false;
   for (let i = 0; i < files.length; i++) {
-    const f = files[i]; if (ctx === cur) $("#send").textContent = `${i + 1}/${files.length}…`;
+    const f = files[i]; if (here()) $("#send").textContent = `${i + 1}/${files.length}…`;
     const r = await fetch(`${nb(ctx.node)}/api/upload?${where}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: f });
     const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || r.statusText);
     paths.push(d.path); if (!d.inProject) asked = true;
@@ -2100,25 +2103,31 @@ input.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return; // IME candidate selection
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (wide() && !e.shiftKey))) { e.preventDefault(); $("#composer").requestSubmit(); }
 });
-// A message is for the conversation it was written in, however long its files take and whatever is open by then. One that could not
-// be sent after the user had left waits, with its files, in that conversation's box.
+// A message is for the conversation it was written in, however long its files take and whatever is open by then. It leaves the box
+// when Send is pressed, so that the next one can be written.
 const RESUME_ASK = () => t("Resume this conversation as a background session? (If it is still open in a terminal, Claude starts a copy.)");
-const kept = new Map(); const ctxKey = (c) => `${c.kind}|${c.node || ""}|${c.id}`;
-function restoreKept() { const k = cur && kept.get(ctxKey(cur)); if (!k || cur.sending || input.value.trim() || attach.files.length) return; kept.delete(ctxKey(cur)); input.value = k.text; attach.files = k.files; renderAttach(); }
+const ctxKey = (c) => `${c.kind}|${c.node || ""}|${c.id}`;
+// The box belongs to the conversation that is open. What is in it is put away when another one is opened, and is there again on coming back.
+const drafts = new Map();
+const setBox = (text, files) => { input.value = text; attach.files = files; input.style.height = "auto"; if (text) input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + "px"; renderAttach(); };
+const putAway = () => { drafts.set(ctxKey(cur), { text: input.value, files: attach.files }); setBox("", []); };
+const openDraft = () => { const d = drafts.get(ctxKey(cur)); setBox(d?.text || "", d?.files || []); $("#send").textContent = t("Send"); };
+/** A message that was not sent goes back into its own conversation's box, before what has been written there since. */
+function putBack(key, text, files) {
+  const open = !!cur && ctxKey(cur) === key, d = open ? { text: input.value, files: attach.files } : drafts.get(key) || { text: "", files: [] };
+  d.files.unshift(...files); d.text = [text, d.text].filter((x) => x.trim()).join("\n\n"); if (open) setBox(d.text, d.files); else drafts.set(key, d);
+}
 $("#composer").onsubmit = async (e) => {
-  e.preventDefault(); const ctx = cur, typed = input.value, files = [...attach.files], here = () => ctx === cur;
-  let text = typed; if (!ctx || (!text.trim() && !files.length)) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
-  if (ctx.sending) return; ctx.sending = true;
-  const btn = $("#send"); btn.disabled = true; const label = t("Send"); let pend = null;
+  e.preventDefault(); const ctx = cur, typed = input.value;
+  if (!ctx || (!typed.trim() && !attach.files.length)) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
+  const key = ctxKey(ctx), here = () => !!cur && ctxKey(cur) === key; if (sendingTo.has(key)) return;
+  if (ctx.kind === "transcript" && !confirm(RESUME_ASK())) return;
+  const profile = $("#resumeProfile")?.value || "default", card = $("#promptCard").hidden ? null : ctx.promptQ, shown = shownAs(card?.menu, 0, newToken(), card?.input);      // the question on the screen, or that there was none
+  const files = attach.files.splice(0); let text = typed, pend = null; input.value = ""; input.style.height = "auto"; renderAttach(); sendingTo.add(key); syncSend();
   try {
-    if (ctx.kind === "transcript" && !confirm(RESUME_ASK())) return;
-    const profile = $("#resumeProfile")?.value || "default";
     if (files.length) {
-      const target = ctx.target, before = target && (await api(nb(ctx.node) + "/api/prompt", { target })).menu;
-      const paths = await uploadAttachments(ctx, files);
+      const paths = await uploadAttachments(ctx, files, here);
       text = `${text.trim()}${text.trim() ? "\n\n" : ""}${paths.length > 1 ? "Attached files:" : "Attached file:"}\n${paths.join("\n")}`;
-      // the files took their time: a question that has come up meanwhile would take the text for an answer
-      if (target) { const now = (await api(nb(ctx.node) + "/api/prompt", { target })).menu; if (now && menuSig(now) !== menuSig(before)) throw new Error(t("not sent: it has started to ask something")); }
     }
     if (ctx.kind === "transcript") await resume(ctx, text, profile);
     else if (ctx.kind === "codex" && !ctx.target) await codexResume(ctx, text);
@@ -2126,19 +2135,19 @@ $("#composer").onsubmit = async (e) => {
       // The "sending…" bubble goes up BEFORE the call: the server answers only after it has checked the terminal
       // (0.7 s and more), and by then the transcript has often delivered the message already — a bubble added
       // afterwards found nothing left to be confirmed by and stayed next to the real one.
-      const bubble = here() && (ctx.kind === "job" || ctx.kind === "codex") && !$("#chat").hidden && text.trim();
+      const bubble = ctx === cur && (ctx.kind === "job" || ctx.kind === "codex") && !$("#chat").hidden && text.trim();
       if (bubble) { pend = addPending(text); ctx.workSince = ctx.awaitingSince = Date.now(); ctx.sawBusy = false; renderActivity(); }
-      const r = await api(nb(ctx.node) + "/api/send", { target: ctx.target, text });
-      if (r.stuck) { pend?.remove(); pend = null; if (here()) ctx.awaitingSince = null; toast(`${here() ? "" : ctx.title + ": "}${t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")}`, 8000); }
+      const r = await api(nb(ctx.node) + "/api/send", { target: ctx.target, text, shown });
+      if (r.stuck) { pend?.remove(); pend = null; ctx.awaitingSince = null; toast(`${here() ? "" : ctx.title + ": "}${t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")}`, 8000); }
       else if (!here()) toast(t("Sent to {n}", { n: ctx.title }), 6000, { href: ctx.href, kind: "done" });
       else if (!bubble) toast(t("sent"));
       pend = null;
     }
-    if (here()) { if (input.value === typed) { input.value = ""; input.style.height = "auto"; } attach.files = attach.files.filter((f) => !files.includes(f)); renderAttach(); }
   } catch (err) {
-    if (pend) { pend.remove(); if (here()) { ctx.awaitingSince = null; renderActivity(); } }
-    if (here()) toast(err.message); else { kept.set(ctxKey(ctx), { text: typed, files }); restoreKept(); toast(`${ctx.title}: ${t("your message was not sent")} (${err.message})`, 15_000, { href: ctx.href }); }
-  } finally { ctx.sending = false; if (here()) btn.textContent = label; syncSend(); }
+    if (pend) { pend.remove(); ctx.awaitingSince = null; if (ctx === cur) renderActivity(); }
+    putBack(key, typed, files); const why = err.changed ? t("not sent: it has started to ask something") : err.message;
+    toast(here() ? why : `${ctx.title}: ${t("your message was not sent")} (${why})`, here() ? 8000 : 15_000, here() ? {} : { href: ctx.href });
+  } finally { sendingTo.delete(key); if (here()) $("#send").textContent = t("Send"); syncSend(); }
 };
 // A Codex session that is not open anywhere: `codex resume <id>` in a new tmux session on its machine.
 async function codexResume(ctx, prompt) {
@@ -2349,7 +2358,7 @@ function teardown() {
   nav.max = NAV_STEP; nav.sig = ""; nav.items = []; if (nav.el) { nav.el.hidden = true; nav.tip.hidden = true; }
   peerClose(); if ($("#peer")) $("#peer").hidden = true;
   if (!cur) return;
-  if (cur.sending) { input.value = ""; input.style.height = "auto"; attach.files = []; renderAttach(); $("#send").textContent = t("Send"); }      // on its way to this conversation: not in the next one's box
+  putAway();
   cur.closing = true; $("#promptCard").hidden = true; $("#promptCard").innerHTML = "";
   cur.tailWs?.close(); cur.ptyWs?.close(); cur.ro?.disconnect(); cur.term?.dispose();
   liveStop(); cur = null; $("#events").innerHTML = ""; $("#xterm").innerHTML = ""; $("#changes").innerHTML = ""; delete $("#changes").dataset.loaded; $("#jump").hidden = true;

@@ -1,7 +1,7 @@
 // Is a session in the middle of a turn? Decided from how its transcript ends (lib/phase.ts). The shapes are those of
 // real Claude Code transcripts; the "no turn" cases kept the working bubble moving after everything had ended.
 import { expect, test } from "bun:test";
-import { pendingQuestion, phaseOfLines } from "../lib/phase";
+import { lastMessageAt, pendingQuestion, phaseOfLines } from "../lib/phase";
 import { codexState } from "../lib/codex";
 
 const L = (o: unknown) => JSON.stringify(o);
@@ -60,4 +60,9 @@ test("a question waiting for its answer: the transcript still reads 'working', t
   expect(pendingQuestion("working", "active", "2026-12-24T14:38:14.597Z", t0)).toBe(false);
   expect(pendingQuestion("idle", "blocked", "2026-12-24T14:38:14.597Z", t0)).toBe(false);
   expect(pendingQuestion("working", "blocked", undefined, t0)).toBe(false);
+});
+
+test("the last message's time: not that of a recap, the end of a turn, a note or a sub-agent", () => {
+  const l = (type: string, sec: number, more = {}) => JSON.stringify({ type, timestamp: new Date(sec * 1000).toISOString(), ...more });
+  expect(lastMessageAt([l("user", 10), l("assistant", 20), l("system", 30, { subtype: "away_summary" }), l("user", 40, { isMeta: true }), l("assistant", 50, { isSidechain: true }), "{broken"])).toBe(20_000); expect(lastMessageAt([l("system", 30)])).toBe(0);
 });

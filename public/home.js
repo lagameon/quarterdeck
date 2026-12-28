@@ -6,11 +6,10 @@ export const needsYou = (last) => (String(last || "").match(/(?:^|\n)\s*\**NEEDS
 export const beforeNeed = (last) => String(last || "").replace(/(?:^|\n)\s*\**NEEDS YOU:[\s\S]*/, "").trim();
 export const plain = (s) => String(s || "").replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim();
 const at = (x) => (typeof x === "number" ? x : Date.parse(x) || 0);
-// Which question it is, for "later": the text alone does not tell two apart that read the same, and a Codex terminal has no
-// text at all. While a session waits at a menu nothing is written to its record, so the record's time stands for the question.
-// null = nothing to go by: such a row cannot be put off.
+// Which asking it is, for "later" and "handled": the time of the session's last message, not the words — the same sentence can be
+// asked again about something else, and a Codex terminal has none. (No such time: the record's own.) null = nothing to go by.
 export const activity = (s) => at(s?.activityAt ?? s?.mtime ?? s?.updatedAt);
-const placed = (s, text) => (activity(s) ? `${activity(s)}|${text || ""}` : null);
+const placed = (s, text) => { const when = at(s?.saidAt) || activity(s); return when ? `${when}|${text || ""}` : null; };
 // Claude Code writes a waiting question as "answer: Which one? (A · B)": the question is what matters here.
 const question = (s) => String(s || "").replace(/^\s*answer:\s*/i, "");
 /** What a menu asks. Its title on the screen can carry the step's header in front ("Ask · Colour Pick a colour?"): where the
@@ -65,12 +64,12 @@ export function listRows(d, h) {
     // The project's own row. While its coordinator is at work it is already dealing with an answer: an old "NEEDS YOU" no longer counts.
     const need = needsYou(c?.last), menu = c?.state === "blocked" && (!need || cj?.phase === "waiting"), asks = c && (menu || (need && c.state !== "working")), kind = asks ? "ask" : p.paused ? "paused" : "";
     const text = menu ? question(h.needsText(cj?.needs) || cj?.detail) : asks ? plain(need) : p.paused || "";
-    const r = { key: `co:${home}/${p.id}`, who: "coordinator", p, job: cj, id: c?.id, node: home, name: p.name, kids, at: at(cj?.updatedAt), menuOnly: menu, sig: menu ? text : String(c?.last || ""), about: menu ? placed(cj, text) : text }; r.aside = kind ? h.aside(r.key, r.about, cj, true) : "";
+    const r = { key: `co:${home}/${p.id}`, who: "coordinator", p, job: cj, id: c?.id, node: home, name: p.name, kids, at: at(cj?.updatedAt), menuOnly: menu, sig: menu ? text : String(c?.last || ""), about: placed(cj, text) }; r.aside = kind ? h.aside(r.key, r.about, cj, true) : "";
     if (kind && !r.aside) g.needs.push({ ...r, kind, text });
     else { const busy = c?.state === "working" || kids.some((k) => k.kind === "work"); g[busy ? "working" : "quiet"].push({ ...r, kind: busy ? "work" : "rest", text: plain(beforeNeed(c?.last)) }); }
   }
   const single = (key, st, s, r) => {
-    if (mine.has(key)) return; const aside = h.aside(key, st !== "blocked" ? "" : s?.phase === "idle" ? r.ask : placed(s, r.ask), s, st === "blocked"), row = { key, name: r.name, at: r.at, kids: [], sig: r.ask, about: st !== "blocked" ? "" : s?.phase === "idle" ? r.ask : placed(s, r.ask), aside, ...r.ref };
+    if (mine.has(key)) return; const aside = h.aside(key, st !== "blocked" ? "" : placed(s, r.ask), s, st === "blocked"), row = { key, name: r.name, at: r.at, kids: [], sig: r.ask, about: st !== "blocked" ? "" : placed(s, r.ask), aside, ...r.ref };
     if (st === "blocked" && !aside) g.needs.push({ ...row, kind: "ask", text: question(r.ask) });
     else if (st === "working" || (st === "blocked" && aside === "sent")) g.working.push({ ...row, kind: "work", text: r.text });      // just answered: it goes on
     else if (aside !== "handled" || st === "blocked") g.quiet.push({ ...row, kind: "rest", text: r.text });      // handled and at rest: it has left the list

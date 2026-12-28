@@ -94,7 +94,11 @@ describe("later is for one question", () => {
     const rev = (when: number) => about({ projects: [project("1", [thread("m", "idle"), thread("r", "done", { report: { at: when, review: { of: "m", verdict: "PROBLEMS", first: "x" } } })])] }, "th:"); expect(rev(1)).not.toBe(rev(2));
   });
   test("a question in words stays put off although the record grows by a recap", () => {
-    const words = (activityAt: number) => about({ jobs: [job("a", "blocked", 1, { needs: "Which?", phase: "idle", activityAt })] }, "job:"); expect(words(1000)).toBe(words(2000));
+    const words = (saidAt: number, activityAt: number) => about({ jobs: [job("a", "blocked", 1, { needs: "Which?", phase: "idle", activityAt, saidAt })] }, "job:"); expect(words(1000, 1000)).toBe(words(1000, 2000));
+  });
+  test("the same sentence asked again is another question, for a session and for a coordinator (reviewer's case)", () => {
+    const words = (saidAt: number) => about({ jobs: [job("a", "blocked", 1, { needs: "May I go on?", phase: "idle", saidAt })] }, "job:"); expect(words(1000)).not.toBe(words(2000));
+    const co = (saidAt: number) => about({ projects: [project("1", [], { coordinator: { id: "c-1", state: "done", last: "NEEDS YOU: go on?" } })], jobs: [job("c-1", "done", 1, { saidAt })] }, "co:"); expect(co(1000)).not.toBe(co(2000)); expect(co(1000)).toBe(co(1000));
   });
 });
 test("a menu is the same one only if everything it says is the same, in the same order (reviewer's case: options reordered)", () => {

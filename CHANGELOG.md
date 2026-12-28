@@ -17,7 +17,7 @@ Changes since 0.4.0, up to 2026-12-28.
 
 ### In a conversation
 
-- A message with files goes to the conversation it was written in, also when another one is open by the time the files are there; the page then says so. One that could not be sent waits there with its files.
+- A message with files goes to the conversation it was written in, also when another one is open by the time the files are there; the page then says so. One that could not be sent waits there with its files. A half-written message stays with its conversation when you look at another one.
 - The choice card's buttons, typed answers and *Submit* stop, and say so, when the question changes or you leave the conversation halfway.
 
 ### Sessions

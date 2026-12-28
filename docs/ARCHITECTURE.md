@@ -317,7 +317,7 @@ exactly once; `byProject` regroups the same rows; `lastReview` and `reportOf` re
 What to know before changing it:
 
 - A row's `key` (`job:`, `cx:`, `tmux:`, `co:`, `th:`) is its identity for selection, drafts and what is held back.
-- `aside` in `app.js` says whether the user has put a row out of the way: `handled` and `later` are marks on the server (`lib/marks.ts`), `sent` is local, for a row just answered. A mark `later` holds for one question or one state of the branch (`about`). Where the text cannot tell two questions apart, the time of the record or the number of the report does; a row with neither cannot be put off, and one seen at work loses its mark.
+- `aside` in `app.js` says whether the user has put a row out of the way: `handled` and `later` are marks on the server (`lib/marks.ts`), `sent` is local, for a row just answered. A mark `later` holds for one question or one state of the branch (`about`). Which asking it is, is told by the time of the session's last message (`saidAt`, `lastMessageAt`) or the number of the report, not by its words; a row with neither cannot be put off, and one seen at work loses its mark.
 - An answer is held for `HOLD` (4 s) because a key pressed in a session cannot be taken back. `flushHeld` sends it as soon as the user moves on, opens something or leaves the page. Before it goes out, what was shown (`hn.shown`) is compared with what is asked now (`askedNow`): the whole menu (`menuSig`), the text, and whether the session has gone on since. On any difference nothing is sent and the row is shown again.
 - An action never looks at what is open. A button carries its target as it was drawn (`target`, `targetOf`): project, machine, thread, session, commit; `stillThere` refuses when that has changed, and the server merges only the commit that was shown (`head` in `op: "land"`).
 - The server compares, too, at the moment it writes into the terminal (`shown` in `/api/keys` and `/api/send`, `elseAsked`, `lib/asked.ts`): the menu, how far the session's record had come, and what has just been written by somebody else. It answers 409 with `changed`. The page's own look cannot be enough: its listing is up to a second old. The choice card in a conversation uses the same (`answerKeys`): one `token` for all a card does about one question.
@@ -326,6 +326,10 @@ What to know before changing it:
 - The menu on a session's screen is asked for only for the selected row: `/api/prompt` opens a terminal client on the server.
 - The conversation under the row is a `miniChat` with `unwatched`: it must not count as being read, or the phone gets no push.
 - `newHome()` is the switch back to the previous home page, kept on the device; both draw into `#dash`.
+
+**The message box** belongs to the open conversation: text and files are put away (`putAway`) and brought back (`openDraft`) per `ctxKey`.
+A message leaves the box when Send is pressed; one that was not sent goes back into its own conversation's (`putBack`). `/api/send` presses
+no Enter while a question is on the screen: it looks before the text goes in and again before the Enter.
 
 **Coordinated projects on the page:**
 

@@ -61,3 +61,13 @@ export function pendingQuestion(phase: Phase, tempo: string | undefined, stateUp
   if (phase !== "working" || tempo !== "blocked") return false;
   const at = Date.parse(stateUpdatedAt || ""); return Number.isFinite(at) && at >= transcriptAt - 1000;
 }
+
+/** When the last message of the conversation was written (0 = none in these lines). It tells one asking from the next: the
+ *  record also grows without a message (a recap, the end of a turn), and two questions can have the same words. */
+export function lastMessageAt(lines: string[]): number {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!/"type":"(user|assistant)"/.test(lines[i])) continue;
+    try { const e = JSON.parse(lines[i]); if ((e.type === "user" || e.type === "assistant") && !e.isMeta && !e.isSidechain) return Date.parse(e.timestamp) || 0; } catch {}
+  }
+  return 0;
+}

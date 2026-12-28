@@ -9,7 +9,7 @@ import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
-import { pendingQuestion, phaseOfLines } from "./lib/phase";
+import { pendingQuestion, lastMessageAt, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { applyMarks, dropLater, type Marks } from "./lib/marks";
 import { askedElse, type Last, type Shown } from "./lib/asked";
@@ -101,6 +101,8 @@ const BIND_TS = (process.env.QUARTERDECK_BIND_TS ?? (CONFIG.bindTailscale === fa
 // the texts the server writes itself (push notifications, a few error messages). English text is the key.
 const LANG: string = ["en", "zh"].includes(CONFIG.lang) ? CONFIG.lang : "en";
 const ZH: Record<string, string> = {
+  "not sent: it is waiting at a question — answer that first": "没有发出：它正停在一个问题上，请先回答那个问题",
+  "not sent: it began to ask something just then. The text may still be in the session's input box — look there first": "没有发出：它刚好开始问问题。文字可能还留在那个会话的输入框里，请先去看一下",
   "{branch} has changed since it was shown (now {now}). Nothing was merged: look at it again.": "{branch} 在显示之后又变了（现在是 {now}）。没有合并，请再看一下。",
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
@@ -284,7 +286,7 @@ type Job = {
   kind: "job"; id: string; sessionId: string; name: string; state: string; tempo: string;
   detail: string; needs: unknown; output: unknown; intent: string; cwd: string;
   createdAt: string; updatedAt: string; pid?: number; profile: string;
-  phase?: "working" | "idle" | "waiting"; activityAt?: number;
+  phase?: "working" | "idle" | "waiting"; activityAt?: number; saidAt?: number;   // the record last written · its last message
   use?: { d: number; w: number };                               // tokens used today and in the last 7 days
   wt?: { path: string; branch: string; origin: string };       // the git worktree a session works in, and the folder it came from
   ctx?: { used: number; limit?: number; compactions?: number }; // how full its context is; where it compacted last time; how often it has
@@ -293,7 +295,7 @@ type Job = {
 // state.json lags in both directions (seen: "working" 80 s after the turn ended; "blocked" while Claude was
 // already answering the user's reply). The transcript is the truth: its last main-chain entry says whether
 // a turn is in progress. Cached per file by mtime, so polling stays cheap.
-const phaseCache = new Map<string, { mtime: number; phase: "working" | "idle" | "waiting"; soft?: boolean; used?: number; pre?: number }>();
+const phaseCache = new Map<string, { mtime: number; phase: "working" | "idle" | "waiting"; soft?: boolean; used?: number; pre?: number; said?: number }>();
 // How often a session has compacted, and how full it was the last time: counted over the whole transcript (they are
 // large — a search program does it, off the server's thread), refreshed now and then.
 const compCache = new Map<string, { at: number; count: number; pre: number; busy?: boolean }>();
@@ -308,17 +310,17 @@ function compactionsOf(file: string): { count: number; pre: number } | null {
   }
   return c && c.at ? { count: c.count, pre: c.pre } : null;
 }
-function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; at: number; used?: number; pre?: number } | null {
+function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; at: number; used?: number; pre?: number; said?: number } | null {
   let st; try { st = statSync(file); } catch { return null; }
   const ck = sidechain ? file + "#side" : file;
   let c2 = phaseCache.get(ck);
-  if (!c2 || c2.mtime !== st.mtimeMs) { const tail = readTail(file, 1_500_000), lines = tail.split("\n"); c2 = { mtime: st.mtimeMs, ...phaseOfLines(lines, sidechain), ...(sidechain ? {} : { used: usageOfLines(lines)?.used, pre: lastCompaction(tail)?.pre }) }; phaseCache.set(ck, c2); }
+  if (!c2 || c2.mtime !== st.mtimeMs) { const tail = readTail(file, 1_500_000), lines = tail.split("\n"); c2 = { mtime: st.mtimeMs, ...phaseOfLines(lines, sidechain), ...(sidechain ? {} : { said: lastMessageAt(lines), used: usageOfLines(lines)?.used, pre: lastCompaction(tail)?.pre }) }; phaseCache.set(ck, c2); }
   let phase = c2.phase;
   // Weak evidence (a compaction summary at the end) counts only while the file is still being written.
   if (phase === "working" && c2.soft && Date.now() - st.mtimeMs > 90_000) phase = "idle";
   // A crashed/abandoned turn must not look busy forever: no writes for 20 min and not active → idle.
   if (phase === "working" && Date.now() - st.mtimeMs > 20 * 60_000 && tempo !== "active") phase = "idle";
-  return { phase, at: st.mtimeMs, used: c2.used, pre: c2.pre };
+  return { phase, at: st.mtimeMs, used: c2.used, pre: c2.pre, said: c2.said };
 }
 // `claude agents` only adds process ids, so it is refreshed in the background and never holds up a listing.
 const agentsCache = swr(15_000, async () => {
@@ -363,7 +365,7 @@ function scanJobs(): Job[] {
       ...(s.worktreePath && s.worktreeBranch ? { wt: { path: String(s.worktreePath), branch: String(s.worktreeBranch), origin: String(s.originCwd || s.cwd || "") } } : {}),
     });
     const job = out[out.length - 1]; const tf = job.sessionId ? findSessionFile(job.sessionId) : null;
-    const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; }
+    const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; if (ph.said) job.saidAt = ph.said; }
     { const u = job.sessionId ? usageMap().get(job.sessionId) : null; if (u) job.use = u; }   // tokens today and in the last 7 days (stats cache, a few minutes old)
     if (ph?.used && tf) { const cm = compactionsOf(tf); const limit = ctxLimit(ph.used, ph.pre || cm?.pre); job.ctx = { used: ph.used, ...(limit ? { limit } : {}), ...(cm ? { compactions: cm.count } : {}) }; }
   }
@@ -992,11 +994,17 @@ async function actSend(body: any) {
   agentCleared(key);
   await p.ready;
   const no = await elseAsked(key, p, body.shown); if (no) return no;
+  // An Enter into a question would answer it. Looked at before the text goes in, and again right before the Enter.
+  const asks = () => { const l = p.lines(); return !!parseMenu(l) && inputBox(l) === null; };
+  if (asks()) return json({ error: tr("not sent: it is waiting at a question — answer that first") }, 409);
   wrote(p, body);
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
   let stuck = false, retries = 0;
   if (body.enter !== false) {
-    await Bun.sleep(text ? 250 : 0); p.write("\r");
+    await Bun.sleep(text ? 250 : 0);
+    // Not cleared: what a key does in a question that has just come up is not known.
+    if (asks()) { console.log(`[send] ${key}: a question came up, Enter not pressed`); return json({ error: tr("not sent: it began to ask something just then. The text may still be in the session's input box — look there first") }, 409); }
+    p.write("\r");
     // Claude Code sometimes swallows an Enter that comes right after a paste: the text then sits in its input box,
     // unsent, while the page says "sent". Look at the box; while the text is still there, press Enter again.
     // (Only then — an Enter into anything else could answer a question that has just appeared.)

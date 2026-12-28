@@ -39,7 +39,7 @@ beforeAll(async () => {
   if (!canListen) return;
   for (const d of [conf, join(H, ".claude/jobs/aaaa1111"), join(H, ".claude/projects/p")]) mkdirSync(d, { recursive: true });
   writeFileSync(join(H, ".claude/jobs/aaaa1111/state.json"), JSON.stringify({ sessionId: SID, name: "demo", state: "blocked", tempo: "blocked", cwd: H, originCwd: H })); writeFileSync(rec, line("user", Date.now() - 60_000) + "\n"); const t = (Date.now() - 50_000) / 1000; utimesSync(rec, t, t); draw("Red", "Blue");
-  writeFileSync(join(T, "claude"), `#!${process.execPath}\nif (process.argv[2] !== "attach") { console.log("[]"); process.exit(0); }\nconst fs = require("node:fs"); process.stdin.setRawMode(true); process.stdin.on("data", (d) => fs.appendFileSync(${JSON.stringify(join(T, "typed"))}, d)); setInterval(() => process.stdout.write("\\x1b[H\\x1b[2J" + fs.readFileSync(${JSON.stringify(screen)}, "utf8")), 80);\n`); chmodSync(join(T, "claude"), 0o755);
+  writeFileSync(join(T, "claude"), `#!${process.execPath}\nif (process.argv[2] !== "attach") { console.log("[]"); process.exit(0); }\nconst fs = require("node:fs"); process.stdin.setRawMode(true); process.stdin.on("data", (d) => { fs.appendFileSync(${JSON.stringify(join(T, "typed"))}, d); if (String(d).includes("ask me")) setTimeout(() => fs.writeFileSync(${JSON.stringify(screen)}, fs.readFileSync(${JSON.stringify(join(T, "menu"))})), 60); }); setInterval(() => process.stdout.write("\\x1b[H\\x1b[2J" + fs.readFileSync(${JSON.stringify(screen)}, "utf8")), 80);\n`); chmodSync(join(T, "claude"), 0o755);
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
   writeFileSync(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(T, "claude") }));
   const log = Bun.file(join(T, "log")); server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { PATH: process.env.PATH || "", HOME: H, TMUX_TMPDIR: T, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf }, stdout: log, stderr: log });
@@ -58,6 +58,13 @@ portTest("the server writes an answer only while its question stands; one answer
   said(Date.now() + 1000); expect((await keys({ ...b, token: "A" }, "1")).status).toBe(409); const c = await seen(); expect((await keys({ ...c, token: "C" }, "2")).status).toBe(200); await until(() => typed().length >= 3); expect(typed()).toBe("xz2");
   // without saying what it is for, a key is a key
   expect((await post("/api/keys", { target, data: "q" })).status).toBe(200);
+}, 30_000);
+portTest("no Enter into a question: not when one is there, and not when it comes up between the text and the Enter (reviewer's case)", async () => {
+  const target = "job:aaaa1111", rule = "─".repeat(60), before = typed(), send = (text: string) => post("/api/send", { target, text }), menuUp = async () => !!(await post("/api/prompt", { target })).d.menu;
+  draw("Red", "Blue"); await until(menuUp); const a = await send("hello"); expect(a.status).toBe(409); expect(a.d.error).toContain("waiting at a question"); expect(typed()).toBe(before);
+  writeFileSync(join(T, "menu"), readFileSync(screen)); writeFileSync(screen, `working\r\n${rule}\r\n❯ \r\n${rule}\r\n`); await until(async () => !(await menuUp()));
+  const b = await send("ask me"); expect(b.status).toBe(409); expect(b.d.error).toContain("input box"); await Bun.sleep(300); expect(typed().slice(before.length)).toBe("\x1b[200~ask me\x1b[201~");      // the text, and no Enter
+  writeFileSync(screen, `working\r\n${rule}\r\n❯ \r\n${rule}\r\n`); await until(async () => !(await menuUp())); expect((await send("fine")).d.ok).toBe(true); expect(typed().endsWith("fine\x1b[201~\r")).toBe(true); draw("Red", "Blue");
 }, 30_000);
 portTest("put off or dealt with ends when the session is seen at work, with no page open", async () => {
   const later = () => JSON.parse(readFileSync(join(conf, "marks.json"), "utf8")).later;

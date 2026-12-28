@@ -69,13 +69,13 @@ def desktop(b):
     for pg, k in ((A, PAY), (B, IMPORT), (C, SYN), (D, PAY)): row(pg, k).click()
     pause(D, 900)
     ok("the conversation is shown under the question", A.locator("#paneChat .mc.assistant").count() > 0 and A.evaluate("document.querySelector('#paneChat').offsetHeight") > 150)
-    A.keyboard.press("2"); pause(A, 150); ok("a digit answers; the row leaves and the next is selected", "5 need you" in head(A) and sel(A) == API); ok("nothing is sent yet", not sent(A, "/api/keys"))
+    A.keyboard.press("2"); pause(A, 150); ok("a digit answers; the row leaves and the next is selected", "5 need you" in head(A) and sel(A) == API); ok("nothing is sent yet", not sent(A, "/api/keys")); bar = A.inner_text("#undoBar"); ok("…and the page does not say so", "Sending in a moment: Raise to 5" in bar and "Sent" not in A.inner_text("#toasts") and "sending your answer" in row(A, PAY).inner_text())
     A.keyboard.press("z"); pause(A, 150); ok("Z: it is back", sel(A) == PAY and "6 need you" in head(A))
     D.keyboard.press("1"); t0 = time.time()                                               # left alone: goes out after the four seconds
     C.st["prompts"]["job:5e010002"] = {**F.ASK_SYN, "title": "Another question"}; C.keyboard.press("1"); C.keyboard.press("j"); pause(C, 500); ok("a question that changed meanwhile is not answered", not sent(C, "/api/keys")); ok("…and its row is back", "6 need you" in head(C))
     ta = B.locator(".dreply textarea"); ta.fill("Leave them out"); pause(B, 1600)
     ok("four seconds: not before", time.time() - t0 < 3.8 and not sent(D, "/api/keys"))
-    pause(D, max(0, int((4.6 - (time.time() - t0)) * 1000))); ok("…but then", sent(D, "/api/keys") == [{"target": "job:a41c07e2", "data": "1"}]); ok("an answer taken back is never sent", not sent(A, "/api/keys"))
+    pause(D, max(0, int((4.6 - (time.time() - t0)) * 1000))); ok("…but then", sent(D, "/api/keys") == [{"target": "job:a41c07e2", "data": "1"}]); ok("now it is called sent", "Sent to payments webhook retries" in D.inner_text("#toasts")); ok("an answer taken back is never sent", not sent(A, "/api/keys"))
     ok("a half-typed reply outlives the refreshes", ta.input_value() == "Leave them out")
     B.st["prompts"]["job:1a9047c3"] = {**F.MENU, "multiSelect": True}; ta.press("Enter"); B.keyboard.press("j"); pause(B, 600); ok("a reply is not pasted into a menu that has come up", not sent(B, "/api/send"))
     row(B, IMPORT).click(); pause(B, 500); ok("a menu that cannot be shown here is answered in the conversation", B.locator(".dnote a").count() == 1 and B.locator(".dopts, .dreply").count() == 0)
@@ -126,7 +126,7 @@ def reviewed(b):
     H.st["chats"] = {**F.HOME_CHATS, "1a9047c3": [F.ev("assistant", 991, 30, text="The dry run is clean.")]}; job(H, "1a9047c3")["activityAt"] += 1000                                                                              # the record grew, but nothing new was said
     for pg in (B, C, D, E, G, H): pg.keyboard.press("j")
     pause(H, 1200)
-    ok("options in another order: not sent", not sent(B, "/api/keys")); ok("…the new question is shown, and said to be new", sel(B) == PAY and B.locator(".dopts button").first.inner_text().split("\n")[1] == "Raise to 5" and "not sent" in B.inner_text("#toasts"))
+    ok("options in another order: not sent", not sent(B, "/api/keys")); ok("…the new question is shown, and said to be new", sel(B) == PAY and B.locator(".dopts button").first.inner_text().split("\n")[1] == "Raise to 5" and "not sent" in B.inner_text("#toasts") and "Sent to" not in B.inner_text("#toasts"))
     ok("the same menu a second time: not sent", not sent(C, "/api/keys")); ok("another question in words: not sent", not sent(D, "/api/send") and "delete the old customers" in D.inner_text(".dq")); ok("…the text is still there", D.locator(".dreply textarea").input_value() == "72")
     ok("another NEEDS YOU: not sent", not sent(E, "/api/send") and "drop the cache" in E.inner_text(".dq")); ok("the same words in a new message: not sent", not sent(G, "/api/send")); ok("the same question, only a longer record: sent", len(sent(H, "/api/send")) == 1)
     E.locator(".dreply textarea").fill("72"); E.click(".dreply button"); proj(E, "5e1ec7")["coordinator"]["last"] = "All settled, thank you."; pause(E, 5200); n = len(sent(E, "/api/send"))
@@ -164,6 +164,7 @@ def leaving(b):
     print("handled is for what was shown")
     row(E, PAY).click(); pause(E, 500); j = job(E, "a41c07e2"); j["activityAt"] += 1000; j["needs"] = "And may I delete the queue?"; E.keyboard.press("e"); pause(E, 4500); ok("a question that came just before E is still there", PAY in keys(E)[:6] and "delete the queue" in row(E, PAY).inner_text())
     row(E, IMPORT).click(); E.keyboard.press("e"); pause(E, 4500); ok("…the one that was shown is gone", IMPORT not in keys(E)[:6] and "5 need you" in head(E))
+    c = job(E, "c0de0001"); c["saidAt"] = c["activityAt"]; pause(E, 4300); row(E, REL).click(); E.keyboard.press("e"); pause(E, 600); gone = REL not in keys(E)[:6]; c["saidAt"] = c["activityAt"] = c["activityAt"] + 1000; pause(E, 4300); ok("the same sentence asked again, never seen at work in between, is there", gone and REL in keys(E)[:6])
     K = "job:/c0ffee12"; row(I, K).click(); pause(I, 300); job(I, "c0ffee12")["activityAt"] += 60_000; I.keyboard.press("e"); pause(I, 700); ok("a session at rest that has gone on since is not marked", not sent(I, "/api/marks") and sel(I) == K and "gone on since" in I.inner_text("#toasts"))
     pause(I, 4300); I.keyboard.press("e"); pause(I, 500); ok("…then it is", sent(I, "/api/marks")[-1]["items"] == [{"key": ":c0ffee12", "handled": True}])
     pause(D, max(0, int((11.5 - (time.time() - closed)) * 1000))); row(D, IMPORT).click(); pause(D, 700)
@@ -187,9 +188,17 @@ def conversation(b):
         pg.route("**/api/upload**", h); pg.set_input_files("#file", file); pg.fill("#input", "look at this"); pg.click("#send"); pause(pg, 400)
     done = lambda pg, status=200: ups[pg][0].fulfill(status=status, content_type="application/json", body='{"path": "/x/a.txt", "inProject": true}' if status == 200 else '{"error": "disk full"}')
     upload(A); A.evaluate(went % OTHER); pause(A, 300); ok("its text and files are not left in the next conversation's box", A.input_value("#input") == "" and A.is_hidden("#attachRow")); A.fill("#input", "something else"); done(A); pause(A, 500)
-    ok("a message with files goes where it was written", [x["target"] for x in sent(A, "/api/send")] == ["job:1a9047c3"] and "a.txt" in sent(A, "/api/send")[0]["text"]); ok("…and that is said", "Sent to customer import" in A.inner_text("#toasts")); ok("what was typed meanwhile stays", A.input_value("#input") == "something else")
+    ok("…and the request says there was no question on the screen", (A.shown or {}).get("menu") == ""); ok("a message with files goes where it was written", [x["target"] for x in sent(A, "/api/send")] == ["job:1a9047c3"] and "a.txt" in sent(A, "/api/send")[0]["text"]); ok("…and that is said", "Sent to customer import" in A.inner_text("#toasts")); ok("what was typed meanwhile stays", A.input_value("#input") == "something else")
     upload(B); B.evaluate(went % OTHER); pause(B, 300); done(B, 500); pause(B, 400); ok("not sent: said, and nothing went to the other one", not sent(B, "/api/send") and "was not sent" in B.inner_text("#toasts")); B.evaluate(went % "#/job/1a9047c3"); pause(B, 400); ok("…text and files wait there", B.input_value("#input") == "look at this" and "a.txt" in B.inner_text("#attachRow"))
     upload(C); C.st["prompts"]["job:1a9047c3"] = one; done(C); pause(C, 600); ok("a question came up during the upload: not pasted into it", not sent(C, "/api/send") and C.input_value("#input") == "look at this")
+    # the reviewer's cases: J writes the next message while files are on their way, looks elsewhere and comes back; L waits for the failure, then writes to another one
+    J, L = open_page(b, 1180, 820), open_page(b, 1180, 820); X = "#/job/1a9047c3"; other = {**file, "name": "b.txt"}
+    for pg in (J, L): pg.goto(S.BASE + "/" + X)
+    pause(L, 1500); upload(J); J.fill("#input", "the next one"); J.set_input_files("#file", other); pause(J, 200); J.evaluate(went % OTHER); pause(J, 300); empty = J.input_value("#input") == "" and J.is_hidden("#attachRow"); J.evaluate(went % X); pause(J, 300)
+    draft = lambda pg: (pg.input_value("#input"), "a.txt" in pg.inner_text("#attachRow"), "b.txt" in pg.inner_text("#attachRow")); ok("a draft written during an upload survives a look elsewhere", empty and draft(J) == ("the next one", False, True))
+    done(J); pause(J, 500); ok("…and the upload's end", draft(J) == ("the next one", False, True) and len(sent(J, "/api/send")) == 1 and sent(J, "/api/send")[0]["text"].startswith("look at this"))
+    upload(L); done(L, 500); pause(L, 400); back = draft(L); L.evaluate(went % OTHER); pause(L, 300); clean = draft(L); L.fill("#input", "for the other one"); L.click("#send"); pause(L, 400)
+    ok("a failed message's files go back into its own box", back == ("look at this", True, False)); ok("…and not out with a message to another conversation", clean == ("", False, False) and sent(L, "/api/send") == [{"target": "job:7be2190d", "text": "for the other one"}] and len(ups[L]) == 1)
     # the choice card's buttons
     ok("(the cards are there)", all(pg.locator("#promptCard .pc-opt").count() == 4 for pg in (D, E, G, H, I)))
     m = copy.deepcopy(one); m["options"][0]["label"], m["options"][1]["label"] = m["options"][1]["label"], m["options"][0]["label"]; D.st["prompts"]["job:a41c07e2"] = m; D.locator('#promptCard button.pc-opt[data-n="1"]').click(); pause(D, 400)
@@ -205,7 +214,7 @@ def conversation(b):
         if body["data"].isdigit(): m2 = copy.deepcopy(I.st["prompts"]["job:a41c07e2"]); o = m2["options"][int(body["data"]) - 1]; o["checked"] = not o["checked"]; I.st["prompts"]["job:a41c07e2"] = m2
     I.after = tick; I.locator('#promptCard .pc-opt[data-n="1"]').click(); pause(I, 700); ok("(ticked)", "☑" in I.locator('#promptCard .pc-opt[data-n="1"]').inner_text()); I.locator('#promptCard .pc-opt[data-n="3"]').click(); pause(I, 700)
     I.click("#promptCard [data-submit]"); pause(I, 900); ok("two ticks and Submit belong together", [x["data"] for x in sent(I, "/api/keys")] == ["1", "3", "\t", "\r"] and not I.refused)
-    return [A, B, C, D, E, G, H, I]
+    return [A, B, C, D, E, G, H, I, J, L]
 
 def phone(b):
     print("phone"); P = open_page(b, 390, 844); Z = open_page(b, 390, 844, lang="zh"); pause(Z, 1500)
