@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { portTest } from "./port";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-pjc-test-"))), H = join(T, "home"), tmp = join(T, "tmp"), bin = join(T, "bin"), JOBS = join(H, ".claude/jobs"), RECORDS = join(H, ".codex/sessions"), day = join(RECORDS, ...new Date().toLocaleDateString("sv").split("-"));
-const folders = ["killed", "names", "foreign", "recorded", "commits", "dirty", "later"].map((n) => join(H, n)), GIT = Bun.which("git")!;
+const folders = ["killed", "names", "foreign", "recorded", "commits", "dirty", "later", "reused"].map((n) => join(H, n)), GIT = Bun.which("git")!;
 const env = { PATH: `${bin}:${process.env.PATH || ""}`, HOME: H, TMPDIR: tmp, TMUX_TMPDIR: T, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const check = (dir: string) => Bun.spawn([process.execPath, join(import.meta.dir, "..", "scripts", "pjcheck.ts"), "--cwd", dir, "--no-codex"], { env, stdout: "pipe", stderr: "pipe" });
 /** Run it on a folder with a manifest: it cleans up, and refuses to go on when something is left. */
@@ -65,16 +65,21 @@ test("a name that fits two sessions, or none, is reported and nothing is removed
   expect(calls("claude").filter((c) => /dddd/.test(c))).toEqual([]); expect(existsSync(join(JOBS, "dddd4444"))).toBe(true);
 });
 
-test("a manifest entry counts only inside the folder, and only for the very thing it was written for", async () => {
-  const D = folders[2], out = put(join(H, "outside.txt"), "x"), linked = put(join(H, "linked/x.txt"), "x"), dir = join(H, "empty"), folder = join(H, "qd-pjcheck-mine"); mkdirSync(dir); put(join(folder, "x"), "x"); put(join(folder, "projects.json"), JSON.stringify({ projects: [{ threads: [{ name: "t", id: "eeee2222" }] }] })); job("eeee2222", "somebody's", D);   // a folder without the run's mark: neither removed nor believed
-  symlinkSync(join(H, "linked"), join(D, "link"));
-  job("eeee1111", "somebody's", D);                                                             // the id is in use again, by a session made at another time
+test("a path in the manifest counts only below the folder: no \"..\", no absolute one, none through a link; folders only when empty, the temp folder only with the run's mark", async () => {
+  const D = folders[2], out = put(join(H, "outside.txt"), "x"), abs = put(join(H, "absolute.txt"), "x"), linked = put(join(H, "linked/x.txt"), "x"), dir = join(H, "empty"), full = put(join(D, "full/mine.txt"), "x"), folder = join(H, "qd-pjcheck-mine"); mkdirSync(dir); symlinkSync(join(H, "linked"), join(D, "link"));
+  const own = put(join(D, "own.txt"), "ours");
+  put(join(folder, "x"), "x"); put(join(folder, "projects.json"), JSON.stringify({ projects: [{ threads: [{ name: "t", id: "eeee2222" }] }] })); job("eeee2222", "somebody's", D);   // without the mark: neither removed nor believed
+  manifest(D, { files: ["../outside.txt", abs, "link/x.txt", "own.txt"].map((path) => ({ path, text: null })), dirs: ["../empty", "full"], temp: folder });
+  const err = await recover(D); for (const f of ["../outside.txt", abs, "link/x.txt"]) expect(err).toContain(`manifest entry ${f}: not a path in the folder`); expect(err).toContain("left behind, remove by hand: ");
+  for (const f of [out, abs, linked, dir, full, join(folder, "x"), join(JOBS, "eeee2222")]) expect(`${f} ${existsSync(f)}`).toBe(`${f} true`);
+  expect(existsSync(own)).toBe(false);                                                         // it did get as far as removing files
+});
+test("a session, a process, a terminal and a record count only while they are the very ones that were recorded", async () => {
+  const D = folders[7]; job("eeee1111", "somebody's", D);                                      // the id is in use again, by a session made at another time
   const other = Bun.spawn(["sleep", "30"]); procs.push(other.pid); const elsewhere = put(join(H, `rollout-${uuid(8)}.jsonl`), JSON.stringify({ type: "session_meta", payload: { id: uuid(8) } }));
-  manifest(D, { files: ["../outside.txt", out, "link/x.txt", "a/../../outside.txt"].map((path) => ({ path, text: null })), dirs: ["../empty"], trees: [{ path: "../empty", branch: "x", tip: "" }], temp: folder, server: { pid: other.pid, born: "Mon Dec 28 10:00:00 2026 bun server.ts" },
-    sessions: [{ id: "eeee1111", created: "2026-12-01T00:00:00.000Z" }], tmux: [{ name: "cx-bbbb", id: "$2", created: "200", record: uuid(8) }], codex: [{ id: uuid(8), path: elsewhere }] });
-  const err = await recover(D); expect(err).toContain("not a path in the folder"); expect(err).toContain("left behind, remove by hand: ");
-  for (const f of [out, linked, dir, join(folder, "x"), elsewhere, join(JOBS, "eeee1111"), join(JOBS, "eeee2222")]) expect(`${f} ${existsSync(f)}`).toBe(`${f} true`);
-  expect(alive(other.pid)).toBe(true); expect(calls("claude").filter((c) => c.includes("eeee"))).toEqual([]); expect(calls("tmux").filter((c) => c.startsWith("kill") && c.includes("$2"))).toEqual([]);
+  manifest(D, { server: { pid: other.pid, born: "Mon Dec 28 10:00:00 2026 bun server.ts" }, sessions: [{ id: "eeee1111", created: "2026-12-01T00:00:00.000Z" }], tmux: [{ name: "cx-bbbb", id: "$2", created: "200", record: uuid(8) }], codex: [{ id: uuid(8), path: elsewhere }] });
+  await recover(D); expect([existsSync(elsewhere), existsSync(join(JOBS, "eeee1111")), alive(other.pid)]).toEqual([true, true, true]);
+  expect(calls("claude").filter((c) => c.includes("eeee"))).toEqual([]); expect(calls("tmux").filter((c) => c.startsWith("kill") && c.includes("$2"))).toEqual([]);
 });
 
 test("what was recorded is removed; what cannot be is reported, and the manifest stays for the next run", async () => {
