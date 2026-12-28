@@ -21,7 +21,15 @@ test("classic is the default: only a stored \"soft\" sets the attribute, before 
   expect(run("soft")).toBe("soft"); for (const x of [null, "classic", "", "Soft", "apple"]) expect(run(x)).toBeUndefined();
   expect((read("public/sw.js").match(/look-soft\\\.css/g) || []).length).toBe(2);
 });
-test("the classic colours: no variable is set anew, and a written-out colour is one of style.css (one hover fill apart)", () => {
+test("the classic colours: no variable is set anew, and a written-out colour is one of style.css (but for the red ground, its outline and one hover fill)", () => {
   const own = css.replace(/'[^']*'/g, ""), classic = read("public/style.css"); expect(own).not.toMatch(/--[\w-]+\s*:/);
-  const used = [...new Set(own.match(/#[0-9a-f]{6}\b/g))]; expect(used.length).toBeGreaterThan(3); expect(used.filter((c) => !classic.includes(c))).toEqual(["#262b36"]);
+  const used = [...new Set(own.match(/#[0-9a-f]{6}\b/g))]; expect(used.length).toBeGreaterThan(3); expect(used.filter((c) => !classic.includes(c))).toEqual(["#2b1518", "#6e3237", "#262b36"]);
+});
+test("text on the amber and the red ground, also of the selected row: 4.5:1", () => {
+  const lum = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const on = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); }, v = (n: string) => new RegExp(`--${n}: (#[0-9a-f]{6})`).exec(read("public/style.css"))![1];
+  const ground = (tone: string, sel = "") => new RegExp(`${sel.replace(".", "\\.")}\\[data-tone="${tone}"\\] \\{ background: (#[0-9a-f]{6})`).exec(css)![1], red = /\.look-word\.problem \{ color: (#[0-9a-f]{6})/.exec(css)![1], chip = /look-problem \{ background: (#[0-9a-f]{6})/.exec(css)![1];
+  const second = /:is\(\.d, \.n i\) \{ color: (#[0-9a-f]{6})/.exec(css)![1];
+  const pairs: [string, number][] = [["needs", v("warn")], ["problem", red]].flatMap(([tone, word]) => ["", ".si.on"].flatMap((sel) => [["text", v("text")], ["dim", sel ? second : v("dim")], ["word", word]].map(([n, c]): [string, number] => [`${n} on ${tone}${sel}`, on(c, ground(tone, sel))])));
+  pairs.push(["the red tag", on(red, chip)]); expect(pairs.length).toBe(13); expect(pairs.filter(([n, c]) => c < 4.5)).toEqual([]);
 });

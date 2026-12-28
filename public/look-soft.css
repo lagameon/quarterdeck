@@ -1,6 +1,7 @@
-/* The "Soft" look: the classic colours in rounder shapes with more air, and a state as the ground of a card — switched on per device (localStorage
+/* The "Soft" look: the classic colours in rounder shapes with more air, and a state as the ground of the card (it wants
+   something of the user) or as a dot (all others) — switched on per device (localStorage
    "look", <html data-look="soft">). Every selector starts from [data-look="soft"] (test/look.test.ts), so the classic look cannot be touched from
-   here. No colour of its own: only the variables of style.css and the ones it writes out for tags and the selected row.
+   here. Its colours are those of style.css, but for the red ground of a problem and one hover fill.
    To remove it: delete this file, its <link> and the line before it in index.html, its name in sw.js, and look() / lookLinks() / the day in app.js. */
 
 /* ── capsules: tags and buttons ── */
@@ -15,10 +16,29 @@
 [data-look="soft"] #side summary .hn.ag.claude { background: #1d3150; }      /* "2 ▶": how many work, not the agent */
 [data-look="soft"] #side summary .hn.ag.codex { background: #183324; }       /* "1 ↑": how many are ready to merge */
 
-/* ── a state is the ground of the whole card, not a line at its left edge: amber = needs you, blue = working ── */
+/* ── states ── (which one: home.js, "What the Soft look shows of a state")
+   The whole card is coloured only when the user has to act: amber = needs you, red = a problem. Everything else is a small dot before the name on a
+   neutral card: blue = working, green = finished or ready to merge; quiet has none. The four mean nothing else, and each comes with a word or a glyph. */
 [data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .pjc, #dash .card) { border: 1px solid var(--line); }
-[data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .pjc, #dash .card).blocked { background: #241f12; border-color: #5a4a22; }
-[data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .pjc, #dash .card).working { background: #1a2336; border-color: #2c3b5a; }
+[data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .pjc, #dash .card)[data-tone="needs"] { background: #241f12; border-color: #5a4a22; }
+[data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .pjc, #dash .card)[data-tone="problem"] { background: #2b1518; border-color: #6e3237; }
+[data-look="soft"] .look-dot { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+[data-look="soft"] .look-dot.work { background: var(--accent2); animation: af-pulse2 1.8s ease-in-out infinite; }
+[data-look="soft"] .look-mark { flex: none; margin-left: 4px; font-size: 10px; font-weight: 400; color: var(--dim); }
+[data-look="soft"] #sideList .look-mark { margin: 0 auto 0 -2px; }
+[data-look="soft"] #sideList .si .n:has(.look-mark) b { flex: 0 1 auto; }
+[data-look="soft"] .look-word { color: var(--warn); }
+[data-look="soft"] .look-word.problem { color: #f1a7ab; }
+[data-look="soft"] .look-chip { white-space: nowrap; }
+[data-look="soft"] #dash .card .l1:has(> .look-mark) .name { flex: 0 1 auto; }
+[data-look="soft"] #dash .card .l1 > .look-mark { margin: 0 auto 0 -2px; }
+[data-look="soft"] .chip.look-problem { background: #3a1719; color: #f1a7ab; }
+[data-look="soft"] #dash .pjcard-th.rest i { display: none; }
+[data-look="soft"] #dash .pjcard-th[data-tone="problem"] i { background: var(--bad); }
+[data-look="soft"] #dash .pjcard .look-mark { margin-left: 0; }
+[data-look="soft"] #dash .pjcard-top > .look-mark { margin-right: auto; }
+[data-look="soft"] #dash .pjcard-top:has(> .look-mark) .pjcard-name { margin-right: 0; }
+@media (prefers-reduced-motion: reduce) { [data-look="soft"] .look-dot.work { animation: none; } }
 
 /* ── sidebar: every session a small card ── */
 [data-look="soft"] #sideFilter { margin: 10px 10px 4px; border-radius: 999px; padding: 7px 14px; }
@@ -29,9 +49,11 @@
 [data-look="soft"] #sideList .si .n b { font-size: 13.5px; }
 [data-look="soft"] #sideList .si .d { font-size: 12px; margin-top: 1px; }
 [data-look="soft"] #sideList .si .d:empty { display: none; }
-/* selected: the blue ground and a blue outline; one that needs you keeps its amber */
+/* selected: the blue ground and a blue outline; one that needs you stays amber, one with a problem red */
 [data-look="soft"] #sideList .si.on { background: #22304a; border-color: var(--accent2); }
-[data-look="soft"] #sideList .si.on.blocked { background: #3d3118; }
+[data-look="soft"] #sideList .si.on[data-tone="needs"] { background: #3d3118; }
+[data-look="soft"] #sideList .si.on[data-tone="problem"] { background: #3a1719; }
+[data-look="soft"] #sideList .si.on:is([data-tone="needs"], [data-tone="problem"]) :is(.d, .n i) { color: #b9c0ce; }
 [data-look="soft"] #sideList .sgrp { margin-bottom: 6px; }
 [data-look="soft"] #sideList .sgrp > summary { min-height: 34px; padding: 6px; border-radius: 10px; font-size: 13.5px; }
 
@@ -60,10 +82,10 @@
 [data-look="soft"] #dash .actm-map.picked .actm-row:not(.sel) .actm-cells { opacity: .5; }
 [data-look="soft"] #dash .actm-back { border: 0; background: none; padding: 0; margin-left: 8px; font-size: 12px; color: var(--accent2); }
 @media (hover: hover) {
-  [data-look="soft"] #sideList .si:not(.on, .blocked, .working):hover, [data-look="soft"] #sideList .sgrp > summary:hover { background: #262b36; }
+  [data-look="soft"] #sideList .si:not(.on, [data-tone="needs"], [data-tone="problem"]):hover, [data-look="soft"] #sideList .sgrp > summary:hover { background: #262b36; }
   [data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .pjc, #dash .card):not(.on):hover { border-color: #47526b; }
-  [data-look="soft"] #dash .pjcard.blocked:hover { background: #241f12; }
-  [data-look="soft"] #dash .pjcard.working:hover { background: #1a2336; }
+  [data-look="soft"] #dash .pjcard[data-tone="needs"]:hover { background: #241f12; }
+  [data-look="soft"] #dash .pjcard[data-tone="problem"]:hover { background: #2b1518; }
   [data-look="soft"] #dash .actm-row[data-day]:hover .actm-day { color: var(--text); }
   [data-look="soft"] #dash .actm-map.picked .actm-row:not(.sel):hover .actm-cells { opacity: .8; }
 }

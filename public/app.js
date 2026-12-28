@@ -6,7 +6,7 @@ import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
-import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, reportOf } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, projectTone, reportOf, sessionTone, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -123,6 +123,18 @@ const isDashView = (v) => isHome(v) || !!plug.pages[v];
 // The one-list home page is opt-in for now ("Try the new home page" at the bottom of the old one): its owner found it confusing on first
 // use, and it stays behind the switch until that is sorted out. Devices that never chose get the old page.
 const newHome = () => store.get("home") === "new";
+// The Soft look's signs of a state (home.js decides which): a fill for the whole card, or a dot before the name — each with a word or a glyph. In the
+// classic look every one of these is "", and the page is written exactly as before.
+const soft = () => look() === "soft", toneAttr = (m) => (m ? ` data-tone="${m.tone}"` : ""), filled = (m) => m?.tone === "needs" || m?.tone === "problem";
+const toneDot = (m) => (m && !filled(m) ? `<span class="look-dot ${m.tone}"></span>` : ""), toneMark = (m) => (m && !filled(m) ? `<span class="look-mark" title="${t(m.word)}" aria-label="${t(m.word)}">${m.mark}</span>` : "");
+const toneWord = (m) => (!filled(m) ? "" : `<span class="look-word ${m.tone}" title="${t(m.word)}">${m.word === "needs you" ? m.mark : `${m.mark} ${t(m.word)}`}</span> `), toneChip = (m) => (filled(m) ? `<span class="chip look-chip ${m.tone === "problem" ? "look-problem" : "blocked"}">${t(m.word)}</span>` : "");
+const sessionOf = (x) => (x.agent === "claude" && x.id ? findJob(x.id, x.node) : null), threadSign = (p, x) => (soft() ? threadTone(p, x, sessionOf(x) ? jobState(sessionOf(x)) : "") : null);
+// A session in a list: as the coordinator or the thread it is, else by its own state.
+function sessionSign(s, codex) {
+  if (!soft()) return null; const node = s.node || "";
+  for (const p of data.projects || []) { if (!codex && p.coordinator?.id === s.id && (p.home || "") === node) return coordinatorTone(p); const x = p.threads.find((y) => (y.node || "") === node && (codex ? y.codexId === s.id : y.agent === "claude" && y.id === s.id)); if (x && x.state !== "done" && x.state !== "gone") return threadTone(p, x, codex ? "" : jobState(s)); }
+  return sessionTone(codex ? cxState(s) : jobState(s), isHandled(s));
+}
 const refreshPlugins = () => Promise.all(plug.refresh.map((f) => Promise.resolve().then(f).catch((e) => console.warn(e))));
 // Language: this device's own choice (the switch at the bottom of the dashboard), else the server's "lang" setting.
 const LANGS = [["en", "English"], ["zh", "中文"]];
@@ -350,10 +362,10 @@ function allItems() {
   const order = { blocked: 0, working: 1 };
   const jobs = [...listedJobs()].sort((a, b) => (order[jobState(a)] ?? 2) - (order[jobState(b)] ?? 2));
   const flat = [
-    ...jobs.map((j) => ({ agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: isPinned(j) ? "Pinned" : jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : isHandled(j) ? "Handled" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
-    ...(data.codex || []).map((c) => { const st = cxState(c); return { agent: "codex", href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, group: isPinned(c) ? "Pinned" : st === "blocked" ? "Needs you" : st === "working" ? "Running" : isHandled(c) ? "Handled" : "Finished", cls: st === "done" ? "" : st, name: c.title, sub: (st === "blocked" && cxTmux(c)?.agent?.message) || short(c.cwd), age: cxStamp(c), key: `codex ${c.title} ${c.cwd} ${hostLabel(c.node)}` }; }),
+    ...jobs.map((j) => ({ sign: sessionSign(j), agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: isPinned(j) ? "Pinned" : jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : isHandled(j) ? "Handled" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
+    ...(data.codex || []).map((c) => { const st = cxState(c); return { sign: sessionSign(c, true), agent: "codex", href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, group: isPinned(c) ? "Pinned" : st === "blocked" ? "Needs you" : st === "working" ? "Running" : isHandled(c) ? "Handled" : "Finished", cls: st === "done" ? "" : st, name: c.title, sub: (st === "blocked" && cxTmux(c)?.agent?.message) || short(c.cwd), age: cxStamp(c), key: `codex ${c.title} ${c.cwd} ${hostLabel(c.node)}` }; }),
     ...data.transcripts.map((t) => ({ href: hrefOf("t", t.sessionId, t.node), node: t.node, group: "Interactive", cls: "", name: t.title, sub: t.lastPrompt, age: t.mtime, key: `${t.title} ${t.lastPrompt} ${t.cwd} ${hostLabel(t.node)}` })),
-    ...data.tmux.filter((s) => !cxLinked(s)).map((s) => ({ href: hrefOf("tmux", s.name, s.node), node: s.node, group: tmuxNeeds(s) ? "Needs you" : "tmux", cls: tmuxNeeds(s) ? "blocked" : "", name: `${s.agent ? s.agent.name + " · " : "tmux: "}${s.name}`, sub: s.agent?.message || `${s.command} · ${short(s.path)}`, age: s.agent?.at || s.activity, key: `tmux ${s.name} ${s.path} ${s.agent?.name || ""}` })),
+    ...data.tmux.filter((s) => !cxLinked(s)).map((s) => ({ sign: soft() && tmuxNeeds(s) ? sessionTone("blocked") : null, href: hrefOf("tmux", s.name, s.node), node: s.node, group: tmuxNeeds(s) ? "Needs you" : "tmux", cls: tmuxNeeds(s) ? "blocked" : "", name: `${s.agent ? s.agent.name + " · " : "tmux: "}${s.name}`, sub: s.agent?.message || `${s.command} · ${short(s.path)}`, age: s.agent?.at || s.activity, key: `tmux ${s.name} ${s.path} ${s.agent?.name || ""}` })),
     { href: "#/shell", group: "tmux", cls: "", name: "shell (tmux quarterdeck)", sub: t("persistent shell"), age: "", key: "shell Quarterdeck" },
     ...(fleet.nodes || []).filter((n) => n.online).map((n) => ({ href: `#/shell/main/${n.id}`, node: n.id, group: "tmux", cls: "", name: t("shell on {m}", { m: n.label }), sub: t("persistent shell (tmux)"), age: "", key: `shell ${n.label}` })),
   ];
@@ -361,7 +373,7 @@ function allItems() {
   return flat.map((x, i) => [x, i]).sort((a, b) => (rank[a[0].group] ?? 2) - (rank[b[0].group] ?? 2) || a[1] - b[1]).map((x) => x[0]);
 }
 function itemHtml(it, extra = "") {
-  return `<a class="si ${it.cls} ${extra}" href="${it.href}"><div class="n"><b>${esc(it.name)}</b>${it.agent && multiAgent() ? `<span class="hn ag ${it.agent}">${it.agent === "codex" ? "Codex" : "Claude"}</span>` : ""}${multiHost() && it.node !== undefined ? `<span class="hn">${esc(hostLabel(it.node))}</span>` : ""}<i>${ago(it.age)}</i></div><div class="d">${esc(it.sub)}</div></a>`;
+  return `<a class="si ${it.cls} ${extra}"${toneAttr(it.sign)} href="${it.href}"><div class="n">${toneDot(it.sign)}<b>${esc(it.name)}</b>${toneMark(it.sign)}${it.agent && multiAgent() ? `<span class="hn ag ${it.agent}">${it.agent === "codex" ? "Codex" : "Claude"}</span>` : ""}${multiHost() && it.node !== undefined ? `<span class="hn">${esc(hostLabel(it.node))}</span>` : ""}<i>${ago(it.age)}</i></div><div class="d">${toneWord(it.sign)}${esc(it.sign?.more || it.sub)}</div></a>`;
 }
 function match(it, q) { return !q || q.toLowerCase().split(/\s+/).every((w) => it.key.toLowerCase().includes(w) || it.name.toLowerCase().includes(w)); }
 
@@ -625,8 +637,9 @@ function renderPjStrip(show) {
     const line = big ? plainWords(need || last).slice(0, 500) : (need || last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 150), href = projHref(r.roots[0].cwd, r.roots[0].node);
     const cls = asks || ask ? "blocked" : run || c?.state === "working" ? "working" : "", said = esc(line) || `<i>${t("the coordinator has not said anything yet")}</i>`;
     const marks = `${r.paused ? `<span class="chip blocked">⏸</span>` : ""}${asks || ask ? `<span class="chip blocked">${t("needs you")}</span>` : ""}`;
-    if (big) return bigCard(r, { live, cls, href, said, marks, need: !!need });
-    return `<a class="pjc ${cls}" href="${href}"><div class="pjc1"><b>${esc(r.name)}</b>${marks}${run ? `<span class="chip working">${run} ▶</span>` : ""}${merge ? `<span class="chip tomerge">${merge} ↑</span>` : ""}<span class="pjn">${live.length}</span></div><div class="pjc2 ${need ? "need" : ""}">${said}</div></a>`;
+    const sign = soft() ? projectTone(r, (x) => (sessionOf(x) ? jobState(sessionOf(x)) : "")) : null, trouble = sign?.tone === "problem" ? toneChip(sign) : "";
+    if (big) return bigCard(r, { live, cls, href, said, marks: marks + trouble, need: !!need, sign });
+    return `<a class="pjc ${cls}"${toneAttr(sign)} href="${href}"><div class="pjc1">${toneDot(sign)}<b>${esc(r.name)}</b>${sign && !run && !merge ? toneMark(sign) : ""}${marks}${trouble}${run ? `<span class="chip working">${run} ▶</span>` : ""}${merge ? `<span class="chip tomerge">${merge} ↑</span>` : ""}<span class="pjn">${live.length}</span></div><div class="pjc2 ${need ? "need" : ""}">${said}</div></a>`;
   }).join("");
   el.classList.toggle("pjcards", big);
   if (el._html !== html) { el._html = html; el.innerHTML = html; el._fit = 0; }
@@ -644,12 +657,12 @@ function fitCards(el) {
   });
 }
 // The project's link covers the whole card (a link cannot hold other links); the threads' links lie above it.
-function bigCard(r, { live, cls, href, said, marks, need }) {
+function bigCard(r, { live, cls, href, said, marks, need, sign }) {
   const home = r.roots[0].node || "", done = r.threads.filter((x) => x.state === "done").length, rest = !cls && !live.some((x) => threadGroup(x) !== "rest");
-  const dot = (x) => { const g = threadGroup(x), state = g === "merge" ? "Ready to merge" : TSTATE[x.state] || x.state;
-    return `<a class="pjcard-th ${g}" href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
+  const dot = (x) => { const g = threadGroup(x), m = threadSign(r, x), state = m?.tone === "problem" ? m.word : g === "merge" ? "Ready to merge" : TSTATE[x.state] || x.state;
+    return `<a class="pjcard-th ${g}"${toneAttr(m)} href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${m ? `<span class="look-mark">${m.mark}</span>` : ""}${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
   const foot = [r.use ? t("today {d}", { d: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : ""].filter(Boolean).join(" · ") || "&nbsp;";
-  return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"><div class="pjcard-top"><a class="pjcard-name" href="${href}">${esc(r.name)}</a>${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}<a class="pjcard-more" href="${href}" hidden></a></div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
+  return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"${toneAttr(sign)}><div class="pjcard-top">${toneDot(sign)}<a class="pjcard-name" href="${href}">${esc(r.name)}</a>${toneMark(sign)}${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}<a class="pjcard-more" href="${href}" hidden></a></div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
 const landText = (land) => `${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}`;
@@ -749,13 +762,13 @@ function renderSide() {
   const pjs = (data.projects || []);
   const pjHtml = () => pjs.map((r) => {
     const c = r.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), live = r.threads.filter((x) => x.state !== "gone" && x.state !== "done"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length;
-    const rows = [c ? { href: hrefOf("job", c.id, r.home), name: "◆ " + (findJob(c.id, r.home)?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
-      ...live.map((x) => ({ href: threadHref(x), name: x.title || x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
+    const rows = [c ? { sign: soft() ? coordinatorTone(r) : null, href: hrefOf("job", c.id, r.home), name: "◆ " + (findJob(c.id, r.home)?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
+      ...live.map((x) => ({ sign: threadSign(r, x), href: threadHref(x), name: x.title || x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
       .filter((x) => !q || `${r.name} ${x.name} ${x.sub}`.toLowerCase().includes(q.toLowerCase()));
     if (!rows.length) return "";
     const k = `pj:${r.id}`, open = q || store.get(`grp:${k}`) !== "0" || rows.some((x) => x.href === here);
     return `<details class="sgrp spj" data-g="${esc(k)}" ${open ? "open" : ""}><summary><span class="sgn">${esc(r.name)}</span><a class="gopen" href="${projHref(r.roots[0].cwd, r.roots[0].node)}" title="${t("Open this project")}">↗</a>${r.paused ? `<span class="hn">⏸</span>` : ""}${run ? `<span class="hn ag claude">${run} ▶</span>` : ""}${merge ? `<span class="hn ag codex">${merge} ↑</span>` : ""}<span class="sgc">${live.length}</span></summary>` +
-      rows.map((x) => `<a class="si ${x.cls} ${x.href === here ? "on" : ""}" href="${x.href}"><div class="n"><b>${esc(x.name)}${x.mark || ""}</b>${x.agent === "codex" ? `<span class="hn ag codex">Codex</span>` : ""}</div><div class="d">${esc(x.sub)}</div></a>`).join("") + `</details>`;
+      rows.map((x) => `<a class="si ${x.cls} ${x.href === here ? "on" : ""}"${toneAttr(x.sign)} href="${x.href}"><div class="n">${toneDot(x.sign)}<b>${esc(x.name)}${x.mark || ""}</b>${x.sign?.mark === "↑" ? "" : toneMark(x.sign)}${x.agent === "codex" ? `<span class="hn ag codex">Codex</span>` : ""}</div><div class="d">${toneWord(x.sign)}${esc(x.sign?.more || x.sub)}</div></a>`).join("") + `</details>`;
   }).join("");
   let pjDone = !pjs.length;
   for (const it of items) {
@@ -798,9 +811,10 @@ function jobCard(j, opt = {}) {
   const detail = dup ? "" : `<div class="l2">${esc(j.detail || j.intent)}</div>`;
   // The section heading already says the state; only an unusual one (failed, stopped…) gets a chip.
   const chip = opt.stateChip && st !== "done" ? `<span class="chip ${st}">${esc(stLabel(st))}</span>` : "";
-  return `<a class="card ${st}" href="${hrefOf("job", j.id, j.node)}">
-    <div class="l1"><span class="name">${isPinned(j) ? "📌 " : ""}${esc(j.name)}</span><span class="age">${ago(j.updatedAt)}</span>${markBtn(j, st, opt)}<button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
-    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${ctxChip(j, false)}${acctBadge(j.profile, j.node)}${chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
+  const sign = sessionSign(j);
+  return `<a class="card ${st}"${toneAttr(sign)} href="${hrefOf("job", j.id, j.node)}">
+    <div class="l1">${toneDot(sign)}<span class="name">${isPinned(j) ? "📌 " : ""}${esc(j.name)}</span>${toneMark(sign)}<span class="age">${ago(j.updatedAt)}</span>${markBtn(j, st, opt)}<button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
+    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${ctxChip(j, false)}${acctBadge(j.profile, j.node)}${(nt && sign?.word === "needs you" ? "" : toneChip(sign)) || chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
 }
 // Which agent a session belongs to — shown like the machine chip, and only when there is more than one kind to tell apart.
 const multiAgent = () => (data.codex || []).length > 0;
@@ -811,9 +825,9 @@ const cxTmux = (c) => (c.tmux ? data.tmux.find((s) => s.name === c.tmux && (s.no
 const cxState = (c) => { const s = cxTmux(c); return s && tmuxNeeds(s) ? "blocked" : c.state === "working" ? "working" : "done"; };
 const cxStamp = (c) => new Date(c.mtime || 0).toISOString();
 const cxLinked = (s) => (data.codex || []).some((c) => c.tmux === s.name && (c.node || "") === (s.node || ""));   // that terminal is shown as its Codex session
-const codexCard = (c, opt = {}) => { const st = cxState(c), s = cxTmux(c);
-  return `<a class="card ${st === "done" ? "" : st}" href="${hrefOf("cx", c.id, c.node)}"><div class="l1"><span class="name">${isPinned(c) ? "📌 " : ""}${esc(c.title)}</span><span class="age">${ago(c.mtime)}</span>${markBtn(c, st, opt)}</div>
-    ${st === "blocked" && s?.agent?.message ? `<div class="needs">⚑ ${esc(s.agent.message)}</div>` : ""}<div class="l2 lm">${opt.inGroup ? "" : hostChip(c.node)}${agentTag(true)}${c.tmux ? `<span class="chip live">${t("open in a terminal")}</span>` : ""}${opt.inGroup ? "" : esc(short(c.cwd))}</div></a>`; };
+const codexCard = (c, opt = {}) => { const st = cxState(c), s = cxTmux(c), sign = sessionSign(c, true);
+  return `<a class="card ${st === "done" ? "" : st}"${toneAttr(sign)} href="${hrefOf("cx", c.id, c.node)}"><div class="l1">${toneDot(sign)}<span class="name">${isPinned(c) ? "📌 " : ""}${esc(c.title)}</span>${toneMark(sign)}<span class="age">${ago(c.mtime)}</span>${markBtn(c, st, opt)}</div>
+    ${st === "blocked" && s?.agent?.message ? `<div class="needs">⚑ ${esc(s.agent.message)}</div>` : ""}<div class="l2 lm">${opt.inGroup ? "" : hostChip(c.node)}${agentTag(true)}${st === "blocked" && s?.agent?.message ? "" : toneChip(sign)}${c.tmux ? `<span class="chip live">${t("open in a terminal")}</span>` : ""}${opt.inGroup ? "" : esc(short(c.cwd))}</div></a>`; };
 const anyCard = (x, opt) => (x.kind === "codex" ? codexCard(x, opt) : jobCard(x, opt));
 // ✓ on a finished session: handled, out of the pile to look at. ↩ in the handled list brings it back.
 function markBtn(x, st, opt = {}) {
@@ -825,7 +839,7 @@ const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}
 // A tmux session whose agent reported through its hook (scripts/qd-notify): "needs you" / "finished".
 const tmuxNeeds = (s) => s.agent?.event === "needs" || !!s.ask;   // an agent's hook said so, or a Codex terminal shows a question
 const agentChip = (s) => (s.agent ? `<span class="chip ${s.agent.event === "needs" ? "blocked" : s.agent.event === "done" ? "done" : ""}" title="${esc(s.agent.message || "")}">${esc(s.agent.name)}${s.agent.event === "needs" ? " · " + t("needs you") : s.agent.event === "done" ? " · " + t("done") : ""}</span>` : "");
-const tmuxCard = (s) => `<a class="card ${tmuxNeeds(s) ? "blocked" : ""}" href="${hrefOf("tmux", s.name, s.node)}"><div class="l1"><span class="name">tmux: ${esc(s.name)}</span>${agentChip(s)}${s.attached ? `<span class="chip live">${t("{n} attached", { n: s.attached })}</span>` : ""}<span class="age">${ago(s.agent?.at || s.activity)}</span></div>${s.agent?.message ? `<div class="${tmuxNeeds(s) ? "needs" : "l2"}">${tmuxNeeds(s) ? "⚑ " : ""}${esc(s.agent.message.slice(0, 220))}</div>` : ""}<div class="l2 lm">${hostChip(s.node)}${esc(s.command)} · ${esc(short(s.path))} · ${t("{n} win", { n: s.windows })}</div></a>`;
+const tmuxCard = (s) => `<a class="card ${tmuxNeeds(s) ? "blocked" : ""}"${soft() && tmuxNeeds(s) ? toneAttr(sessionTone("blocked")) : ""} href="${hrefOf("tmux", s.name, s.node)}"><div class="l1"><span class="name">tmux: ${esc(s.name)}</span>${agentChip(s)}${s.attached ? `<span class="chip live">${t("{n} attached", { n: s.attached })}</span>` : ""}<span class="age">${ago(s.agent?.at || s.activity)}</span></div>${s.agent?.message ? `<div class="${tmuxNeeds(s) ? "needs" : "l2"}">${tmuxNeeds(s) ? "⚑ " : ""}${esc(s.agent.message.slice(0, 220))}</div>` : ""}<div class="l2 lm">${hostChip(s.node)}${esc(s.command)} · ${esc(short(s.path))} · ${t("{n} win", { n: s.windows })}</div></a>`;
 function section(title, items, render, opt = {}) {
   let list = items, more = "";
   if (opt.limit && !showAll[opt.key] && items.length > opt.limit) { list = items.slice(0, opt.limit); more = `<button class="more" data-more="${opt.key}">${t("show {n} more", { n: items.length - opt.limit })}</button>`; }

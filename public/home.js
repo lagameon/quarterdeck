@@ -98,3 +98,26 @@ export function laterTimes(now = Date.now()) {
 }
 /** Something is wrong with a machine: offline, disk nearly full, a login gone or expired. */
 export const machineTrouble = (m, now = Date.now()) => !m.online || !!m.machine?.health?.disk?.low || (m.accounts || []).some((a) => !a.loggedIn || (a.loginExpiresAt && at(a.loginExpiresAt) < now));
+/* What the Soft look shows of a state: { tone, word, mark, more } or null (quiet). tone: "needs" and "problem" colour the whole card, "work" and "ready"
+   are a dot before the name. word: always there, so that no state is told by its colour alone (a key of i18n.js); mark: its glyph; more: what exactly. */
+const tone = (name, word, mark, more = "") => ({ tone: name, word, mark, more }), NEEDS = (more) => tone("needs", "needs you", "⚑", more), WORK = () => tone("work", "working", "▶");
+const broken = (state) => (state === "failed" || state === "error" ? tone("problem", state, "✕") : null);
+/** A session that belongs to no project. `handled`: the user has put it away. */
+export const sessionTone = (state, handled) => (state === "blocked" ? NEEDS() : state === "working" ? WORK() : handled ? null : broken(state) || (state === "done" ? tone("ready", "finished", "✓") : null));
+/** A project's thread. `state`: that of its session, where there is one. A question comes first, then what went wrong, then work, then what can be merged. */
+export function threadTone(p, x, state = "") {
+  if (x.state === "asking") return NEEDS(); if (x.state === "done" || x.state === "gone") return null;
+  const lost = (p.unwritten || []).find((u) => u.thread === x.name); if (lost) return tone("problem", "report not saved", "✕", lost.why);
+  if (x.report?.delivery === "failed") return tone("problem", "report not delivered", "✕");
+  if (x.state === "working" || x.state === "starting") return WORK(); if (broken(state)) return broken(state);
+  const g = toReview(p, x); return g === "problems" ? tone("problem", "review: problems", "✕", lastReview(p, x).finding) : x.land?.ahead > 0 ? tone("ready", "Ready to merge", "↑") : null;
+}
+/** The project's coordinator. */
+export function coordinatorTone(p) {
+  const c = p.coordinator; if (c && (c.state === "blocked" || needsYou(c.last))) return NEEDS(); if (p.paused) return tone("needs", "paused", "⏸", p.paused);
+  return p.undelivered > 0 ? tone("problem", "report not delivered", "✕") : c?.state === "working" ? WORK() : broken(c?.state);
+}
+/** The whole project: the most urgent of its coordinator and its threads. `stateOf(x)`: the state of a thread's session. */
+export function projectTone(p, stateOf = () => "") {
+  const all = [coordinatorTone(p), ...p.threads.map((x) => threadTone(p, x, stateOf(x)))]; for (const k of ["needs", "problem", "work", "ready"]) { const m = all.find((y) => y?.tone === k); if (m) return m; } return null;
+}

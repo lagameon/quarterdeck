@@ -487,7 +487,7 @@ same key in `public/i18n.js`. Search for the key first: a second entry silently 
 `scripts/record-screens.ts`, replace private values, add a failing test, then change the parser. Keep the old shape working: the machines of a fleet are rarely on the same version.
 
 **A colour or a rule of the page.** Classic is `style.css`; `scripts/demo/pagecheck.py look` holds it to `scripts/demo/classic-look.json` (after a wanted change:
-`pagecheck.py look --record`). The second look, `look-soft.css`, has no colours of its own (`test/look.test.ts`). In it, mind that an id inside `:is(…)` or
+`pagecheck.py look --record`). The second look, `look-soft.css`, has no colours of its own but the red ground (`test/look.test.ts`). Which sign a state gets there — a filled card or a dot, always with a word or glyph — is decided by `sessionTone`, `threadTone`, `coordinatorTone` and `projectTone` in `home.js`; `app.js` writes it (`toneAttr` …) only in that look. In it, mind that an id inside `:is(…)` or
 `:not(…)` gives the whole rule the weight of an id (use `:where`).
 
 **A new file for the page.** Put it in `public/` and add it to `isShell` in `sw.js`, otherwise it is fetched over the network at every start.

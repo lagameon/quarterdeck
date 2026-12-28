@@ -1,6 +1,8 @@
 // The one list (public/home.js): what surfaces where, in which order, and that nothing is listed twice.
 import { describe, expect, test } from "bun:test";
-import { byProject, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, reportOf } from "../public/home.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, projectTone, reportOf, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -165,3 +167,28 @@ test("a machine needs a look: offline, disk nearly full, a login gone", () => {
   expect(machineTrouble(ok, T)).toBe(false); expect(machineTrouble({ ...ok, online: false }, T)).toBe(true); expect(machineTrouble({ ...ok, machine: { health: { disk: { low: true } } } }, T)).toBe(true);
   expect(machineTrouble({ ...ok, accounts: [{ loggedIn: false }] }, T)).toBe(true); expect(machineTrouble({ ...ok, accounts: [{ loggedIn: true, loginExpiresAt: "2027-01-01" }] }, T)).toBe(true);
 });
+
+// ── the signs of a state in the Soft look ──
+const TH = (o: object = {}) => ({ name: "m", state: "idle", land: null, ...o }), PJ = (o: any = {}, ...threads: any[]) => ({ name: "P", coordinator: { id: "c", state: "done", last: "All quiet." }, threads, ...o });
+const REVIEW = TH({ name: "r", state: "done", report: { at: 9, review: { of: "m", verdict: "PROBLEMS", first: "It rejects valid codes." } } }), sign = (m: any) => m && `${m.tone}: ${m.word} ${m.mark}`;
+test("only what the user has to act on fills a card: a question, a pause, a problem", () => {
+  expect(["blocked", "working", "failed", "error", "done", "stopped"].map((s) => sign(sessionTone(s, false)))).toEqual(["needs: needs you ⚑", "work: working ▶", "problem: failed ✕", "problem: error ✕", "ready: finished ✓", null]);
+  expect(["blocked", "working", "failed", "done"].map((s) => sign(sessionTone(s, true)))).toEqual(["needs: needs you ⚑", "work: working ▶", null, null]);      // put away: quiet
+  const of = (x: any, p: any = {}, st = "") => sign(threadTone(PJ(p, x), x, st));
+  expect([of(TH({ state: "asking" })), of(TH({ state: "working" })), of(TH({ state: "starting" })), of(TH({ land: { ahead: 2 } })), of(TH({ land: { ahead: 0 } })), of(TH()), of(TH({ state: "offline" })), of(TH({ state: "done", land: { ahead: 2 } }))]).toEqual(["needs: needs you ⚑", "work: working ▶", "work: working ▶", "ready: Ready to merge ↑", null, null, null, null]);
+});
+test("a thread's problems: a review, a report that was not saved or not delivered, a failed session — and what does not count", () => {
+  const m = TH({ land: { ahead: 1 } }), r = threadTone(PJ({}, m, REVIEW), m); expect([sign(r), r!.more]).toEqual(["problem: review: problems ✕", "It rejects valid codes."]);
+  const busy = TH({ state: "working" }), asks = TH({ state: "asking" }), later = TH({ report: { at: 12 } }), good = { ...REVIEW, report: { at: 9, review: { of: "m", verdict: "OK" } } };
+  expect([sign(threadTone(PJ({}, busy, REVIEW), busy)), sign(threadTone(PJ({}, asks, REVIEW), asks)), threadTone(PJ({}, later, REVIEW), later), threadTone(PJ({}, TH(), good), TH())]).toEqual(["work: working ▶", "needs: needs you ⚑", null, null]);
+  const lost = threadTone(PJ({ unwritten: [{ thread: "m", why: "disk full" }] }, m), m); expect([sign(lost), lost!.more]).toEqual(["problem: report not saved ✕", "disk full"]); expect(sign(threadTone(PJ({ unwritten: [{ thread: "other", why: "x" }] }, m), m))).toBe("ready: Ready to merge ↑");
+  for (const [d, want] of [["failed", "problem: report not delivered ✕"], ["waiting", null], ["delivered", null]] as const) { const x = TH({ report: { at: 1, delivery: d } }); expect(sign(threadTone(PJ({}, x), x))).toBe(want); }
+  expect(sign(threadTone(PJ({}, TH()), TH(), "failed"))).toBe("problem: failed ✕");
+});
+test("a coordinator, and a project as its most urgent part", () => {
+  const c = (o: any) => sign(coordinatorTone(PJ(o))), co = (state: string, last = "") => ({ coordinator: { id: "c", state, last } });
+  expect([c(co("blocked")), c(co("done", "x\nNEEDS YOU: which?")), c({ paused: "budget" }), c({ undelivered: 1 }), c(co("working")), c(co("failed")), c({})]).toEqual(["needs: needs you ⚑", "needs: needs you ⚑", "needs: paused ⏸", "problem: report not delivered ✕", "work: working ▶", "problem: failed ✕", null]);
+  const merge = TH({ name: "a", land: { ahead: 1 } }), run = TH({ name: "b", state: "working" }), ask = TH({ name: "d", state: "asking" }), bad = TH({ land: { ahead: 1 } }), of = (...x: any[]) => projectTone(PJ({}, ...x))?.tone;
+  expect([of(merge), of(merge, run), of(merge, run, bad, REVIEW), of(merge, run, bad, REVIEW, ask), of(TH())]).toEqual(["ready", "work", "problem", "needs", undefined]); expect(projectTone(PJ({}, TH()), () => "failed")!.tone).toBe("problem");
+});
+test("every word of a sign has a Chinese entry", () => { const zh = readFileSync(join(import.meta.dir, "../public/i18n.js"), "utf8"); for (const w of ["needs you", "paused", "working", "finished", "failed", "error", "review: problems", "report not saved", "report not delivered", "Ready to merge"]) expect(zh).toContain(`"${w}": "`); });
