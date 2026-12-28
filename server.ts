@@ -98,6 +98,9 @@ const LANG: string = ["en", "zh"].includes(CONFIG.lang) ? CONFIG.lang : "en";
 const ZH: Record<string, string> = {
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
+  "Paused": "已暂停",
+  "today's budget is used up ({u} of {m} tokens)": "今天的预算用完了（已用 {u}，上限 {m} token）",
+  "the account's quota is at {n}% (the project stops at {m}%)": "账号额度已用到 {n}%（项目设定到 {m}% 暂停）",
   " (only a folder above it is trusted, which background sessions don't accept)": "（只有上级文件夹被信任，后台会话不认）",
   ". It will not ask in this folder, because {above} is trusted already: start the session in {above}.": "。在这个文件夹里打开也不会再询问，因为 {above} 已被信任：请在 {above} 里开会话。",
   ". Open Claude in this folder once and accept the trust question, then start the session.": "。先在这个文件夹里打开一次 Claude 并同意信任，再启动会话。",
@@ -340,6 +343,7 @@ function scanJobs(): Job[] {
     });
     const job = out[out.length - 1]; const tf = job.sessionId ? findSessionFile(job.sessionId) : null;
     const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; }
+    { const u = job.sessionId ? usageMap().get(job.sessionId) : null; if (u) job.use = u; }   // tokens today and in the last 7 days (stats cache, a few minutes old)
     if (ph?.used && tf) { const cm = compactionsOf(tf); const limit = ctxLimit(ph.used, ph.pre || cm?.pre); job.ctx = { used: ph.used, ...(limit ? { limit } : {}), ...(cm ? { compactions: cm.count } : {}) }; }
   }
   }
@@ -992,6 +996,21 @@ async function actRm(body: any) {
 
 // ───────────────────────────── usage stats ─────────────────────────────
 const STATS_CACHE = join(DATA_DIR, "stats_cache.json");
+// Tokens per session, today and over the last seven days, from the same cache the overview is drawn from (output +
+// fresh input + cache writes; cache reads are not counted, as in the overview). Re-read only when the file changes.
+const usageCache = { m: -1, map: new Map<string, { d: number; w: number }>() };
+function usageMap(): Map<string, { d: number; w: number }> {
+  try {
+    const m = statSync(STATS_CACHE).mtimeMs; if (m === usageCache.m) return usageCache.map;
+    const c = JSON.parse(readFileSync(STATS_CACHE, "utf8")); const map = new Map<string, { d: number; w: number }>();
+    for (let i = 0; i < 7; i++) {
+      const day = c.days?.[new Date(Date.now() - i * 86400000).toLocaleDateString("sv")]; if (!day) continue;
+      for (const [sid, tok] of Object.entries(day.sessions as Record<string, number>)) { const u = map.get(sid) || { d: 0, w: 0 }; u.w += Number(tok) || 0; if (i === 0) u.d += Number(tok) || 0; map.set(sid, u); }
+    }
+    usageCache.m = m; usageCache.map = map;
+  } catch {}
+  return usageCache.map;
+}
 let statsRunning = false;
 function refreshStats() {
   if (statsRunning) return; statsRunning = true;
@@ -1570,12 +1589,12 @@ function pjView() {
   const snap = pjSnapshot();
   return pj.projects.map((p) => {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
-    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
+    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap);
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
         const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
-        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
@@ -1594,7 +1613,7 @@ async function pjTick() {
   if (pjBusy || !pj.projects.length) return; pjBusy = true;
   try {
     if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { pjCodexLocal = listCodex((await listTmux()).map((x) => x.name)); } catch {} }
-    const snap = pjSnapshot(); let dirty = false;
+    const snap = pjSnapshot(); let dirty = false; await pjQuotaTick();
     for (const p of pj.projects) {
       const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
       // the coordinator's latest words (shown on the project page; a "NEEDS YOU:" in them is the only reason to push)
@@ -1606,6 +1625,7 @@ async function pjTick() {
           if (had && text && text !== had.text && needsUser(text)) sendAll({ title: `⚑ ${p.name}`, body: (text.split(/NEEDS YOU:\**/)[1] || text).trim().slice(0, 180), url: `/#/job/${cj.id}`, tag: `pj:${p.id}` });
         }
       } else if (p.coordinator && Date.now() - p.coordinator.at > 90_000 && !p.paused) { p.paused = "the coordinator's session was closed"; dirty = true; }
+      if (pjBudget(p, snap)) dirty = true;
       for (const t of p.threads) {
         const key = `${p.id}/${t.name}`, j = jobOfThread(t, snap), c = cxOfThread(t, snap);
         if (c && !t.codexId) { t.codexId = c.id; dirty = true; }
@@ -1690,6 +1710,33 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   return `started ${name} [${agent}${p.roots.length > 1 ? " on " + nodeLabel(node) : ""}]. A report arrives here when it stops.${startedIn ? ` (It was started in ${startedIn}, the trusted folder above the project's, and told that ${root.cwd} is its folder.)` : ""}${agent === "codex" ? " (If Codex has not seen this folder before, it first asks the user to trust it in its terminal.)" : ""}`;
 }
 // How a project's Claude threads are started: "auto" (asks before risky steps) or "bypassPermissions" (never asks) — the user's choice per project.
+// What a project has used: its coordinator and its Claude threads, today and over seven days. (Codex keeps no such record here.)
+function pjUse(p: Project, snap: { jobs: any[] }) {
+  let d = 0, w = 0; const add = (j: any) => { if (j?.use) { d += j.use.d || 0; w += j.use.w || 0; } };
+  if (p.coordinator) add(snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id));
+  for (const t of p.threads) add(jobOfThread(t, snap));
+  return { d, w };
+}
+// The account's quota, where this machine has it (config "quotaUrl"): the highest percentage of its Claude bars, asked once a minute.
+const pjQuota = { at: 0, pct: null as number | null };
+async function pjQuotaTick() {
+  if (!CONFIG.quotaUrl || Date.now() - pjQuota.at < 60_000) return; pjQuota.at = Date.now();
+  try { const q: any = await quotaStatus(); const xs = (q?.ok ? q.bars : []).filter((b: any) => !b.codex).flatMap((b: any) => [b.h, b.w]).filter((x: any) => typeof x === "number"); pjQuota.pct = xs.length ? Math.max(...xs) : null; } catch { pjQuota.pct = null; }
+}
+/** Budget and quota: a project that has used its day's tokens, or runs while the account is nearly spent, is paused and the user told. */
+function pjBudget(p: Project, snap: { jobs: any[] }): boolean {
+  const today = new Date().toLocaleDateString("sv"); if (p.budgetDay && p.budgetDay !== today) delete p.budgetDay;
+  if (p.quotaOver && (pjQuota.pct === null || !p.quotaStop || pjQuota.pct < p.quotaStop)) delete p.quotaOver;
+  if (p.paused) return false;
+  const fmt = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "k");
+  let why = "";
+  if (p.dailyTokens && p.budgetDay !== today) { const u = pjUse(p, snap).d; if (u >= p.dailyTokens) why = tr("today's budget is used up ({u} of {m} tokens)", { u: fmt(u), m: fmt(p.dailyTokens) }); }
+  if (!why && p.quotaStop && !p.quotaOver && pjQuota.pct !== null && pjQuota.pct >= p.quotaStop) why = tr("the account's quota is at {n}% (the project stops at {m}%)", { n: Math.round(pjQuota.pct), m: p.quotaStop });
+  if (!why) return false;
+  p.paused = why; console.warn(`[project] ${p.name} paused: ${why}`);
+  sendAll({ title: `⏸ ${p.name}`, body: tr("Paused") + ": " + why, url: `/#/proj/${encodeURIComponent(p.roots[0].cwd)}`, tag: `pjbudget:${p.id}` });
+  return true;
+}
 const pjMode = (m: unknown) => (m === "bypassPermissions" ? "bypassPermissions" : "auto");
 // The page's part: create, change, pause, resume, remove a project; merge a thread's branch.
 async function pjAct(b: any) {
@@ -1699,7 +1746,7 @@ async function pjAct(b: any) {
     const cwd = String(b.cwd || "").replace(/\/+$/, ""); if (!cwd || !existsSync(cwd)) return json({ error: `folder not found on ${FLEET.self.label}: ${cwd}` }, 400);
     if (pj.projects.some((x) => x.roots[0].node === "" && x.roots[0].cwd === cwd)) return json({ error: "this folder has a coordinator already" }, 409);
     const np: Project = { id: Math.random().toString(16).slice(2, 8), name: String(b.name || basename(cwd)).slice(0, 60), instructions: String(b.instructions || "").slice(0, 16000), roots: [{ node: "", cwd }, ...cleanRoots(b.roots).filter((r) => r.node !== "")],
-      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: pjMode(b.mode), coordinator: null, threads: [], notes: [], created: Date.now() };
+      maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: pjMode(b.mode), dailyTokens: Math.max(0, Math.min(5e9, Math.round(Number(b.dailyTokens) || 0))), quotaStop: Math.max(0, Math.min(100, Math.round(Number(b.quotaStop) || 0))), coordinator: null, threads: [], notes: [], created: Date.now() };
     // Sessions that exist already can be taken in: one becomes the coordinator, others its threads. They keep running as
     // they are; the coordinator is sent the rules as a message, the threads are not sent anything.
     const jobsNow = listJobs(), adoptId = String(b.coordinatorId || "");
@@ -1727,13 +1774,15 @@ async function pjAct(b: any) {
     if (typeof b.name === "string" && b.name.trim()) p.name = b.name.trim().slice(0, 60);
     if (typeof b.instructions === "string") p.instructions = b.instructions.slice(0, 16000);
     if (b.maxThreads) p.maxThreads = Math.max(1, Math.min(12, Number(b.maxThreads) || p.maxThreads));
+    if (b.dailyTokens !== undefined) { p.dailyTokens = Math.max(0, Math.min(5e9, Math.round(Number(b.dailyTokens) || 0))); delete p.budgetDay; }
+    if (b.quotaStop !== undefined) { p.quotaStop = Math.max(0, Math.min(100, Math.round(Number(b.quotaStop) || 0))); delete p.quotaOver; }
     if (typeof b.mode === "string") { const was = pjMode(p.mode); p.mode = pjMode(b.mode); if (was !== p.mode) console.log(`[project] ${p.name}: threads now start in ${p.mode}`); }
     if (Array.isArray(b.roots)) p.roots = [p.roots[0], ...cleanRoots(b.roots).filter((r) => r.node !== "")];
     pjSave(); return json({ ok: true });                       // new threads get the new instructions; the coordinator is not told by itself
   }
   if (b.op === "pause") { p.paused = "paused by you"; pjSave(); return json({ ok: true }); }
   if (b.op === "resume") {
-    delete p.paused; pjLimiter.delete(p.id); pjSave();
+    delete p.paused; pjLimiter.delete(p.id); p.budgetDay = new Date().toLocaleDateString("sv"); if (p.quotaStop && pjQuota.pct !== null && pjQuota.pct >= p.quotaStop) p.quotaOver = true; pjSave();
     if (p.coordinator && !listJobs().some((j) => j.id === p.coordinator!.id)) return json({ error: "the coordinator's session is gone — remove the project and create it again" }, 409);
     return json({ ok: true });
   }

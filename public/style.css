@@ -641,3 +641,6 @@ a.btnlink { display: inline-block; padding: 4px 12px; border-radius: 8px; font-s
 details.tgrp.done > summary { cursor: pointer; list-style: none; } details.tgrp.done > summary::before { content: "▸ "; } details.tgrp.done[open] > summary::before { content: "▾ "; }
 .tgrp.done .trow { opacity: .65; }
 #threadBar .tbdone { color: var(--dim); font-size: 12.5px; text-decoration: none; padding: 4px 8px; flex: none; }
+
+.puse.near { color: var(--warn); } .trow .tuse { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+#pjDlg .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } @media (max-width: 560px) { #pjDlg .two { grid-template-columns: 1fr; } }

@@ -18,6 +18,8 @@ export type Project = {
   id: string; name: string; instructions: string; roots: Root[];            // roots[0]: where the coordinator runs (on the hub)
   maxThreads: number; mode: string; paused?: string;                         // permission mode of Claude threads · why it is paused
   coordinator: { id: string; at: number } | null; threads: Thread[];
+  dailyTokens?: number; quotaStop?: number;                                  // budget: tokens a day for the whole project · pause when the account's quota reaches this percent (0/absent = no limit)
+  budgetDay?: string; quotaOver?: boolean;                                   // the user resumed past the budget today · …past the quota mark, until it falls below again
   notes: string[]; created: number;
 };
 export type ThreadState = "starting" | "working" | "idle" | "asking" | "gone";
