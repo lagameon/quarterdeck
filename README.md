@@ -33,7 +33,7 @@ Most remotes for coding agents wrap the agent in their own launcher and sync thr
 - **No app to install.** A web page you add to the Home Screen, with real push notifications.
 - **Several machines, one page.** A desktop, a laptop and a GPU box side by side, with disk, load, GPU, Claude Code version and login expiry for each.
 - **Several Claude accounts side by side**, each with its own login and sessions.
-- **Small enough to read.** About four thousand lines, no build step, and a [security model](#security-model) written down. Private features go in [plug-ins](#plug-ins), not forks.
+- **Small enough to read.** About six thousand lines, no build step, and a [security model](#security-model) written down. Private features go in [plug-ins](#plug-ins), not forks.
 
 What it is not: a replacement for Claude Code's own [Remote Control](https://code.claude.com/docs/en/remote-control) and [cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web) — if your work can run in the cloud, or one machine under Remote Control is enough, use those. Quarterdeck is for work that has to stay on your own machines: hardware on a desk, a GPU box, several machines and accounts on one page, every background session without connecting each one, and no vendor's or project's server holding the conversation. The full experience (buttons for questions, live typing, changes) is for Claude Code; Codex gets its conversation and a terminal, [other agents](#other-agents) the terminal and notifications. And it has no native app. A longer comparison is on the [project page](https://lagameon.github.io/quarterdeck/compare.html).
 
@@ -120,10 +120,10 @@ Browsers only allow Web Push on HTTPS. Tailscale can provide a certificate:
 | `diskWarnPct` | `10` | Below this much free disk space (the home folder's volume) the dashboard warns and a push goes out once a day. |
 | `lang` | `"en"` | Interface language: `"en"` or `"zh"` (Chinese). Also used for push texts. Each device can switch for itself at the bottom of the dashboard. Translations live in `public/i18n.js` (English text is the key; anything missing shows in English). |
 | `plugins` | `[]` | Paths of optional plug-in modules, see [Plug-ins](#plug-ins). |
-| `dataDir` | `~/.local/share/quarterdeck` | Where the usage-stats cache is kept. |
+| `dataDir` | `~/.local/share/quarterdeck` | Where the usage-stats cache is kept, and files attached to a message when they cannot go into the project folder. |
 | `watchdogSeconds` | `45` | If the server's main thread is stuck this long, it exits so launchd / systemd starts a fresh one (`0` = off). |
 
-State lives in `~/.config/quarterdeck/` (push keys and subscriptions, mode 600) and `~/.local/share/quarterdeck/` (usage-stats cache).
+State lives in `~/.config/quarterdeck/` (push keys and subscriptions, mode 600) and `~/.local/share/quarterdeck/` (usage-stats cache, some attached files).
 
 ## Several accounts
 
@@ -160,7 +160,7 @@ Run Quarterdeck on every machine that runs Claude Code. Pick one, always-on mach
 - The hub forwards `/n/<id>/api/…` and `/n/<id>/ws/…` to that node — **only to nodes listed in its config** — and polls each node's session list every 3 s, so push notifications (sent by the hub only) cover every machine; their titles carry the machine name.
 - Each node still authorises the hub itself: the hub's request comes from the hub's own Tailscale address, so `tailscale whois` must resolve it to `owner`'s own, untagged device. Nothing else is shared between machines: no keys, no tokens.
 - A machine that is asleep or offline shows a banner; its sessions are listed as last seen, and actions on them fail until it is back. When it comes back, nothing that was already waiting is re-announced.
-- The overview's token statistics are the hub's own machine only.
+- The overview's token statistics add up all machines; one that does not answer is named as missing.
 - The dashboard shows one line per machine: free disk, load, memory (Linux), GPU (`nvidia-smi`), Claude Code version and login expiry. It warns when a node runs an older Quarterdeck than the hub expects, when disk space is low and when a Claude login is gone or expires within 7 days (the last two also as a daily push).
 
 **Updating a node:** `scripts/deploy-node.sh <ssh-host> [remote-dir] [port]` copies this checkout to the node (default `~/quarterdeck`), runs `bun install`, restarts its service (launchd `com.quarterdeck.server` or systemd `--user` unit `quarterdeck`; override with `QD_SERVICE`) and then asks the node which build it runs. It exits non-zero unless the node answers with the same build id as `bun server.ts --build-id` here (a hash of the server, `lib/`, `public/`, `package.json`, `bun.lock` and the two scripts every machine runs, `scripts/qd` and `scripts/qd-notify`).
