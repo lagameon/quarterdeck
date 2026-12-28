@@ -1564,6 +1564,8 @@ const tripsMax = (p: Project) => (CONFIG.projectTripsPerHour != null ? Number(CO
 const pjLimiter = new Map<string, Limiter>(), pjPending = new Map<string, number>(), pjLandCache = new Map<string, { key: string; info: any }>();
 const pjCoord = new Map<string, { stamp: string; text: string; state: string }>();
 let pjCodexLocal: any[] = [];
+// "projectThreadModel" in config.json: the model of the Claude threads a coordinator starts, reviewers included; absent = the account's default.
+const PJ_MODEL = String(CONFIG.projectThreadModel || "").trim();
 const limiterOf = (p: Project) => { let l = pjLimiter.get(p.id); if (!l) pjLimiter.set(p.id, (l = new Limiter(tripsMax(p)))); l.max = tripsMax(p); return l; };
 const nodeLabel = (n: string) => (n ? FLEET.nodes.find((x) => x.id === n)?.label || n : FLEET.self.label);
 const nodeByName = (s: string) => { const k = String(s || "").toLowerCase(); if (!k || k === FLEET.self.label.toLowerCase() || k === FLEET.self.id?.toLowerCase?.()) return ""; return FLEET.nodes.find((n) => n.id.toLowerCase() === k || n.label.toLowerCase() === k)?.id ?? null; };
@@ -1745,7 +1747,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   const root = p.roots.find((r) => r.node === node); if (!root) return `this project has no folder on ${nodeLabel(node)}. It is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting" }; let startedIn = "";
   try {
-    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: pjMode(p.mode), prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
+    if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: pjMode(p.mode), ...(PJ_MODEL ? { model: PJ_MODEL } : {}), prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
     else { const r = await machine(node, "/api/codex/start", { cwd: root.cwd, prompt, quiet: true, noAsk: pjMode(p.mode) === "bypassPermissions" || /^review-/.test(name) }); t.tmux = r.tmux; }
   } catch (e: any) { return `could not start ${name}: ${e?.message || e}`; }
   p.threads.push(t); pjSave(); console.log(`[project] ${p.name}: started ${name} [${agent}] on ${nodeLabel(node)}`);

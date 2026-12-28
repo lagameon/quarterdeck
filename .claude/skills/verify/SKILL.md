@@ -57,7 +57,20 @@ stream is open, and removes what it created. For a case it does not cover, start
 A Codex test leaves a record under `~/.codex/sessions` and may add a trust entry for the folder to
 `~/.codex/config.toml`: remove both.
 
-## 5. Before pushing
+## 5. The projects code
+
+After a change to coordinated projects — `lib/projects.ts`, the "coordinated projects" part of `server.ts`,
+`scripts/qd` — or to what they rest on (sending, session phase, Codex records), run:
+
+```sh
+bun scripts/pjcheck.ts --cwd <an empty folder trusted in Claude Code> [--no-codex]
+```
+
+It brings its own server, port, config and sessions, and removes them; no test server is needed. It must end with
+"nothing failed". A step that is reported as skipped was not checked: say so. After a run that was killed, start it again
+with the same folder: it first removes what the earlier run left.
+
+## 6. Before pushing
 
 - Stop the test server; check no test session, tmux session or temp folder is left.
 - This repository is public. Scan what you are about to push for names, addresses, host names and paths of the

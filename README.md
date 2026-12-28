@@ -119,6 +119,7 @@ Browsers only allow Web Push on HTTPS. Tailscale can provide a certificate:
 | `profiles` | `[]` | Extra Claude accounts: `[{ "id": "work", "dir": "~/.claude-work" }]`, see [Several accounts](#several-accounts). |
 | `diskWarnPct` | `10` | Below this much free disk space (the home folder's volume) the dashboard warns and a push goes out once a day. |
 | `lang` | `"en"` | Interface language: `"en"` or `"zh"` (Chinese). Also used for push texts. Each device can switch for itself at the bottom of the dashboard. Translations live in `public/i18n.js` (English text is the key; anything missing shows in English). |
+| `projectThreadModel` | — | Model of the Claude threads a [coordinator](#projects-with-a-coordinator) starts, reviewers included, e.g. `"haiku"`. Without it they use the account's default model. |
 | `plugins` | `[]` | Paths of optional plug-in modules, see [Plug-ins](#plug-ins). |
 | `dataDir` | `~/.local/share/quarterdeck` | Where the usage-stats cache is kept. |
 | `watchdogSeconds` | `45` | If the server's main thread is stuck this long, it exits so launchd / systemd starts a fresh one (`0` = off). |
@@ -307,6 +308,8 @@ If you run a collector that exposes JSON like below, set `quotaUrl` and the over
 ```
 
 (`day` 0 = Sunday; a failure also shows on the dashboard; `POST /api/selfcheck` runs it now.) The steps for checking a change by hand are in `.claude/skills/verify/SKILL.md`, which Claude Code loads as the `verify` skill in this repository.
+
+**Project check.** `bun scripts/pjcheck.ts --cwd <the same trusted, empty folder>` does the same for [projects with a coordinator](#projects-with-a-coordinator): it starts a Quarterdeck of its own on a free port with a temporary config, builds a project around a throw-away Haiku session, has it start threads, and checks reports, limits, pause and resume, the daily budget, renaming, a review and removal. Threads run on Haiku through `projectThreadModel`; when Codex is installed, one Codex thread and one Codex review run too (`--no-codex` leaves them out). The folder is a git repository only while the check runs, and everything it created is removed at the end, also after a failure. A run takes about two minutes and three or four short Haiku sessions. Without `--cwd` it takes the folder from `selfCheck` in the config. It needs a Claude login, so it is not part of the GitHub workflow.
 
 **Screenshots and releases.** `python3 scripts/demo/shots.py` regenerates `docs/img/` (it starts a throw-away server and answers every request from fictional data in `scripts/demo/fixtures.py`, so no real session can end up in a picture). `scripts/release.sh` prints the notes for the next release from the commit subjects; `--publish` tags it and creates the GitHub release. The project page in `docs/` is plain HTML served by GitHub Pages.
 

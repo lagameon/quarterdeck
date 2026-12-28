@@ -21,7 +21,8 @@
   "description": "Web/phone remote for Claude Code background sessions over Tailscale",
   "license": "MIT",
   "scripts": {
-    "start": "bun server.ts"
+    "start": "bun server.ts",
+    "pjcheck": "bun scripts/pjcheck.ts"
   },
   "engines": {
     "bun": ">=1.3.10"
