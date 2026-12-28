@@ -15,6 +15,8 @@ Changes since 0.4.0, up to 2026-12-28.
 - Statistics, accounts, machines, language and quiet hours have a page of their own, *Usage*. A red dot beside it means a machine needs a look. The previous home page is still there: the switch is at the bottom of that page.
 - Interactive sessions to resume and terminals are no longer listed; they turn up in the filter and with `⌘K`.
 
+- The default home page beside the sidebar (from 900 px wide): project cards are larger and come first, with up to three lines of the coordinator's last words as plain text, every open thread as a link with a dot in the colour of its state (at most two rows, then `+N`), and tokens, finished threads and round trips. Statistics are one line that unfolds to all of them; the device remembers it. The machines follow. The cards of sessions, which repeated the sidebar, are gone there: *handled* and *all handled* are on the project pages. Narrower screens are unchanged.
+
 ### In a conversation
 
 - A message with files goes to the conversation it was written in, also when another one is open by the time the files are there; the page then says so. One that could not be sent waits there with its files. A half-written message stays with its conversation when you look at another one.

@@ -58,3 +58,23 @@ export function parseQdOps(input) {
   }
   return ops;
 }
+
+/** A message as one line of plain words, for an excerpt: no Markdown marks, no table rows, no code blocks. If nothing else
+ *  is in it, the words of the table or of the code. Identifiers keep their underscores, "2 * 3" its star. */
+export function plainWords(text) {
+  const src = String(text || ""), lines = src.replace(/^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1[^\n]*$|$(?![\s\S]))/gm, "\n").split("\n");
+  const sep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l) && l.includes("|"), out = lines.map((l) => (/^\s*\|/.test(l) ? null : l));
+  lines.forEach((l, i) => {                                     // a table can also be written without the outer bars: known by its separator line
+    if (!sep(l)) return; out[i] = null; if (lines[i - 1]?.includes("|")) out[i - 1] = null;
+    for (let k = i + 1; k < lines.length && lines[k].includes("|"); k++) out[k] = null;
+  });
+  const inline = (s) => s.replace(/!?\[([^\]]*)\]\([^)\s]*(?:\s+"[^"]*")?\)/g, "$1").replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1").replace(/<(https?:[^>\s]+)>/g, "$1").replace(/`+/g, "")
+    .replace(/(\*{1,3}|~~)(?=\S)([^\n]*?\S)\1/g, "$2").replace(/(^|[\s(])(_{1,2})(?=\S)([^\n]*?\S)\2(?=$|[\s).,:;!?])/g, "$1$3");
+  const item = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, stop = (s, c) => (/[\p{L}\p{N})\]"'%]$/u.test(s) ? s + c : s), kept = out.filter((l) => l !== null && l.trim() && !/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(l)).map((l) => l.replace(/^\s*(?:>\s?)+/, ""));
+  const words = kept.map((l, i) => { const h = /^\s*#{1,6}\s+/; if (h.test(l)) return stop(inline(l.replace(h, "").replace(/\s+#+\s*$/, "")).trim(), ":"); if (item.test(l)) return stop(inline(l.replace(item, "")).trim(), kept[i + 1] && item.test(kept[i + 1]) ? ";" : kept[i + 1] ? "." : ""); return inline(l); }).join(" ").replace(/\s+/g, " ").trim();
+  return words || inline(src.split("\n").filter((l) => !sep(l) && !/^\s*(```|~~~)/.test(l)).join(" ").replace(/\|/g, " ")).replace(/\s+/g, " ").trim();
+}
+/** What a thread needs from you: the groups of the project page, and the colour and order of the dots on a project's card. */
+export const threadGroup = (x) => (x.state === "done" ? "done" : x.state === "asking" ? "ask" : x.land?.ahead > 0 && x.state !== "working" ? "merge" : x.state === "working" || x.state === "starting" ? "run" : "rest");
+/** The open threads in that order, so that what is cut off when there are many is what needs you least. */
+export const openThreads = (xs) => { const rank = ["ask", "merge", "run", "rest"]; return xs.filter((x) => x.state !== "gone" && x.state !== "done").sort((a, b) => rank.indexOf(threadGroup(a)) - rank.indexOf(threadGroup(b))); };

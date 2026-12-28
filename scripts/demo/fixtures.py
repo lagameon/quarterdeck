@@ -205,6 +205,14 @@ HOME_FLEET = copy.deepcopy(FLEET)
 HOME_FLEET["nodes"][0]["data"]["machine"]["health"]["disk"].update({"freePct": 6.1, "freeGB": 56.7, "low": True})
 HOME_PROMPTS = {"job:a41c07e2": MENU, "job:5e010002": ASK_SYN}                       # what each asking session shows on its screen; the others show no menu
 
+# The home page with the sidebar: a coordinator's message that starts with a table, a project with more threads than fit on its card, an account near its limit
+DASH = copy.deepcopy(HOME)
+DASH["projects"][3]["coordinator"]["last"] = (__import__("pathlib").Path(__file__).resolve().parents[2] / "test/fixtures/coordinator-table.md").read_text()
+DASH["projects"][2]["threads"] = [_th(f"page-{n}", f"ee{n:06d}", "idle", "", 200) for n in range(1, 13)] + [_th("starting-one", "ee000090", "starting", "", 0), _th("gone-one", "ee000091", "gone", "", 90)] + DASH["projects"][2]["threads"] + [_th("asks-last", "ee000099", "asking", "Which size first?", 2)]
+DASH["projects"][2]["threads"][0]["title"] = "Product list & filters"
+DASH_STATS = copy.deepcopy(HOME_STATS); DASH_STATS["quota"]["bars"][0]["w"] = 91; DASH_STATS["quota"]["bars"][1].update({"state": "auth", "w": 28})
+DASH_STATS["quota"]["bars"][2].update({"state": "stale", "ageHours": 30})
+
 # The same machine later in the day: everything answered and merged, some work still running.
 QUIET = copy.deepcopy(HOME)
 QUIET["jobs"] = [j for j in QUIET["jobs"] if j["id"] not in ("a41c07e2", "1a9047c3")]

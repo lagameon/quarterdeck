@@ -41,4 +41,4 @@ line made anonymous.
 3. **Read the file** — a screen contains whatever was on it. Replace paths, host names and account details.
 4. Add a `describe` block for it in `livetext.test.ts` (copy one of the recorded ones) and run `bun test`.
 
-Not covered here: the page itself. `python3 scripts/demo/pagecheck.py` clicks through the list and the selected row in WebKit; typewriter, scrolling and touch are checked by hand.
+Not covered here: the page itself. `python3 scripts/demo/pagecheck.py` clicks through the list and the selected row, and the default home page (`dash`), in WebKit; typewriter, scrolling and touch are checked by hand.

@@ -8,7 +8,7 @@ Starts a throw-away Quarterdeck on a spare port with an empty config, opens it i
 EVERY API call and live connection from scripts/demo/fixtures.py — the pictures can never contain a real session.
 Output: docs/img/*.png and docs/img/demo.gif.
 """
-import json, os, subprocess, sys, tempfile, time, io
+import atexit, json, os, shutil, subprocess, sys, tempfile, time, io
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from PIL import Image
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]; OUT = ROOT / "docs" / "img"; OUT.mkd
 PORT = int(os.environ.get("QD_DEMO_PORT", "7790")); BASE = f"http://127.0.0.1:{PORT}"
 
 def start_server():
-    conf = Path(tempfile.mkdtemp(prefix="qd-demo-"))
+    conf = Path(tempfile.mkdtemp(prefix="qd-demo-")); atexit.register(shutil.rmtree, conf, ignore_errors=True)      # this one folder, when the script ends
     (conf / "config.json").write_text(json.dumps({"owner": "demo@example.com", "port": PORT, "bindTailscale": False, "nodeId": "desk", "nodeLabel": "Desk"}))
     env = {**os.environ, "QUARTERDECK_CONFIG_DIR": str(conf), "QUARTERDECK_DATA_DIR": str(conf)}
     p = subprocess.Popen(["bun", "server.ts"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -4,7 +4,7 @@ import { WebLinksAddon } from "/vendor/addon-web-links.mjs";
 import { marked } from "/vendor/marked.mjs";
 import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
-import { parseNotice, parseQdOps, parseReport } from "/pjtext.js";
+import { openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, reportOf } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
@@ -617,26 +617,33 @@ function renderPjStrip(show) {
   const el = $("#pjStrip"); if (!el) return; const ps = show ? data.projects || [] : [], big = wide();
   const html = ps.map((r) => {
     const c = r.coordinator, last = c?.last || "", need = (last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || "", asks = !!need || c?.state === "blocked";
-    const live = r.threads.filter((x) => x.state !== "gone" && x.state !== "done"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length, ask = live.filter((x) => x.state === "asking").length;
-    const line = (need || last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, big ? 500 : 150), href = projHref(r.roots[0].cwd, r.roots[0].node);
+    const live = openThreads(r.threads), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length, ask = live.filter((x) => x.state === "asking").length;
+    const line = big ? plainWords(need || last).slice(0, 500) : (need || last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 150), href = projHref(r.roots[0].cwd, r.roots[0].node);
     const cls = asks || ask ? "blocked" : run || c?.state === "working" ? "working" : "", said = esc(line) || `<i>${t("the coordinator has not said anything yet")}</i>`;
     const marks = `${r.paused ? `<span class="chip blocked">⏸</span>` : ""}${asks || ask ? `<span class="chip blocked">${t("needs you")}</span>` : ""}`;
     if (big) return bigCard(r, { live, cls, href, said, marks, need: !!need });
     return `<a class="pjc ${cls}" href="${href}"><div class="pjc1"><b>${esc(r.name)}</b>${marks}${run ? `<span class="chip working">${run} ▶</span>` : ""}${merge ? `<span class="chip tomerge">${merge} ↑</span>` : ""}<span class="pjn">${live.length}</span></div><div class="pjc2 ${need ? "need" : ""}">${said}</div></a>`;
   }).join("");
   el.classList.toggle("pjcards", big);
-  if (el._html !== html) { el._html = html; el.innerHTML = html; }
-  el.hidden = !html;
+  if (el._html !== html) { el._html = html; el.innerHTML = html; el._fit = 0; }
+  el.hidden = !html; if (big) fitDots(el);
 }
-// What a thread needs from you — the groups of the project page, the colours of the dots on a project's card.
-const threadGroup = (x) => (x.state === "done" ? "done" : x.state === "asking" ? "ask" : x.land?.ahead > 0 && x.state !== "working" ? "merge" : x.state === "working" || x.state === "starting" ? "run" : "rest");
+// At most two rows of threads on a card; the rest is a "+N" that leads to the project. How many fit is known only once they are drawn.
+function fitDots(el) {
+  if (!el.clientWidth || el._fit === el.clientWidth) return; el._fit = el.clientWidth;
+  el.querySelectorAll(".pjcard-ths").forEach((box) => {
+    const more = box.lastElementChild, xs = [...box.children].slice(0, -1); more.hidden = true; for (const x of xs) x.hidden = false;
+    const rows = () => new Set([...box.children].filter((x) => !x.hidden).map((x) => x.offsetTop)).size;
+    for (let n = xs.length; n > 1 && rows() > 2; ) { xs[--n].hidden = true; more.hidden = false; more.textContent = `+${xs.length - n}`; more.title = t("{n} more", { n: xs.length - n }); }
+  });
+}
 // The project's link covers the whole card (a link cannot hold other links); the threads' links lie above it.
 function bigCard(r, { live, cls, href, said, marks, need }) {
   const home = r.roots[0].node || "", done = r.threads.filter((x) => x.state === "done").length, rest = !cls && !live.some((x) => threadGroup(x) !== "rest");
   const dot = (x) => { const g = threadGroup(x), state = g === "merge" ? "Ready to merge" : TSTATE[x.state] || x.state;
     return `<a class="pjcard-th ${g}" href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
   const foot = [r.use ? t("{n} tokens today", { n: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : "", t("{n} round trips this hour", { n: r.trips || 0 })].filter(Boolean).join(" · ");
-  return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"><div class="pjcard-top"><a class="pjcard-name" href="${href}">${esc(r.name)}</a>${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}</div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
+  return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"><div class="pjcard-top"><a class="pjcard-name" href="${href}">${esc(r.name)}</a>${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}<a class="pjcard-more" href="${href}" hidden></a></div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
 const landText = (land) => `${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}`;
@@ -1473,6 +1480,7 @@ function go() {
 addEventListener("resize", () => {
   const was = document.body.classList.contains("wide"); applyLayout(); renderSide();
   if (!cur && isHome(route().view) && (newHome() ? !typingNow() : was !== wide())) renderDash();      // the previous home page: only when the sidebar comes or goes (a tablet is turned)
+  if (wide() && !$("#dash").hidden && $("#pjStrip")) fitDots($("#pjStrip"));
   if (cur?.tab === "split" && !wide()) setTab("chat");
 });
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -98,8 +98,8 @@ def desktop(b):
     row(D, PAY).click(); D.keyboard.press("Enter"); pause(D, 600); ok("Enter opens the conversation, the list stays", "/job/a41c07e2" in D.url and D.is_visible("#sideList") and sel(D) == PAY)
     row(D, "job:/7be2190d").click(); pause(D, 400); ok("there a row opens the next conversation", "/job/7be2190d" in D.url); D.click("#home"); pause(D, 300); ok("the name leads back", D.is_visible("#homeA"))
     D.goto(S.BASE + "/#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"); pause(D, 500); ok("the project page", D.locator(".coord [data-land]").count() > 0)
-    D.goto(S.BASE + "/#/usage"); pause(D, 400); ok("the usage page", D.locator(".tile").count() > 5); D.click('[data-home="old"]'); pause(D, 500); ok("the old home page and sidebar", D.locator(".pjc").count() == 4 and D.locator("#sideList .si").count() > 5 and D.is_hidden("#listHead") and D.is_visible("#newBtn"))
-    D.reload(); pause(D, 900); ok("…and after a reload", D.locator(".pjc").count() == 4); D.keyboard.press("e"); D.locator('[data-home="new"]').first.click(); pause(D, 400); ok("back to the new one", D.locator("#sideList .lr").count() > 10)
+    D.goto(S.BASE + "/#/usage"); pause(D, 400); ok("the usage page", D.locator(".tile").count() > 5); D.click('[data-home="old"]'); pause(D, 500); ok("the old home page and sidebar", D.locator(".pjcard").count() == 4 and D.locator("#sideList .si").count() > 5 and D.is_hidden("#listHead") and D.is_visible("#newBtn"))
+    D.reload(); pause(D, 900); ok("…and after a reload", D.locator(".pjcard").count() == 4); D.keyboard.press("e"); D.locator('[data-home="new"]').first.click(); pause(D, 400); ok("back to the new one", D.locator("#sideList .lr").count() > 10)
     return [A, B, C, D, other]
 
 def reviewed(b):
@@ -233,7 +233,49 @@ def phone(b):
     row(Z, FORM).tap(); pause(Z, 300); txt = Z.inner_text("#listHead") + Z.inner_text("#sheet"); ok("Chinese", "6 件等你" in txt and "审查有问题" in txt and "看审查" in txt and "没验证的" in txt and "Merge" not in txt)
     return [P, Z]
 
-PARTS = {"desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
+def dash(b):
+    """The default home page (not the one list): project cards and the folded statistics beside the sidebar, the old page without it."""
+    def old(w, h, lang="en", ready=True):
+        st = S.home_state(); st["api"].update({"/api/sessions": copy.deepcopy(F.DASH), "/api/stats": F.DASH_STATS if ready else {"ready": False}, "/api/ui": {"lang": lang}})
+        ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script("localStorage.setItem('home', 'old')"); pg.st, pg.errs = st, []; pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.goto(S.BASE); return pg
+    W, T, N, Z, U = old(1440, 900), old(1180, 820), old(390, 844), old(1440, 900, "zh"), old(1180, 820, ready=False); pause(U, 1800)
+    card = lambda pg, i: pg.locator("#dash .pjcard").nth(i); groups = lambda pg, i: pg.evaluate("i => [...document.querySelectorAll('#dash .pjcard')[i].querySelectorAll('.pjcard-th')].map(e => [e.querySelector('span').textContent, e.classList[1]])", i)
+    print("project cards beside the sidebar")
+    ok("each state its own dot, what needs you first", groups(W, 1) == [["synonyms", "ask"], ["ranking", "merge"], ["indexer", "run"]])
+    ok("four states, four looks", len(set(W.evaluate("['ask', 'merge', 'run', 'rest'].map(g => getComputedStyle(document.querySelector(`#dash .pjcard-th.${g} i`)).backgroundColor)"))) == 4 and W.evaluate("getComputedStyle(document.querySelector('#dash .pjcard-th.run i')).animationName") != "none" and W.evaluate("getComputedStyle(document.querySelector('#dash .pjcard-th.rest i')).animationName") == "none")
+    r = card(W, 0).inner_text(); ok("Codex and the other machine are named, this machine is not", "Codex" in r and "GPU box" in r and "Desk" not in r and "Claude" not in r)
+    ok("finished threads are only counted", "changelog" not in r and "3 finished" in r and "8.4M tokens today" in r and "7 round trips this hour" in r)
+    ok("NEEDS YOU: only that part, and the mark", card(W, 0).locator(".pjcard-said").inner_text().startswith("the fix changes") and "needs you" in r and "needs you" not in card(W, 3).inner_text() and "⏸" in card(W, 2).inner_text())
+    said = card(W, 3).locator(".pjcard-said").text_content(); ok(f"a message that starts with a table: {said[:40]}…", said.startswith("Where things stand: The size table") and not any(x in said for x in ("|", "#", "```", "**", "](")))
+    names = [n for n, _ in groups(W, 2)]; ok("a renamed thread by its title; closed ones are not there", "Product list & filters" in names and "page-1" not in names and "gone-one" not in names)
+    for pg, n in ((W, 3), (T, 2)):
+        ok(f"{n} in a row, equally tall, the last line at the bottom", pg.evaluate("""n => { const c = [...document.querySelectorAll('#dash .pjcard')].slice(0, n), r = c.map(e => e.getBoundingClientRect()), f = c.map(e => e.querySelector('.pjcard-foot').getBoundingClientRect().bottom);
+            return new Set(r.map(x => Math.round(x.top))).size === 1 && document.querySelectorAll('#dash .pjcard')[n].getBoundingClientRect().top > r[0].bottom && [r.map(x => x.bottom), f].every(v => Math.max(...v) - Math.min(...v) < 1) }""", n))
+        seen = pg.evaluate("""() => { const b = document.querySelectorAll('#dash .pjcard')[2].querySelector('.pjcard-ths'), v = [...b.children].filter(x => !x.hidden); return { rows: new Set(v.map(x => x.offsetTop)).size, n: v.length - 1, all: b.children.length - 1, more: v.at(-1).textContent, first: v[0].textContent } }""")
+        ok(f"many threads: two rows and {seen['more']}, the one that asks is there", seen["rows"] == 2 and seen["all"] == 16 and seen["n"] < 16 and seen["more"] == f"+{16 - seen['n']}" and seen["first"] == "asks-last")
+    ok("few threads: no +N", W.locator("#dash .pjcard-more:visible").count() == 1)
+    before = T.locator("#dash .pjcard-th:visible").count(); T.set_viewport_size({"width": 1340, "height": 820}); pause(T, 200); ok("a wider window shows more of them at once", T.locator("#dash .pjcard-th:visible").count() > before); T.set_viewport_size({"width": 1180, "height": 820})
+    print("where a tap leads")
+    card(W, 1).locator(".pjcard-th", has_text="ranking").tap(); pause(W, 200); ok("a thread", W.url.endswith("#/job/5e010001")); W.goto(S.BASE + "/#"); pause(W, 300)
+    card(W, 0).locator(".pjcard-th", has_text="load-test").tap(); pause(W, 200); ok("a thread on another machine", W.url.endswith("#/job/9a1d0002/gpu")); W.goto(S.BASE + "/#"); pause(W, 300)
+    W.locator("#dash .pjcard-more:visible").tap(); pause(W, 300); ok("+N: the project", "#/proj/" in W.url and "shop-web" in W.url); ok("a project page keeps its cards", W.locator("#dash .cols .card").count() > 0 and W.locator("#dash .pjcard").count() == 0); W.goto(S.BASE + "/#"); pause(W, 300)
+    q = card(W, 1).locator(".pjcard-foot").bounding_box(); W.mouse.click(q["x"] + 20, q["y"] + 5); pause(W, 300); ok("anywhere else on the card: the project", "#/proj/" in W.url and W.url.endswith("search")); W.goto(S.BASE + "/#"); pause(W, 300)
+    print("statistics and the rest")
+    line = W.inner_text("#overview"); done, out = W.evaluate("QD.jobs().filter(j => j.state === 'done' && new Date(j.updatedAt).toDateString() === new Date().toDateString()).length"), F.DASH_STATS["days"][-1]["out"] // 1000
+    ok(f"one line: {line.strip()[:120]}", f"{done} finished today" in line and f"{out}k output tokens today" in line and W.locator("#overview .tile").count() == 0 and W.evaluate("document.querySelector('#overview').offsetHeight") < 60)
+    near = W.locator("#overview .near").all_inner_texts(); ok("91% is coloured, 41% is not; an expired login shows no number, an old one its age", near == ["default 91%", "⚠ work"] and "28%" not in line and "Codex 41% (30h old)" in line)
+    ok("a machine that needs a look shows with the statistics folded, under them", W.locator("#dashBody .hint.warn", has_text="disk almost full").is_visible() and W.evaluate("document.querySelector('#dashBody .hint.warn').getBoundingClientRect().top > document.querySelector('#overview').getBoundingClientRect().bottom"))
+    ok("cards, plug-ins, statistics, in this order", W.evaluate("['pjStrip', 'pluginTop', 'overview', 'dashBody'].map(i => [...document.querySelector('#dash').children].indexOf(document.getElementById(i))).every((x, i, a) => !i || x > a[i - 1])") and not W.evaluate("document.querySelector('#pluginTop').hidden"))
+    W.click("#ovToggle"); ok("unfolded: all of it", W.locator("#overview .tile").count() == 10 and W.locator("#overview .chart").count() == 2 and W.locator("#overview .top-s a").count() == 4); W.reload(); pause(W, 1200); ok("remembered", W.locator("#overview .tile").count() == 10); W.click("#overview .ov-x"); W.reload(); pause(W, 1200); ok("folded again, remembered", W.locator("#overview .tile").count() == 0 and W.locator("#overview .ov-sum").count() == 1)
+    ok("no session cards beside the sidebar; the settings stay", W.is_visible("#side") and W.locator("#dash .card").count() == 0 and W.locator("#shellBtn, [data-quiet], [data-lang], [data-home]").count() >= 6)
+    ok("numbers not there yet", "building usage stats" in U.inner_text("#overview") and U.locator("#dash .pjcard").count() == 4)
+    zh = Z.inner_text("#dash"); ok("Chinese", all(x in zh for x in ("今天 8.4M tokens", "已完成 3 条", "这小时往返 7 次", "全部统计", "今天输出", "额度（7 天）", "30 小时前")) and not any(x in zh for x in ("today", "round trips", "All statistics")))
+    print("without the sidebar")
+    ok("the phone keeps its cards and its strip", N.is_hidden("#side") and N.locator("#dash .card").count() > 20 and N.locator("#pjStrip .pjc").count() == 4 and N.locator("#dash .pjcard").count() == 0 and N.locator(".ov-sum").count() == 0 and N.locator(".ov-line").count() == 1)
+    T.set_viewport_size({"width": 820, "height": 1180}); pause(T, 150); ok("a tablet turned upright: the cards are there at once", T.locator("#dash .card").count() > 20 and T.locator("#pjStrip .pjc").count() == 4); T.set_viewport_size({"width": 1180, "height": 820}); pause(T, 150); ok("…and turned back", T.locator("#dash .card").count() == 0 and T.locator("#dash .pjcard").count() == 4)
+    return [W, T, N, Z, U]
+
+PARTS = {"dash": dash, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

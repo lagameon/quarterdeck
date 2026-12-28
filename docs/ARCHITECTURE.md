@@ -39,7 +39,7 @@ Five ideas explain most of the code:
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
-| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `home.js` (what is in the list, and where), `pjtext.js` (reads a coordinator's messages), `sw.js` |
+| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `home.js` (what is in the list, and where), `pjtext.js` (reads a coordinator's messages; what a thread needs), `sw.js` |
 | `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
@@ -329,7 +329,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | The list | `renderList`, `rowHtml`; the rules in `home.js` | From 760 px beside the page, on a phone the page itself (`applyLayout`) |
 | The selected row | `renderPane`, `paneHtml`, `paneChat`, `lookAtSel` | `#homeA`, on a phone `#sheet`; see below |
 | Usage page | `renderUsage`, `renderOverview`, `machinesBlock` | `#/usage`; also the device's settings |
-| Project page, previous home page | `renderDash`, `jobCard`, `codexCard`, `finishedSection` | A project page is the previous dashboard narrowed to one folder |
+| Project page, default home page | `renderDash`, `jobCard`, `codexCard`, `finishedSection` | A project page is this dashboard narrowed to one folder; beside the sidebar the home page draws no session cards, see below |
 | Switcher, previous sidebar | `allItems`, `renderFind`, `renderSide` | |
 | Header of a session | `refreshMeta` | Stop, pin, notification setting, context, handover (`handoff`) |
 | Views | `setTab` | `chat`, `term`, `split`, `changes`, `pj`; the choice is remembered per kind of session |
@@ -360,13 +360,20 @@ What to know before changing it:
 - The conversation under the row is a `miniChat` with `unwatched`: it must not count as being read, or the phone gets no push.
 - `newHome()` is the switch back to the previous home page, kept on the device; both draw into `#dash`.
 
+**The default home page** (`newHome()` false) has two forms, chosen by `wide()` (900 px, where the sidebar shows):
+
+- Beside the sidebar: `renderPjStrip` draws `bigCard`s, then `#pluginTop`, `renderOverview` as one line until unfolded (`ovOpen`, the same device setting as on a phone), `machinesBlock`, and the device's settings. No session cards: the sidebar lists the same sessions.
+- Without it: a strip of small project cards and the columns of session cards.
+- The excerpt on a big card is `plainWords`, a thread's colour and place `threadGroup` and `openThreads` (all in `pjtext.js`; the project page groups by the same `threadGroup`). `fitDots` hides what does not fit in two rows once the card is drawn, from the end, so a thread that asks is the last to go.
+- The style rules stand between `@project-cards` and `@end` in `style.css` and start from `#dash`. Tests: `test/dashcards.test.ts`, `pagecheck.py dash`.
+
 **The message box** belongs to the open conversation: text and files are put away (`putAway`) and brought back (`openDraft`) per `ctxKey`.
 A message leaves the box when Send is pressed; one that was not sent goes back into its own conversation's (`putBack`). `/api/send` presses
 no Enter while a question is on the screen: it looks before the text goes in and again before the Enter.
 
 **Coordinated projects on the page:**
 
-- *Project page*: `coordBlock` (coordinator, threads grouped by what they need), `openPjDlg` (settings), `renderPjStrip` (cards on the home page). Buttons are wired in `renderDash`.
+- *Project page*: `coordBlock` (coordinator, threads grouped by what they need), `openPjDlg` (settings), `renderPjStrip`, `bigCard` (cards on the home page). Buttons are wired in `renderDash`.
 - *Thread bar*: `threadBarHtml`, `renderThreadBar`, `threadBarTap`: the project's conversations across the top.
 - *Threads view*: `renderPeer`, `peerThread`, `peerLayout`: one thread beside its coordinator, drawn by `miniChat`, a smaller reader of the same stream.
 - *Waiting questions*: `threadAsksTick` (every 3 s) lists asking threads above the message box; it answers only if the question is still the same.
