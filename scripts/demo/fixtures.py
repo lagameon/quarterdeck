@@ -218,11 +218,13 @@ def _hours():
         hs = [int(v * f * rough(h) * 1000) for h, v in enumerate(day)] if d.weekday() < 5 else [int(9000 * rough(h)) if h in (10, 11, 20) else 0 for h in range(24)]
         if i == 9: hs[21:] = [88_000, 131_000, 140_000]
         if i == 10: hs[:6] = [152_000, 149_000, 160_000, 138_000, 91_000, 22_000]
+        if i == 13 and hour < 9: hs[0] = 24_000                  # so that today has something at any hour the demo runs
         out.append([None if i == 13 and h > hour else v for h, v in enumerate(hs)])
     return out
 DASH_STATS = copy.deepcopy(HOME_STATS)
 for _d, _h in zip(DASH_STATS["days"], _hours()): _d.update({"hours": _h, "out": sum(v or 0 for v in _h)}); _d["models"] = {"opus": _d["out"] * 4 // 5, "haiku": _d["out"] // 5}
 DASH_STATS["top"] = [{"name": "nightly eval sweep over all checkpoints of the spring release", "href": "#/job/9f00d1e5/gpu", "tokens": 1_240_000, "node": "GPU box"}] + DASH_STATS["top"][1:] + [{"name": "log rotation", "href": "#/job/ab010003", "tokens": 96_000}]
+DASH_STATS["topOut"] = [{**x, "tokens": DASH_STATS["days"][-1]["out"] * p // 100} for x, p in zip(DASH_STATS["top"], (38, 22, 14, 10, 5))]
 DASH_STATS["machines"] = [{"id": i, "label": l, "ok": True, "hours": True, "out": DASH_STATS["days"][-1]["out"] * p // 10, "inp": 9_000_000 * p} for i, l, p in (("desk", "Desk", 6), ("laptop", "Laptop", 3), ("gpu", "GPU box", 1))]
 DASH_STATS["quota"]["bars"][0]["w"] = 91; DASH_STATS["quota"]["bars"][1].update({"state": "auth", "w": 28})
 DASH_STATS["quota"]["bars"][2].update({"state": "stale", "ageHours": 30})

@@ -606,9 +606,8 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 
 /* @project-cards: checked by test/dashcards.test.ts up to @end */
 /* the same beside the sidebar: larger cards, every open thread a link (every rule starts from #dash) */
-#dash #pjStrip.pjcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; overflow: visible; padding: 2px 0 12px; }
+#dash #pjStrip.pjcards { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; align-items: stretch; overflow: visible; padding: 2px 0 12px; }
 #dash #pjStrip.pjcards[hidden] { display: none; }
-@media (min-width: 1360px) { #dash #pjStrip.pjcards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 #dash .pjcard { position: relative; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px; }
 #dash .pjcard.working { border-left-color: var(--accent2); } #dash .pjcard.blocked { border-left-color: var(--warn); }
 #dash .pjcard-top { display: flex; align-items: center; gap: 6px; } #dash .pjcard-top .chip { flex: none; }
@@ -623,21 +622,21 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 #dash .pjcard-th.run i { background: var(--accent2); animation: af-pulse2 1.2s ease-in-out infinite; } #dash .pjcard-th.ask i { background: var(--warn); } #dash .pjcard-th.merge i { background: var(--ok); }
 #dash .pjcard-th.rest { color: var(--dim); }
 #dash .pjcard-more { position: relative; z-index: 1; padding: 5px 4px; font-size: 13.5px; color: var(--accent2); text-decoration: none; }
-#dash .pjcard-foot { color: var(--dim); font-size: 11.5px; margin-top: auto; padding-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+/* a dot before every figure; the one that begins a line is clipped away (clipping lifts the line above the card's link: taps go through) */
+#dash .pjcard-foot span { display: inline-block; white-space: nowrap; } #dash .pjcard-foot span::before { content: "·"; display: inline-block; width: 11px; text-align: center; } #dash .pjcard-foot { margin-left: -11px; clip-path: inset(0 0 0 11px); pointer-events: none; color: var(--dim); font-size: 11.5px; margin-top: auto; padding-top: 2px; font-variant-numeric: tabular-nums; }
 @media (hover: hover) { #dash .pjcard:hover { background: var(--panel2); } #dash .pjcard-th:hover > span:first-of-type { text-decoration: underline; } }
 @media (prefers-reduced-motion: reduce) { #dash .pjcard-th.run i { animation: none; } }
-/* statistics: the activity map (a row per day, a column per hour) and three groups beside it. The blue steps were computed for the dark
+/* statistics: the activity map (a row per day, a column per hour) and three groups under it. The blue steps were computed for the dark
    page: one hue, even steps in lightness, the darkest 2.7:1 on --bg (test/activity.test.ts holds them to that). Amber and red mean a state. */
 #dash #pjStrip.pjcards { padding-bottom: 0; } #dash #pjStrip.pjcards:not([hidden]) ~ #pluginTop:not(:empty) { margin-top: 24px; }
-#dash .actm { --s0: #1a1e27; --s1: #1757ac; --s2: #2370cd; --s3: #519ced; --s4: #84b9f3; --s5: #b6d5f8; container-type: inline-size; margin: 24px 0; font-size: 13px; color: var(--dim); }
+#dash .actm { --s0: #1a1e27; --s1: #1757ac; --s2: #2370cd; --s3: #519ced; --s4: #84b9f3; --s5: #b6d5f8; --row: 18px; --totals: 174px; container-type: inline-size; max-width: 1200px; margin: 24px 0; font-size: 13px; color: var(--dim); }
 #dash .actm h3 { margin: 0 0 8px; font-size: 12px; font-weight: 400; color: var(--dim); } #dash .actm > h3 { margin-bottom: 12px; } #dash .actm p { margin: 0; }
 #dash .actm-cols { display: flex; flex-direction: column; gap: 24px; } #dash .actm-left { min-width: 0; }
-@container (min-width: 1100px) { #dash .actm-cols { flex-direction: row; } #dash .actm-left { flex: 62; } #dash .actm-right { flex: 38; } }
-#dash .actm-map { display: block; } #dash .actm-hours { position: relative; height: 16px; margin: 0 134px 0 42px; font-size: 11px; line-height: 12px; font-variant-numeric: tabular-nums; } #dash .actm-hours span { position: absolute; transform: translateX(-50%); }
-#dash .actm-row { display: flex; align-items: center; height: 14px; } #dash .actm-day { flex: 0 0 42px; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; } #dash .actm-day i { font-style: normal; opacity: .75; } #dash .actm-row.we .actm-day { opacity: .65; } #dash .actm-row.today .actm-day { color: var(--text); }
-#dash .actm-cells { flex: 1; min-width: 0; height: 14px; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); background: linear-gradient(#3a4150, #3a4150) 25% 0 / 1px 100% no-repeat, linear-gradient(#3a4150, #3a4150) 50% 0 / 1px 100% no-repeat, linear-gradient(#3a4150, #3a4150) 75% 0 / 1px 100% no-repeat; }
-#dash .actm-cells i { height: 14px; border: 1px solid transparent; background-clip: padding-box; border-radius: 4px; } #dash .actm .s0 { background-color: var(--s0); } #dash .actm .s1 { background-color: var(--s1); } #dash .actm .s2 { background-color: var(--s2); } #dash .actm .s3 { background-color: var(--s3); } #dash .actm .s4 { background-color: var(--s4); } #dash .actm .s5 { background-color: var(--s5); }
-#dash .actm-total { flex: 0 0 134px; height: 14px; padding-left: 8px; display: flex; align-items: center; gap: 6px; } #dash .actm-total i { flex: none; height: 6px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--s3); } #dash .actm-total b { font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; }
+#dash .actm-map { display: block; } #dash .actm-hours { position: relative; height: 16px; margin: 0 var(--totals) 0 42px; font-size: 11px; line-height: 12px; font-variant-numeric: tabular-nums; } #dash .actm-hours span { position: absolute; transform: translateX(-50%); }
+#dash .actm-row { display: flex; align-items: center; height: var(--row); } #dash .actm-day { flex: 0 0 42px; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; } #dash .actm-day i { font-style: normal; opacity: .75; } #dash .actm-row.we .actm-day { opacity: .65; } #dash .actm-row.today .actm-day { color: var(--text); }
+#dash .actm-cells { flex: 1; min-width: 0; height: var(--row); display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); background: linear-gradient(#3a4150, #3a4150) 25% 0 / 1px 100% no-repeat, linear-gradient(#3a4150, #3a4150) 50% 0 / 1px 100% no-repeat, linear-gradient(#3a4150, #3a4150) 75% 0 / 1px 100% no-repeat; }
+#dash .actm-cells i { height: var(--row); border: 1px solid transparent; background-clip: padding-box; border-radius: 4px; } #dash .actm .s0 { background-color: var(--s0); } #dash .actm .s1 { background-color: var(--s1); } #dash .actm .s2 { background-color: var(--s2); } #dash .actm .s3 { background-color: var(--s3); } #dash .actm .s4 { background-color: var(--s4); } #dash .actm .s5 { background-color: var(--s5); }
+#dash .actm-total { flex: 0 0 var(--totals); height: var(--row); padding-left: 8px; display: flex; align-items: center; gap: 6px; } #dash .actm-total i { flex: none; height: 6px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--s3); } #dash .actm-total b { font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; }
 @media (hover: hover) { #dash .actm-cells i:hover { box-shadow: inset 0 0 0 1px var(--text); } #dash .actm-total:hover b, #dash .actm-top:hover .actm-name { color: var(--text); text-decoration: underline; } }
 #dash .actm-legend { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 10px 0 0 42px; font-size: 12px; } #dash .actm-legend > span:first-child { display: inline-flex; align-items: center; gap: 2px; } #dash .actm-legend i { width: 16px; height: 10px; border-radius: 3px; } #dash .actm-legend i:first-of-type { margin-left: 5px; } #dash .actm-legend i:last-of-type { margin-right: 5px; }
 #dash .actm-right { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
@@ -649,8 +648,10 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 #dash .actm-top { color: inherit; text-decoration: none; } #dash .actm-top .actm-name { flex: 1 1 0; } #dash .actm-top .chip { flex: none; } #dash .actm-bar { flex: 0 0 30%; } #dash .actm-bar i { display: block; height: 6px; min-width: 2px; border-radius: 0 3px 3px 0; background: var(--s3); } #dash .actm-n { flex: 0 0 44px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
 #dash .actm-end { margin-top: 12px; text-align: right; } #dash .actm-end button { border: 0; background: none; padding: 4px 0; font-size: 13px; color: var(--accent2); }
 #dash .actm-words { margin-top: 4px; line-height: 1.7; font-variant-numeric: tabular-nums; } #dash .actm-words .ov-m { margin: 0; font-size: 13px; } #dash .actm-words .ov-m b { font-weight: 400; } #dash .actm-words .ov-m .warn { color: inherit; }
-@media (max-width: 899px) { #dash .actm-hours { margin-right: 0; } #dash .actm-total { display: none; } #dash .actm p.actm-now { margin: 8px 0 0; color: var(--text); } }
-@container (min-width: 700px) and (max-width: 1099.9px) { #dash .actm-right { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 7fr); gap: 24px; } #dash .actm-q { column-gap: 8px; } #dash .actm-q .actm-name { flex-basis: 56px; } #dash .actm-q small { padding-left: 64px; } #dash .actm-bar { flex-basis: 24%; } }
+@media (max-width: 899px) { #dash .actm { --row: 14px; } #dash .actm-hours { margin-right: 0; } #dash .actm-total { display: none; } #dash .actm p.actm-now { margin: 8px 0 0; color: var(--text); } }
+/* the three groups: side by side as soon as each has room, one under the other on a phone */
+@container (min-width: 700px) { #dash .actm-right { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: start; gap: 24px; } }
+@container (min-width: 700px) and (max-width: 1000px) { #dash .actm-q { column-gap: 8px; } #dash .actm-q .actm-name { flex-basis: 56px; } #dash .actm-q small { padding-left: 64px; } #dash .actm-bar { flex-basis: 22%; } }
 @media (max-width: 600px) { #dash .actm-legend { margin-left: 0; } #dash .actm-cells i { border-width: 1px .5px; border-radius: 3px; } }
 /* @end */
 

@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 // @ts-ignore — a plain browser module
-import { openThreads, plainWords, threadGroup } from "../public/pjtext.js";
+import { cardRows, openThreads, plainWords, threadGroup } from "../public/pjtext.js";
 const read = (f: string) => readFileSync(join(import.meta.dir, f), "utf8");
 
 test("a message with a table, a heading, a list, a link and a code block reads as its sentences", () => {
@@ -33,6 +33,11 @@ test("a thread's state", () => {
 test("open threads: what needs you first, otherwise as they came; finished and closed ones are not among them", () => {
   const xs = [th("rest1", "idle"), th("run", "working"), th("done", "done", 3), th("gone", "gone"), th("rest2", "idle"), th("merge", "idle", 1), th("ask", "asking")];
   expect(openThreads(xs).map((x: any) => x.name)).toEqual(["ask", "merge", "run", "rest1", "rest2"]); expect(xs[0].name).toBe("rest1");
+});
+
+test("rows of cards: four fit one row where each has about 260 px, else two by two; no card alone beside empty space", () => {
+  expect([1109, 1076, 1075, 849, 570].map((w) => cardRows(4, w))).toEqual([[4], [4], [2, 2], [2, 2], [2, 2]]); expect(cardRows(3, 849)).toEqual([3]); expect(cardRows(5, 1109)).toEqual([3, 2]); expect(cardRows(9, 2000)).toEqual([3, 3, 3]); expect([cardRows(1, 1109), cardRows(0, 1109), cardRows(2, 100)]).toEqual([[1], [], [1, 1]]);
+  for (let n = 2; n < 14; n++) for (const w of [560, 849, 1109, 1400]) { const r = cardRows(n, w); expect(r.reduce((a, b) => a + b, 0)).toBe(n); expect(Math.max(...r) - Math.min(...r)).toBeLessThan(2); expect(Math.max(...r)).toBeLessThan(5); if (w > 820) expect(Math.min(...r)).toBeGreaterThan(1); }
 });
 
 test("every style rule of the cards starts from the dashboard", () => {

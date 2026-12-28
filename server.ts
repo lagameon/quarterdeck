@@ -1171,16 +1171,18 @@ async function statsApi(daysN: number, localOnly = false) {
   const today = c.days[new Date().toLocaleDateString("sv")];
   const names = new Map<string, { name: string; href: string }>();
   for (const j of listJobs()) if (j.sessionId) names.set(j.sessionId, { name: j.name, href: `#/job/${j.id}` });
-  const top = today ? Object.entries(today.sessions as Record<string, number>).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([sid, tok]) => {
+  const five = (by: Record<string, number>) => Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([sid, tok]) => {
     const n = names.get(sid); if (n) return { ...n, tokens: tok };
     const f = findSessionFile(sid); const t = f ? transcriptInfo(f, basename(join(f, ".."))) : null;
     return { name: t?.title || sid.slice(0, 8), href: `#/t/${sid}`, tokens: tok };
-  }) : [];
+  });
+  // `top`: by output, fresh input and cache writes together. `topOut`: by output alone, the measure of a day's `out`; null while the cache has no such figures.
+  const top = five(today?.sessions || {}), topOut = c.v >= 4 ? five(today?.outs || {}) : null;
   const last = days[days.length - 1];
-  if (localOnly) return { ready: true, updatedAt: c.updatedAt, days, top, quota: null };
+  if (localOnly) return { ready: true, updatedAt: c.updatedAt, days, top, topOut, quota: null };
   const machines: any[] = [{ id: FLEET.self.id, label: FLEET.self.label, ok: true, hours: hasHours(days), out: last.out, inp: last.inp + last.cr }];
   const theirs = await Promise.all(FLEET.nodes.map((n) => nodeStats(n, daysN)));
-  let all = top as { name: string; href: string; tokens: number }[];
+  type Top = { name: string; href: string; tokens: number; node?: string }[]; let all = top as Top, allOut = topOut as Top | null;
   FLEET.nodes.forEach((n, i) => {
     const d = theirs[i]; if (!d) { machines.push({ id: n.id, label: n.label, ok: false }); return; }
     for (const x of d.days as any[]) {
@@ -1190,10 +1192,11 @@ async function statsApi(daysN: number, localOnly = false) {
       for (const [k, v] of Object.entries(x.models || {})) m.models[k] = (m.models[k] || 0) + (Number(v) || 0);
     }
     const t = d.days[d.days.length - 1]; machines.push({ id: n.id, label: n.label, ok: true, hours: hasHours(d.days), out: t?.out || 0, inp: (t?.inp || 0) + (t?.cr || 0) });
-    all = all.concat((d.top || []).map((x: any) => ({ name: String(x.name), href: `${String(x.href)}/${n.id}`, tokens: Number(x.tokens) || 0, node: n.label })));
+    const fromNode = (xs: any): Top => (Array.isArray(xs) ? xs : []).map((x: any) => ({ name: String(x.name), href: `${String(x.href)}/${n.id}`, tokens: Number(x.tokens) || 0, node: n.label }));
+    all = all.concat(fromNode(d.top)); if (d.topOut) allOut = (allOut || []).concat(fromNode(d.topOut));
   });
-  all = all.sort((a, b) => b.tokens - a.tokens).slice(0, 5);
-  return { ready: true, updatedAt: c.updatedAt, days, top: all, quota: await quotaStatus(), machines: FLEET.nodes.length ? machines : undefined };
+  const most = (xs: Top) => xs.sort((a, b) => b.tokens - a.tokens).slice(0, 5); all = most(all); if (allOut) allOut = most(allOut);
+  return { ready: true, updatedAt: c.updatedAt, days, top: all, topOut: allOut, quota: await quotaStatus(), machines: FLEET.nodes.length ? machines : undefined };
 }
 
 // Runs Claude Code's own updater on this machine (`claude update`: native installs update themselves, package-manager

@@ -78,3 +78,8 @@ export function plainWords(text) {
 export const threadGroup = (x) => (x.state === "done" ? "done" : x.state === "asking" ? "ask" : x.land?.ahead > 0 && x.state !== "working" ? "merge" : x.state === "working" || x.state === "starting" ? "run" : "rest");
 /** The open threads in that order, so that what is cut off when there are many is what needs you least. */
 export const openThreads = (xs) => { const rank = ["ask", "merge", "run", "rest"]; return xs.filter((x) => x.state !== "gone" && x.state !== "done").sort((a, b) => rank.indexOf(threadGroup(a)) - rank.indexOf(threadGroup(b))); };
+/** The project cards beside the sidebar: how many stand in each row, at most four and none narrower than about 260 px (a gap is 12). The rows
+ *  differ by one card at most and each is filled, so no card stands alone beside empty space — except the only one there is. */
+export function cardRows(n, width) {
+  const most = Math.max(1, Math.min(4, Math.floor((width + 12) / 272))), rows = Math.ceil(n / most); return Array.from({ length: rows }, (_, i) => Math.floor(n / rows) + (i < n % rows ? 1 : 0));
+}

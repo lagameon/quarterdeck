@@ -4,7 +4,7 @@ import { WebLinksAddon } from "/vendor/addon-web-links.mjs";
 import { marked } from "/vendor/marked.mjs";
 import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
-import { openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
+import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, withoutHours } from "/activity.js";
 import { beforeNeed, byProject, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, reportOf } from "/home.js";
 
@@ -627,11 +627,13 @@ function renderPjStrip(show) {
   }).join("");
   el.classList.toggle("pjcards", big);
   if (el._html !== html) { el._html = html; el.innerHTML = html; el._fit = 0; }
-  el.hidden = !html; if (big) fitDots(el);
+  el.hidden = !html; if (big) fitCards(el);
 }
-// At most two rows of threads on a card; the rest is a "+N" that leads to the project. How many fit is known only once they are drawn.
-function fitDots(el) {
+// How many cards stand in a row depends on their number and the width (cardRows). At most two rows of threads on a card; the rest is
+// a "+N" that leads to the project. How many fit is known only once they are drawn.
+function fitCards(el) {
   if (!el.clientWidth || el._fit === el.clientWidth) return; el._fit = el.clientWidth;
+  const cards = [...el.children]; let at = 0; for (const n of cardRows(cards.length, el.clientWidth)) for (let k = 0; k < n; k++) cards[at++].style.gridColumn = `span ${12 / Math.max(n, cards.length === 1 ? 2 : 1)}`;
   el.querySelectorAll(".pjcard-ths").forEach((box) => {
     const more = box.lastElementChild, xs = [...box.children].slice(0, -1); more.hidden = true; for (const x of xs) x.hidden = false;
     const rows = () => new Set([...box.children].filter((x) => !x.hidden).map((x) => x.offsetTop)).size;
@@ -643,7 +645,7 @@ function bigCard(r, { live, cls, href, said, marks, need }) {
   const home = r.roots[0].node || "", done = r.threads.filter((x) => x.state === "done").length, rest = !cls && !live.some((x) => threadGroup(x) !== "rest");
   const dot = (x) => { const g = threadGroup(x), state = g === "merge" ? "Ready to merge" : TSTATE[x.state] || x.state;
     return `<a class="pjcard-th ${g}" href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
-  const foot = [r.use ? t("{n} tokens today", { n: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : "", t("{n} round trips this hour", { n: r.trips || 0 })].filter(Boolean).join(" · ");
+  const foot = [r.use ? t("{n} tokens today", { n: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : "", t("{n} round trips this hour", { n: r.trips || 0 })].filter(Boolean).map((x) => `<span>${x}</span>`).join(" ");
   return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"><div class="pjcard-top"><a class="pjcard-name" href="${href}">${esc(r.name)}</a>${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}<a class="pjcard-more" href="${href}" hidden></a></div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
@@ -922,7 +924,7 @@ function drawActivity(el, st, { done, models, byMachine, signedIn }) {
   const letter = (d) => new Date(d + "T12:00").toLocaleDateString(zh ? "zh-CN" : "en-GB", { weekday: "narrow" }), figures = (d) => [t("{n} output tokens", { n: fmtTok(d.out) }), t("{n} active sessions", { n: d.sessions }), t("{n} turns", { n: d.turns })].join(" · ");
   const map = rows.map((r, i) => { const d = st.days[i];
     return `<div class="actm-row${r.weekend ? " we" : ""}${i === last ? " today" : ""}"><span class="actm-day">${i === last ? t("today") : `${Number(r.date.slice(8))} <i>${letter(r.date)}</i>`}</span><div class="actm-cells">${r.cells.map((c) => `<i class="s${c.shade}" data-tip="${esc(t("{d}, {a}–{b}: {n} tokens", { d: dayWords(r.date), a: c.hour, b: c.hour + 1, n: fmtTok(c.value) }))}"></i>`).join("")}</div>` +
-      `<span class="actm-total" data-tip="${esc(`${dayWords(r.date)}: ${figures(d)}`)}"><i style="width:${r.share * 0.8}px"></i><b>${fmtTok(d.out)}</b></span></div>`; }).join("");
+      `<span class="actm-total" data-tip="${esc(`${dayWords(r.date)}: ${figures(d)}`)}"><i style="width:${r.share * 1.2}px"></i><b>${fmtTok(d.out)}</b></span></div>`; }).join("");
   const lacking = withoutHours(st.machines), what = !some ? t("The hourly figures are being worked out…") : t("tokens written per hour") + (lacking.length ? ` · ${t("without {m}", { m: esc(lacking.join(", ")) })}` : (st.machines || []).length > 1 ? ` · ${t("all machines")}` : "");
   const cmp = compareDay(st.days), than = !cmp ? "" : cmp.kind === "more" ? t("about {n}× a usual day", { n: cmp.times }) : t(cmp.kind === "quiet" ? "a quiet day so far" : "about a usual day");
   const q = st.quota, words = { high: t("high"), full: t("very high") };
@@ -930,7 +932,7 @@ function drawActivity(el, st, { done, models, byMachine, signedIn }) {
     const b = quotaBar(raw), why = b.note === "out" ? t("signed out") : b.note === "bad" ? raw.note || raw.state : b.w === null ? t("no data") : "";
     const notes = [b.hLevel ? `${t("5-hour window {p}%", { p: b.h })}, ${words[b.hLevel]}` : "", b.note === "old" ? t("snapshot is {h} hours old", { h: b.age }) : ""].filter(Boolean).join(" · ");
     return `<div class="actm-q" title="${b.h === null ? "" : esc(t("5-hour window {p}%", { p: b.h }))}"><span class="actm-name">${esc(b.label)}</span>${why ? `<span class="actm-why">${esc(why)}</span>` : `<span class="actm-meter"><span><i class="${b.level}" style="width:${b.w}%"></i></span>${b.h === null ? "" : `<span class="five"><i class="${b.hLevel}" style="width:${b.h}%"></i></span>`}</span><span class="actm-pct ${b.level}">${b.w}%</span><span class="actm-word ${b.level}">${b.level ? words[b.level] : ""}</span>`}${notes ? `<small>${esc(notes)}</small>` : ""}</div>`; }).join("")}</section>`;
-  const tops = ranked(st.top), top = !tops.length ? "" : `<section><h3>${t("Top today")} · ${t("written and newly read")}</h3>${tops.map((x) => `<a class="actm-top" href="${x.href}"><span class="actm-name">${esc(x.name)}</span>${x.node ? `<span class="chip host">${esc(x.node)}</span>` : ""}<span class="actm-bar"><i style="width:${x.share}%"></i></span><span class="actm-n">${fmtTok(x.tokens)}</span></a>`).join("")}</section>`;
+  const tops = ranked(st.topOut), top = !tops.length ? "" : `<section><h3>${t("Top today")}</h3>${tops.map((x) => `<a class="actm-top" href="${x.href}"><span class="actm-name">${esc(x.name)}</span>${x.node ? `<span class="chip host">${esc(x.node)}</span>` : ""}<span class="actm-bar"><i style="width:${x.share}%"></i></span><span class="actm-n">${fmtTok(x.tokens)}</span></a>`).join("")}</section>`;
   const line = (...xs) => `<p>${xs.filter(Boolean).join(" · ")}</p>`;
   const more = !open ? "" : `<div class="actm-words">${byMachine}${line(t("{n} turns", { n: td.turns }), t("{n} tool calls", { n: td.tools }))}${line(t("{n} input tokens", { n: fmtTok(td.inp + td.cr) }), t("{n} from cache", { n: fmtTok(td.cr) }))}${models ? line(`${t("Models")}: ${models}`) : ""}
     ${multiAccount() && signedIn.length ? line(`${t("Accounts")}: ${signedIn.map((a) => `<span title="${esc(a.email || a.id)}">${esc(acctLabel(a.id))}${a.planTier ? ` (${esc(a.planTier)})` : ""}${a.loginExpiresAt ? t(" · until {d}", { d: esc(a.loginExpiresAt.slice(5, 10)) }) : ""}</span>`).join(", ")}`) : ""}${line(ago(st.updatedAt) === "now" ? t("stats updated just now") : t("stats updated {t} ago", { t: ago(st.updatedAt) }))}</div>`;
@@ -1502,7 +1504,7 @@ function go() {
 addEventListener("resize", () => {
   const was = document.body.classList.contains("wide"); applyLayout(); renderSide();
   if (!cur && isHome(route().view) && (newHome() ? !typingNow() : was !== wide())) renderDash();      // the previous home page: only when the sidebar comes or goes (a tablet is turned)
-  if (wide() && !$("#dash").hidden && $("#pjStrip")) fitDots($("#pjStrip"));
+  if (wide() && !$("#dash").hidden && $("#pjStrip")) fitCards($("#pjStrip"));
   if (cur?.tab === "split" && !wide()) setTab("chat");
 });
 

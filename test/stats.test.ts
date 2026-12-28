@@ -45,5 +45,9 @@ test("a sub-agent's tokens belong to its session", () => {
 test("a cache from before the fix is rebuilt, not trusted", () => {
   writeFileSync(join(a, "projects", "projA", `${SID}.jsonl`), msgs(0, 3));
   writeFileSync(join(dir, "stats_cache.json"), JSON.stringify({ files: { "/old/path.jsonl": { size: 1, off: 1 } }, days: { "2020-01-01": { out: 999 } } }));
-  expect(run()).toMatchObject({ out: 300, days: 1, v: 3 });
+  expect(run()).toMatchObject({ out: 300, days: 1, v: 4 });
+});
+test("a session's output is kept beside its whole use; together the sessions' output is the day's", () => {
+  writeFileSync(join(a, "projects", "projA", `${SID}.jsonl`), msgs(0, 3)); const other = "99999999-2222-3333-4444-555555555555"; writeFileSync(join(a, "projects", "projB", `${other}.jsonl`), msgs(20, 25)); run();
+  const day = Object.values(JSON.parse(readFileSync(join(dir, "stats_cache.json"), "utf8")).days as Record<string, any>)[0]; expect(day.outs).toEqual({ [SID]: 300, [other]: 500 }); expect(day.sessions).toEqual({ [SID]: 330, [other]: 550 }); expect(day.out).toBe(800);
 });
