@@ -12,7 +12,7 @@ import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
-import { claimCodex, codexAsks, codexEvents, codexMeta, codexSaid, codexState, type CodexMeta, type CodexStart } from "./lib/codex";
+import { claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState, type CodexMeta, type CodexStart } from "./lib/codex";
 import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { mergeBranch } from "./lib/land";
@@ -597,7 +597,7 @@ function listCodex(tmuxNames: string[]) {
   if (codexPending.some((p) => !p.gone)) {
     const since = Math.min(...codexPending.map((p) => p.at));
     const recs = mine.filter((c) => !codexTmux[c.meta.id] && Date.parse(c.meta.at) >= since && codexPending.some((p) => p.cwd === c.meta.cwd))
-      .map((c) => { let said: string[] = []; try { said = codexSaid(readHead(c.path, 2_000_000)); } catch {} return { id: c.meta.id, cwd: c.meta.cwd, at: Date.parse(c.meta.at), said }; });
+      .map((c) => { let first = ""; try { first = codexFirst(readHead(c.path, 2_000_000)); } catch {} return { id: c.meta.id, cwd: c.meta.cwd, at: Date.parse(c.meta.at), first }; });
     const got = claimCodex(codexPending, recs);
     for (const g of got) codexTmux[g.id] = g.tmux;
     if (got.length) { codexPending = codexPending.filter((p) => !got.some((g) => g.tmux === p.tmux)); confWrite("codex_tmux.json", codexTmux); }

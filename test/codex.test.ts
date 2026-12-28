@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { claimCodex, codexAsks, codexEvents, codexMeta, codexSaid, codexState } from "../lib/codex";
+import { claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState } from "../lib/codex";
 
 const lines = readFileSync(join(import.meta.dir, "fixtures", "codex-rollout.jsonl"), "utf8").split("\n").filter(Boolean);
 const evs = lines.flatMap(codexEvents);
@@ -66,11 +66,11 @@ test("a terminal that waits at a question is recognised wherever the question st
 });
 
 test("a terminal gets the record that begins with its own message, whatever order the records appear in", () => {
-  const start = (tmux: string, at: number, prompt: string, gone?: number) => ({ tmux, cwd: "/p", at, prompt, gone }), rec = (id: string, at: number, ...said: string[]) => ({ id, cwd: "/p", at, said });
+  const start = (tmux: string, at: number, prompt: string, gone?: number) => ({ tmux, cwd: "/p", at, prompt, gone }), rec = (id: string, at: number, first = "") => ({ id, cwd: "/p", at, first });
   const a = start("cx-a", 100, 'You are the worker thread "a".\nDo A.'), b = start("cx-b", 101, 'You are the worker thread "b".\nDo B.');
   // two started together; the second one's record is written first
   expect(claimCodex([a, b], [rec("rb", 900, b.prompt)])).toEqual([{ id: "rb", tmux: "cx-b" }]);
-  expect(claimCodex([a, b], [rec("rb", 900, b.prompt), rec("ra", 950, "# AGENTS.md instructions", a.prompt + "\n")])).toEqual([{ id: "ra", tmux: "cx-a" }, { id: "rb", tmux: "cx-b" }]);
+  expect(claimCodex([a, b], [rec("rb", 900, b.prompt), rec("ra", 950, a.prompt + "\n")])).toEqual([{ id: "ra", tmux: "cx-a" }, { id: "rb", tmux: "cx-b" }]);
   expect(claimCodex([a], [rec("x", 900, "something else"), rec("y", 900)])).toEqual([]);          // a session of the user's own; a record without a message yet
   expect(claimCodex([a], [rec("old", 50, a.prompt)])).toEqual([]);                               // older than the terminal
   expect(claimCodex([a], [{ ...rec("ra", 900, a.prompt), cwd: "/q" }])).toEqual([]);
@@ -84,8 +84,14 @@ test("a terminal gets the record that begins with its own message, whatever orde
   expect(claimCodex([a, e], [rec("ra", 900, a.prompt), rec("re", 950, "typed later")])).toEqual([{ id: "ra", tmux: "cx-a" }, { id: "re", tmux: "cx-e" }]);
   expect(claimCodex([e, f], [rec("re", 950, "typed later")])).toEqual([]);
 });
-test("the first messages of a record are read whole, without Codex's own notes", () => {
-  const long = "x ".repeat(5000) + "end", line = (role: string, text: string) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: [{ type: "input_text", text }] } });
-  expect(codexSaid([line("developer", "rules"), line("user", "<environment_context>…"), line("user", long), line("assistant", "ok"), '{"cut":"role":"user"'].join("\n"))).toEqual([long]);
-  expect(codexSaid(lines.join("\n")).length).toBeGreaterThan(0);
+test("only the first message of a record counts, read whole and without Codex's own notes before it", () => {
+  const long = "x ".repeat(5000) + "end", line = (role: string, ...texts: string[]) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: texts.map((text) => ({ type: "input_text", text })) } });
+  const notes = [line("developer", "rules"), line("user", "# AGENTS.md instructions for /p", "<environment_context>\n  <cwd>/p</cwd>\n</environment_context>")];
+  expect(codexFirst([...notes, line("user", long), line("assistant", "ok"), line("user", "second")].join("\n"))).toBe(long);
+  expect(codexFirst([...notes, line("user", "<b>bold</b> is wrong here")].join("\n"))).toBe("<b>bold</b> is wrong here");
+  expect(codexFirst([...notes, '{"cut":"role":"user"'].join("\n"))).toBe("");
+  // a session of the user's own in which the same words come second is not this terminal's
+  const own = [...notes, line("user", "hello"), line("assistant", "hi"), line("user", "do it")].join("\n");
+  expect(claimCodex([{ tmux: "cx-a", cwd: "/p", at: 1, prompt: "do it" }], [{ id: "r", cwd: "/p", at: 2, first: codexFirst(own) }])).toEqual([]);
+  expect(codexFirst(lines.join("\n"))).not.toBe("");
 });

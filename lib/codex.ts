@@ -28,18 +28,21 @@ export function codexMeta(head: string): CodexMeta | null {
 // Nothing is guessed. A record that two terminals could have written — the same message twice, or two started without
 // one — is given to neither; the terminal can still be opened as a terminal.
 export type CodexStart = { tmux: string; cwd: string; at: number; prompt: string; gone?: number };   // at: before it was launched · gone: when its terminal was seen closed
-export type CodexRecord = { id: string; cwd: string; at: number; said: string[] };
+export type CodexRecord = { id: string; cwd: string; at: number; first: string };
 const words = (s: string) => s.replace(/\s+/g, " ").trim();
-/** The user's messages in the first part of a record, unshortened. */
-export function codexSaid(head: string): string[] {
-  const out: string[] = [];
-  for (const l of head.split("\n")) { if (!l.includes('"role":"user"')) continue; try { const p = JSON.parse(l).payload; if (p?.type === "message" && p.role === "user") for (const c of p.content || []) if (typeof c?.text === "string" && !c.text.startsWith("<environment_context>")) out.push(c.text); } catch {} }
-  return out;
+/** The first message a person gave in a record, unshortened; "" while there is none. Codex's own notes before it — the instructions of an AGENTS.md, or a text that is one tag as a whole, like <environment_context> — are not messages. */
+export function codexFirst(head: string): string {
+  for (const l of head.split("\n")) {
+    if (!l.includes('"role":"user"')) continue;
+    let p: any; try { p = JSON.parse(l).payload; } catch { continue; }
+    if (p?.type === "message" && p.role === "user") for (const c of p.content || []) if (typeof c?.text === "string" && c.text.trim() && !c.text.startsWith("# AGENTS.md instructions") && !/^\s*<([\w-]+)>[\s\S]*<\/\1>\s*$/.test(c.text)) return c.text;
+  }
+  return "";
 }
 export function claimCodex(starts: CodexStart[], records: CodexRecord[]): { id: string; tmux: string }[] {
-  const has = (r: CodexRecord, prompt: string) => r.said.some((x) => words(x) === words(prompt));
+  const has = (r: CodexRecord, prompt: string) => words(r.first) === words(prompt);
   const could = (s: CodexStart, r: CodexRecord) => r.cwd === s.cwd && r.at >= s.at && r.at <= (s.gone ?? Infinity) &&
-    (words(s.prompt) ? has(r, s.prompt) : r.said.length > 0 && !starts.some((o) => words(o.prompt) && has(r, o.prompt)));
+    (words(s.prompt) ? has(r, s.prompt) : !!r.first && !starts.some((o) => words(o.prompt) && has(r, o.prompt)));
   return starts.filter((s) => !s.gone).flatMap((s) => {
     const mine = records.filter((r) => could(s, r));
     return mine.length === 1 && !starts.some((o) => o !== s && could(o, mine[0])) ? [{ id: mine[0].id, tmux: s.tmux }] : [];
