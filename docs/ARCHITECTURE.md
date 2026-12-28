@@ -37,7 +37,7 @@ Five ideas explain most of the code:
 |---|---|
 | `server.ts` | The server: everything that touches the system. Divided by `// ───── name ─────` banners |
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
-| `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health) and `watchdog.ts` |
+| `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
 | `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `pjtext.js` (reads a coordinator's messages), `sw.js` |
 | `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
@@ -182,7 +182,7 @@ Tokens and activity per day, for the overview and for project budgets.
 ### Per-session changes
 
 - **Where:** *per-session changes*: `sessionChanges`. **Endpoint:** `GET /api/changes?session=`.
-- It lists the files named in the session's own Edit/Write calls and diffs each with git. Files changed through shell commands do not appear. It scans the main transcript only; edits made by sub-agents, which have files of their own, are not found, although the comment there says so.
+- It lists the files named in the session's own Edit/Write calls and diffs each with git. Files changed through shell commands do not appear. It scans the main transcript only; edits made by sub-agents, which have files of their own, are not found.
 
 ### Push notifications, preferences, marks
 
@@ -204,7 +204,7 @@ One page for several machines.
 ### Machine health and build id
 
 - **Where:** `lib/machine.ts` (`startHealth`, `buildId`, `PROTOCOL`), `machineInfo` in *this machine: build + health*. **Endpoint:** `GET /api/hello`.
-- `buildId` hashes `server.ts`, `menu.ts`, `package.json`, `bun.lock`, `lib/` and `public/`. **`scripts/` is not in it.**
+- `buildId` hashes `server.ts`, `menu.ts`, `package.json`, `bun.lock`, `lib/`, `public/` and the two scripts that run on every machine, `scripts/qd` and `scripts/qd-notify`. The rest of `scripts/` is not in it.
   `scripts/deploy-node.sh` uses the id to prove that a node runs the new code.
 - `PROTOCOL` is a number to raise when hub and node must be updated together; the page warns about a node with a lower one.
 - `lib/watchdog.ts` kills the process when its main thread hangs, so that the service manager restarts it.
@@ -234,7 +234,7 @@ A coordinator session hands work to threads (Claude Code or Codex, on any machin
   text a coordinator, thread or reviewer is given. A project's record lives on the machine its coordinator runs on.
 - **`scripts/qd`** is what the coordinator runs. It passes its arguments to `POST /api/pj` on the same machine; `pjCommand` carries them out and answers in plain text.
 - **`POST /api/project`** is the page's side (`pjAct`): `op` = `create`, `update`, `pause`, `resume`, `remove`, `land`, `review`, `done`, `reopen`.
-- **`/api/land`** works on the machine that has the branch: GET shows what would be merged (`diff=1` adds the diff), POST merges (`landInfo`, `actLand`).
+- **`/api/land`** works on the machine that has the branch: GET shows what would be merged (`diff=1` adds the diff), POST merges (`landInfo`, `actLand`; the merge itself is `mergeBranch` in `lib/land.ts`).
 - **`machine(node, path, body)`** is the one way to call any machine's API, this one included.
 - **State:** `projects.json`; in memory the hourly limiter, merge information, the coordinator's last words, the quota.
 
@@ -248,7 +248,9 @@ A coordinator session hands work to threads (Claude Code or Codex, on any machin
 
 Each round trip passes the `Limiter`; over the hourly limit the project pauses. A **review** is an ordinary thread named
 `review-…`, started with `reviewTask` and marked finished after its report. **Merging** is a plain `git merge` in the project
-folder. `pjNodeWatch` sends the push for projects that live on other machines.
+folder (`lib/land.ts`). It is refused while the folder has a merge, rebase, cherry-pick or revert of the user's open, or unresolved
+conflicts. A merge that fails is aborted only when git's own output and `MERGE_MSG` prove that this call opened it and nothing was
+resolved since; otherwise the folder is left as it is and the error says so. `pjNodeWatch` sends the push for projects that live on other machines.
 
 ### Plug-ins
 
@@ -295,7 +297,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 - *Reports and commands*: `pjtext.js` recognises `[report from thread …]`, `[from Quarterdeck] …` and `qd` calls in shell commands. Its patterns must match the texts in `lib/projects.ts`.
 
 **i18n.** The English text is the key: `t("…")` in `app.js`, `data-i18n` in `index.html`, translations in `zh` in
-`i18n.js`. Texts the server writes itself use `tr()` and the `ZH` table in `server.ts`.
+`i18n.js`. Where one English word needs two translations, the second use has its own key, and `en` holds the English to show for it. Texts the server writes itself use `tr()` and the `ZH` table in `server.ts`; `test/i18n.test.ts` fails on a key written twice and on a `tr()` text without Chinese.
 
 **Service worker** (`sw.js`). Shows pushes, opens the session on a tap, and serves the page's own files from a copy while
 fetching the current ones (`isShell` lists which). So a device shows the previous version once after an update, then offers a reload. `/api/` and `/ws/` are never cached.
@@ -386,7 +388,7 @@ groups in `coordBlock`, and the places that filter by state (`threadBarHtml`, `p
 colours in `style.css`. Finished is not such a state: it is `thread.done`, shown as `"done"` by `pjView`. Tests: `test/projects.test.ts`, `test/pjtext.test.ts`.
 
 **A new string on the page.** Write it in English in `t("…")`, or as `data-i18n` in `index.html`, and add the Chinese under the
-same key in `public/i18n.js`. Search for the key first: a second entry silently replaces the first. A text sent by the server goes through `tr()` and `ZH`.
+same key in `public/i18n.js`. Search for the key first: a second entry silently replaces the first (the tests catch it). A text sent by the server goes through `tr()` and `ZH`.
 
 **A new setting of a project.**
 
