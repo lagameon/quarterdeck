@@ -1771,9 +1771,10 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   if (cmd === "send") {
     const t = find(rest[0] || ""); const text = rest.slice(1).join(" ").trim(); if (!t || !text) return "usage: send <name> \"message\" — see: threads";
     const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "gone") return `${t.name} is closed; start a new thread instead`;
+    const back = !!t.done;                                    // asked before: pjTick may see it at work, and open, before the message is confirmed
     const r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text });
     if (r.stuck) return `NOT delivered to ${t.name}: the text stayed in its input box`;
-    const back = !!t.done; delete t.done; t.state = "working"; pjSave(); return `sent to ${t.name}${back ? " (it was marked finished and is open again)" : ""}`;
+    delete t.done; t.state = "working"; pjSave(); return `sent to ${t.name}${back ? " (it was marked finished and is open again)" : ""}`;
   }
   const name = threadName(flags.name || ""), task = rest.join(" ").trim(), agent = flags.agent === "codex" ? "codex" : "claude";
   if (!name || !task) return 'usage: start --agent claude|codex --name <short-name> "task"';
