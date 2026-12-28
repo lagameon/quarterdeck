@@ -257,13 +257,14 @@ function speakLatest() {
 }
 $("#speak")?.addEventListener("click", speakLatest);
 if ($("#speak")) $("#speak").hidden = !canSpeak();
+const ofSelfCheck = (name) => /^qd self-check( |$)/.test(name || "");   // the checks' throw-away sessions and projects (lib/selfname.ts): no toast, no vibration, no sound
 function notifyTransitions() {
   const now = new Map(data.jobs.map((j) => [`${j.node}:${j.id}`, jobState(j)]));
   if (prevJobState) for (const [id, st] of now) {
     const was = prevJobState.get(id);
     if (was && was !== st && (st === "blocked" || st === "done")) {
       const j = data.jobs.find((x) => `${x.node}:${x.id}` === id);
-      if (/^qd self-check( |$)/.test(j.name)) continue;                // the checks' throw-away sessions (lib/selfname.ts)
+      if (ofSelfCheck(j.name)) continue;
       // a thread finishing is its coordinator's news (it gets the report); the coordinator's own turn ending is news only when it asks for you
       const pr = (data.projects || []).find((r) => ((j.node || "") === r.home && r.coordinator?.id === j.id) || r.threads.some((x) => x.agent === "claude" && x.id === j.id && (x.node || "") === (j.node || "")));
       if (pr && st === "done" && !(pr.coordinator?.id === j.id && /(^|\n)\s*\**NEEDS YOU:/.test(pr.coordinator.last || ""))) continue;
@@ -276,7 +277,7 @@ function notifyTransitions() {
   }
   prevJobState = now;
   // a thread that starts to wait at a question (its coordinator cannot answer those): the lower sound
-  const asking = new Set((data.projects || []).flatMap((r) => r.threads.filter((x) => x.state === "asking").map((x) => `${r.home}/${r.id}/${x.name}`)));
+  const asking = new Set((data.projects || []).filter((r) => !ofSelfCheck(r.name)).flatMap((r) => r.threads.filter((x) => x.state === "asking").map((x) => `${r.home}/${r.id}/${x.name}`)));
   if (prevAsking && [...asking].some((k) => !prevAsking.has(k))) chime("ask");
   prevAsking = asking;
 }
