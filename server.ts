@@ -8,8 +8,8 @@ import { startWatchdog } from "./lib/watchdog";
 import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
-import { draftIn, inputBox, notesOf, type Cell } from "./lib/notes";
-import { Ledger, REPORT_LIMIT_DEFAULT, changedSince, deliveryStep, isNews, isPicture, msgMark, parseBlock, parseReview, readPicture, reportIn, reportText, settleMs, statusFiles, type Report } from "./lib/reports";
+import { boxState, inputBox, notesOf, type Cell } from "./lib/notes";
+import { BLIND_MS, Ledger, REPORT_LIMIT_DEFAULT, changedSince, claudeSaid, codexSaid, deliveryStep, isNews, isPicture, isReport, msgMark, paced, parseBlock, parseReview, readPicture, reportText, settleMs, statusFiles, type Report, type Said } from "./lib/reports";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
@@ -102,6 +102,7 @@ const ZH: Record<string, string> = {
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   "Paused": "已暂停",
+  "The report of {name} could not be saved ({why}). It is tried again.": "{name} 的汇报没能存盘（{why}），会再试。",
   "The report of {name} did not reach the coordinator. Tell it to run: qd report {name}": "{name} 的汇报没能送到协调者。请让它运行：qd report {name}",
   "git could not read the state of {dir}. Nothing was merged.": "git 读不出 {dir} 的状态。没有合并任何内容。",
   "a merge": "合并", "a rebase": "变基（rebase）", "a cherry-pick": "拣选（cherry-pick）", "a revert": "还原（revert）", "a cherry-pick or revert": "拣选或还原（cherry-pick / revert）",
@@ -337,7 +338,7 @@ const agentsCache = swr(15_000, async () => {
 // picker…): rescanned at most once a second instead of once per caller.
 let jobsSnap = { at: 0, jobs: [] as Job[] };
 function listJobs(): Job[] {
-  if (Date.now() - jobsSnap.at < 1000) return jobsSnap.jobs;
+  if (Date.now() - jobsSnap.at < paced(1000)) return jobsSnap.jobs;
   jobsSnap = { at: Date.now(), jobs: scanJobs() };
   return jobsSnap.jobs;
 }
@@ -740,6 +741,9 @@ async function actCodexStart(body: any) {
 /** Close a terminal that was started from here, by its exact name. */
 async function actCodexClose(body: any) {
   const name = String(body.tmux || ""); if (!/^cx-[0-9a-f]{4}$/.test(name)) return json({ error: "bad name" }, 400);
+  // looked at once more, here and now: a terminal at work, or at a question, is not closed whatever the caller believed
+  const scr = await run(["tmux", "capture-pane", "-p", "-t", name], { timeoutMs: 3000 }), c = listCodex(await listTmux()).find((x: any) => x.tmux === name || (body.id && x.id === String(body.id)));
+  if (c?.state === "working" || (scr.code === 0 && codexAsks(scr.out))) return json({ error: "it is at work" }, 409);
   const r = await run(["tmux", "kill-session", "-t", `=${name}`], { timeoutMs: 5000 }); return json({ ok: r.code === 0 }, r.code === 0 ? 200 : 404);
 }
 
@@ -780,7 +784,7 @@ class Pty {
   // Force a full repaint (TUIs redraw on SIGWINCH).
   nudge() { const c = this.cols, r = this.rows; try { this.proc.terminal.resize(c - 1, r); setTimeout(() => { try { this.proc.terminal.resize(c, r); } catch {} }, 60); } catch {} }
   lines(): string[] { const b = this.screen.buffer.active; const out: string[] = []; for (let i = 0; i < this.screen.rows; i++) out.push(b.getLine(b.viewportY + i)?.translateToString(true) ?? ""); return out; }
-  /** The same lines, cell by cell: what is dim or inverse (see draftIn). */
+  /** The same lines, cell by cell: what is dim or inverse (see boxState). */
   cells(): Cell[][] { const b = this.screen.buffer.active; return Array.from({ length: this.screen.rows }, (_, i) => { const l = b.getLine(b.viewportY + i), out: Cell[] = []; for (let x = 0; l && x < this.screen.cols; x++) { const c = l.getCell(x); if (c && c.getWidth()) out.push({ ch: c.getChars(), dim: !!c.isDim(), inverse: !!c.isInverse() }); } return out; }); }
   replay(): Uint8Array { const out = new Uint8Array(this.bytes); let o = 0; for (const c of this.chunks) { out.set(c, o); o += c.length; } return out; }
   kill() { try { this.proc.kill(); } catch {} }
@@ -1022,7 +1026,7 @@ async function actSend(body: any) {
   await p.ready;
   // `guard`: only into a session that is clear — no menu open that the keys would answer, nothing half-written that they would be added to.
   const held = () => { const l = p.lines(); return parseMenu(l) && inputBox(l) === null ? "menu" : ""; };
-  if (body.guard) { const h = held() || (draftIn(p.cells()) ? "text" : ""); if (h) return json({ ok: false, held: h }); }
+  if (body.guard) { const h = held() || boxState(p.cells()); if (h !== "empty") return json({ ok: false, held: h }); }
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
   let stuck = false, retries = 0;
   if (body.enter !== false) {
@@ -1603,7 +1607,7 @@ async function handoffTick() {
     if (!j) { fail("the session was closed before it wrote its note"); continue; }
     if (Date.now() - h.at > 30 * 60_000) { fail("no note after 30 minutes"); continue; }
     if (j.phase !== "idle" || (j.activityAt || 0) <= (h.stamp || 0) || Date.now() - (j.activityAt || 0) < 2500) continue;   // still writing, or has not begun
-    const f = findSessionFile(j.sessionId); const note = f ? lastTexts(f, parseLine, 1)[0] || "" : "";
+    const f = findSessionFile(j.sessionId); const note = f ? lastText(f) : "";
     if (!looksLikeNote(note)) { fail("its reply does not look like a handoff note — open it and see"); continue; }
     h.state = "starting";
     try {
@@ -1669,17 +1673,13 @@ const cxOfThread = (t: Thread, snap: { codex: any[]; asks?: Set<string> }) => {
   return t.tmux && snap.asks?.has(`${t.node}/${t.tmux}`) ? { ...(c || {}), asking: true } : c;   // also before Codex has a record (the trust question)
 };
 // The last things an agent said in a session, read from its record on this machine.
-type Said = { text: string; id?: string };
-function lastSaid(file: string, parse: (l: string) => Ev[], n = 2): Said[] {
-  // a long report can be followed, or preceded, by much tool output: look further back when nothing is found
-  for (const bytes of [800_000, 8_000_000]) {
-    const out: Said[] = [];
-    for (const l of readTail(file, bytes).split("\n")) { if (!l.startsWith("{")) continue; try { for (const e of parse(l) as any[]) if (e.k === "assistant" && e.text) out.push({ text: String(e.text), id: String(e.id || "") }); } catch {} }
-    if (out.length || statSync(file).size <= bytes) return out.slice(-n);
-  }
-  return [];
+function lastSaid(file: string, codex = false, n = 2): Said[] {
+  // a long report can be followed, or preceded, by much tool output: look further back until there are two, as the first may lack its beginning
+  let out: Said[] = [];
+  for (const bytes of [800_000, 8_000_000, 80_000_000]) { out = (codex ? codexSaid : claudeSaid)(readTail(file, bytes).split("\n")); if (out.length > 1 || statSync(file).size <= bytes) break; }
+  return out.slice(-n);
 }
-const lastTexts = (file: string, parse: (l: string) => Ev[], n = 2) => lastSaid(file, parse, n).map((x) => x.text);
+const lastText = (file: string) => lastSaid(file, false, 1)[0]?.text || "";
 /** Codex: tokens of the whole conversation, from the last count in its record. */
 function codexTokens(file: string): number { const m = [...readTail(file, 400_000).matchAll(/"total_token_usage":\{[^}]*"total_tokens":(\d+)/g)].pop(); return m ? Number(m[1]) : 0; }
 /** …of a thread, on whatever machine; null = it could not be asked. */
@@ -1689,12 +1689,14 @@ async function threadSaid(t: Thread, snap: { jobs: any[]; codex: any[] }): Promi
   if (!q) return { said: [] };
   try { const d = await machine(t.node, `/api/last?${q}`); return { said: (d.texts || []).map((text: string, i: number) => ({ text, id: d.ids?.[i] })), tokens: d.tokens }; } catch { return null; }
 }
+/** What a thread is doing. A machine that cannot be reached says nothing about its threads: not that they work, and not that they are closed. */
+const stateOf = (t: Thread, snap: ReturnType<typeof pjSnapshot>): ThreadState => (t.node && !nodeState.get(t.node)?.online ? "offline" : threadState(t, jobOfThread(t, snap), cxOfThread(t, snap) as any));
 const threadLast = async (t: Thread, snap: { jobs: any[]; codex: any[] }) => ((await threadSaid(t, snap))?.said || []).map((x) => x.text);
 function pjView() {
   const snap = pjSnapshot();
   return pj.projects.map((p) => {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
-    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, checkMinutes: p.checkMinutes ?? CHECK_MINUTES_DEFAULT, paused: p.paused || "", notes: p.notes.length, reportLimit: reportLimitOf(p), undelivered: ledger.all(p.id).filter((r) => r.delivery.state === "failed").length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
+    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, checkMinutes: p.checkMinutes ?? CHECK_MINUTES_DEFAULT, paused: p.paused || "", notes: p.notes.length, reportLimit: reportLimitOf(p), unwritten: p.threads.flatMap((t) => (pjUnwritten.has(`${p.id}/${t.name}`) ? [{ thread: t.name, why: pjUnwritten.get(`${p.id}/${t.name}`)! }] : [])), undelivered: ledger.list(p.id).filter((r) => r.delivery.state === "failed").length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap); const mine = pjLandCache.get(`${p.id}/${t.name}`)?.info;
         // files this thread's unmerged work shares with another thread's unmerged work: merging both will need care
@@ -1703,7 +1705,7 @@ function pjView() {
         // `quiet`: seconds, but in whole minutes — a value that moves with every poll would defeat the "nothing changed" answer
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
         const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
-        return { name: t.name, title, report: pjLatest(p, t), agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.floor((Date.now() - j.activityAt) / 60_000) * 60) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        return { name: t.name, title, report: pjLatest(p, t), agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : stateOf(t, snap), done: t.done || 0, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.floor((Date.now() - j.activityAt) / 60_000) * 60) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
@@ -1729,14 +1731,14 @@ async function pjTick() {
       if (cj) {
         const stamp = `${cj.updatedAt}|${cj.activityAt}`, had = pjCoord.get(p.id);
         if (cj.phase !== "working" && had?.stamp !== stamp) {
-          const f = findSessionFile(cj.sessionId); const text = f ? lastTexts(f, parseLine, 1)[0] || "" : "";
+          const f = findSessionFile(cj.sessionId); const text = f ? lastText(f) : "";
           pjCoord.set(p.id, { stamp, text, state: jobStateOf(cj) });
           if (had && text && text !== had.text && needsUser(text)) sendAll({ title: `⚑ ${p.name}`, body: (text.split(/NEEDS YOU:\**/)[1] || text).trim().slice(0, 180), url: `/#/job/${cj.id}`, tag: `pj:${p.id}` });
         }
       } else if (p.coordinator && Date.now() - p.coordinator.at > 90_000 && !p.paused) { p.paused = "the coordinator's session was closed"; dirty = true; }
       if (pjBudget(p, snap)) dirty = true;
       for (const t of p.threads) {
-        if (t.node && !nodeState.get(t.node)?.data) continue;   // that machine has not answered since this server started: nothing is known, least of all that a session is closed
+        if (stateOf(t, snap) === "offline") continue;           // nothing is known; what it was doing before stays noted
         const key = `${p.id}/${t.name}`, j = jobOfThread(t, snap), c = cxOfThread(t, snap);
         if (c?.id && !t.codexId) { t.codexId = c.id; dirty = true; }
         const st = threadState(t, j, c), was = t.state;
@@ -1756,27 +1758,28 @@ async function pjTick() {
         // — and every 20 s while there is something to merge: the user may merge it by hand, which moves nothing in the session
         if (j?.wt && st !== "working") {
           const lk = `${j.updatedAt}|${j.activityAt}|${t.landed || ""}`, lc = pjLandCache.get(key);
-          if (lc?.key !== lk || (lc.info?.ahead > 0 && Date.now() - lc.at > 20_000)) { pjLandCache.set(key, { key: lk, at: Date.now(), info: lc?.info || null }); machine(t.node, `/api/land?id=${t.id}`).then((info) => pjLandCache.set(key, { key: lk, at: Date.now(), info })).catch(() => {}); }
+          if (lc?.key !== lk || (lc.info?.ahead > 0 && Date.now() - lc.at > paced(20_000))) { pjLandCache.set(key, { key: lk, at: Date.now(), info: lc?.info || null }); machine(t.node, `/api/land?id=${t.id}`).then((info) => pjLandCache.set(key, { key: lk, at: Date.now(), info })).catch(() => {}); }
         }
         // Something to report? Only what has stayed as it is for a while (settleMs), and only once per message.
         const sig = `${st}|${j?.activityAt ?? c?.mtime ?? 0}`, steady = pjSteady.get(key);
         if (st === "working" || st === "starting") { pjSteady.delete(key); if (was !== st) { t.state = st; dirty = true; } continue; }
         if (steady?.sig !== sig) { pjSteady.set(key, { sig, since: Date.now() }); continue; }
-        if (steady.done || Date.now() - steady.since < settleMs(t.agent, st)) continue;
-        steady.done = true; if (was !== st) { t.state = st; dirty = true; }
-        if (st !== "idle") { if (was !== undefined && was !== st && !(was === "starting" && st === "gone")) { await pjRecord(p, t, st, { text: "" }, snap); dirty = true; } continue; }
-        const last = await threadSaid(t, snap); if (!last) { steady.done = false; t.state = was; continue; }                       // could not be asked: again next time
-        const msg = last.said[last.said.length - 1], mark = msgMark(msg), told = ledger.latest(p.id, t.name, "idle")?.msg;
+        if (steady.done || Date.now() - steady.since < paced(settleMs(t.agent, st))) continue;
+        // Written down first, noted as dealt with after: whatever fails here is done again in the next round.
+        const settled = (said?: string) => { steady.done = true; t.state = st; if (said !== undefined) t.said = said; dirty = true; };
+        if (st !== "idle") { if (was === undefined || was === st || (was === "starting" && st === "gone") || st === "offline" || (await pjRecord(p, t, st, { text: "" }, snap))) settled(); continue; }
+        const last = await threadSaid(t, snap); if (!last) continue;                                                              // could not be asked
+        const msg = last.said[last.said.length - 1], mark = msgMark(msg), told = ledger.list(p.id).findLast((r) => r.thread === t.name && r.state === "idle")?.msg;
         // a thread that has never been looked at (taken in, or from before there were records) and is at rest has nothing new to say
-        if (t.said === undefined && (was === "idle" || was === undefined)) { t.said = mark; dirty = true; continue; }
-        if (!isNews(mark, t.said) || !isNews(mark, told)) { if (t.said === undefined) { t.said = ""; dirty = true; } continue; }
-        t.said = mark; await pjRecord(p, t, st, msg, snap, last.tokens); dirty = true;
+        if (t.said === undefined && (was === "idle" || was === undefined)) { settled(mark); continue; }
+        if (!isNews(mark, t.said) || !isNews(mark, told)) { settled(t.said ?? ""); continue; }
+        if (await pjRecord(p, t, st, msg, snap, last.tokens)) settled(mark);
       }
     }
     if (dirty) pjSave();
   } catch (e: any) { console.warn(`[project] ${e?.message || e}`); } finally { pjBusy = false; }
 }
-setInterval(pjTick, 3000);
+setInterval(pjTick, paced(3000));
 
 // ── reports: written down in full first, then delivered (lib/reports.ts)
 const ledger = new Ledger(join(DATA_DIR, "reports"));
@@ -1804,29 +1807,36 @@ async function folderChanges(dir: string, since = ""): Promise<{ head: string; f
   return { head, files, committed };
 }
 const seenFile = (p: Project, t: Thread) => join(DATA_DIR, "reports", p.id, `files-${t.name}.json`);
-/** How the folder looks now, for "what changed" in the thread's next report. */
-async function folderMark(p: Project, t: Thread, dir: string): Promise<string[]> {
-  const before = readJson(seenFile(p, t)); let now: any; try { now = await machine(t.node, `/api/folder-changes?dir=${encodeURIComponent(dir)}${before?.head ? "&since=" + before.head : ""}`); } catch { return []; }
-  mkdirSync(dirname(seenFile(p, t)), { recursive: true, mode: 0o700 }); writeFileSync(seenFile(p, t), JSON.stringify({ head: now.head, files: now.files }), { mode: 0o600 });
-  return before ? [...new Set([...(now.committed || []), ...changedSince(before.files, now.files)])] : [];
+/** What changed in the folder since the thread's previous report or, before the first one, since it was started; `keep` makes how it looks now the next starting point. */
+async function folderMark(p: Project, t: Thread, dir: string): Promise<{ files: string[]; keep: () => void }> {
+  const before = readJson(seenFile(p, t)); let now: any; try { now = await machine(t.node, `/api/folder-changes?dir=${encodeURIComponent(dir)}${before?.head ? "&since=" + before.head : ""}`); } catch { return { files: [], keep() {} }; }
+  const keep = () => { mkdirSync(dirname(seenFile(p, t)), { recursive: true, mode: 0o700 }); writeFileSync(seenFile(p, t), JSON.stringify({ head: now.head, files: now.files }), { mode: 0o600 }); };
+  return { files: before ? [...new Set([...(now.committed || []), ...changedSince(before.files, now.files)])] : [], keep };
 }
-async function pjRecord(p: Project, t: Thread, st: "idle" | "asking" | "gone", msg: Said, snap: { jobs: any[]; codex: any[] }, tokens?: number) {
-  const j = jobOfThread(t, snap), root = (p.roots.find((r) => r.node === t.node) || p.roots[0]).cwd; let more: Partial<Report> = { files: [] };
+async function pjRecord(p: Project, t: Thread, st: "idle" | "asking" | "gone", msg: Said, snap: { jobs: any[]; codex: any[] }, tokens?: number): Promise<boolean> {
+  let keep = () => {}; const j = jobOfThread(t, snap), root = (p.roots.find((r) => r.node === t.node) || p.roots[0]).cwd; let more: Partial<Report> = { files: [] };
   if (st === "idle") {
     const land: any = t.agent === "claude" && j?.wt ? await machine(t.node, `/api/land?id=${t.id}`).catch(() => null) : null;
     if (land) more = { branch: land.branch, head: land.head, stat: land.stat, dir: j.wt.path, root: land.root, files: [...new Set<string>([...(land.kept || land.files || []), ...(land.work || [])])] };
-    else more = { dir: root, root, files: await folderMark(p, t, root) };
+    else { const f = await folderMark(p, t, root); keep = f.keep; more = { dir: root, root, files: f.files }; }
     const use = { ...(j?.use ? { today: j.use.d, week: j.use.w } : {}), ...(j?.ctx?.used ? { context: j.ctx.used } : {}), ...(tokens ? { total: tokens } : {}) }; if (Object.keys(use).length) more.use = use;
   }
   const b = st === "idle" ? parseBlock(msg.text) : null, review = st === "idle" && /^review-/.test(t.name) ? parseReview(msg.text) : null;
-  const r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(review ? { review } : {}) });
-  delete t.user; console.log(`[project] ${p.name}: report #${r.n} of ${t.name} (${st}) written down`);
+  let r: Report; try { r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(review ? { review } : {}) }); }
+  catch (e: any) {
+    const why = String(e?.message || e).slice(0, 200), key = `${p.id}/${t.name}`; if (!pjUnwritten.has(key)) sendAll({ title: `⚠ ${p.name}`, body: tr("The report of {name} could not be saved ({why}). It is tried again.", { name: t.name, why }), url: "/", tag: `pjwrite:${p.id}` });
+    pjUnwritten.set(key, why); console.warn(`[project] ${p.name}: the report of ${t.name} could not be written down: ${why}`); return false;
+  }
+  pjUnwritten.delete(`${p.id}/${t.name}`); try { keep(); } catch (e: any) { console.warn(`[project] ${p.name}: ${e?.message || e}`); }
+  delete t.user; console.log(`[project] ${p.name}: report #${r.n} of ${t.name} (${st}) written down`); return true;
 }
+/** Reports that could not be written to disk, and why: tried again every round, and shown meanwhile. "<project>/<thread>" */
+const pjUnwritten = new Map<string, string>();
 
 // Delivery. A report goes to the coordinator as a message from another session, Claude Code's own way for one session to tell another
 // something (lib/qd-post): read between two steps when the coordinator is at work, the start of a turn when it is not, never an answer to a
 // menu. Where that does not work (an older Claude Code, a setting against it) it is typed into the coordinator's terminal, when that is clear.
-const courier = { offUntil: 0 };
+const courier = { offUntil: 0 }, NO_MESSAGES = "messages between sessions do not work with this Claude Code";
 async function peerSend(p: Project, cj: Job, text: string): Promise<string> {
   const prof = PROFILES.find((x) => x.id === cj.profile) || PROFILES[0], sid = agentsCache.peek().get(cj.id)?.sessionId || cj.sessionId; if (!UUIDISH.test(sid)) return "the coordinator's session has no id yet";
   const dir = join(DATA_DIR, "outbox"), file = join(dir, `${p.id}-${Date.now()}.txt`); mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(file, text, { mode: 0o600 });
@@ -1837,84 +1847,94 @@ async function peerSend(p: Project, cj: Job, text: string): Promise<string> {
     const r = await run([CLAUDE_BIN, "-p", `/qd-post ${sid} ${file}`, "-n", "Quarterdeck", "--plugin-dir", join(import.meta.dir, "lib", "qd-post"), "--setting-sources", "local", "--strict-mcp-config", "--tools", "SendMessage", "--permission-mode", pjMode(p.mode), "--output-format", "json", "--no-session-persistence"],
       { cwd: dir, timeoutMs: 15_000, env: { ...profileEnv(prof), ANTHROPIC_BASE_URL: "http://127.0.0.1:9", CLAUDE_CODE_MAX_RETRIES: "0" } });
     let said: any = null; try { said = JSON.parse((String(JSON.parse(r.out).result).match(/\{"isDelivered".*\}/s) || [])[0] || ""); } catch {}
-    if (!said) { courier.offUntil = Date.now() + 3600_000; return "messages between sessions do not work with this Claude Code"; }
+    if (!said) { courier.offUntil = Date.now() + 3600_000; return NO_MESSAGES; }
     return said.isDelivered ? "" : String(said.reason || "refused").slice(0, 300);
   } finally { try { unlinkSync(file); } catch {} }
 }
 const UUIDISH = /^[0-9a-f-]{16,64}$/i;
 /** What stands in the way at the coordinator: an open menu, or something written and not sent. */
-async function coordScreen(cj: Job): Promise<{ menu: boolean; text: boolean }> {
-  if (cj.phase === "waiting") return { menu: true, text: false };
-  const t = getPty(`job:${cj.id}`); if (!t) return { menu: false, text: true };       // cannot be seen, so nothing is typed there
-  await t.ready; const l = t.lines(); return { menu: !!parseMenu(l) && inputBox(l) === null, text: draftIn(t.cells()) };
+type Screen = { menu: boolean; box: "empty" | "text" | "unknown" };
+async function coordScreen(cj: Job): Promise<Screen> {
+  if (cj.phase === "waiting") return { menu: true, box: "unknown" };
+  const t = getPty(`job:${cj.id}`); if (!t) return { menu: false, box: "unknown" };       // cannot be seen, so nothing is typed there
+  await t.ready; const l = t.lines(); return { menu: !!parseMenu(l) && inputBox(l) === null, box: boxState(t.cells()) };
 }
+/** Why nothing may be sent now ("" = go ahead); `typed`: it would be typed. */
+const inTheWay = (s: Screen, typed: boolean) => (s.menu ? "a menu is open at the coordinator" : !typed || s.box === "empty" ? "" : s.box === "text" ? "something is written in the coordinator's input box and not sent" : "the coordinator's input box cannot be read");
 /** Send a text to the coordinator, one way or the other. "" = on its way, "held" = not now, else what went wrong. */
-async function coordSend(p: Project, cj: Job, text: string, preferTyped: boolean): Promise<{ via?: "message" | "typed"; held?: boolean; why?: string }> {
-  const s = await coordScreen(cj); if (s.menu) return { held: true, why: "a menu is open at the coordinator" };
-  let why = "";
+async function coordSend(p: Project, cj: Job, text: string, preferTyped: boolean): Promise<{ via?: "message" | "typed"; held?: boolean; why?: string; refused?: string }> {
+  const s = await coordScreen(cj); if (s.menu) return { held: true, why: inTheWay(s, false) };
+  let why = Date.now() <= courier.offUntil ? NO_MESSAGES : "";                    // why it was not sent as a message
   if (!preferTyped && Date.now() > courier.offUntil) { why = await peerSend(p, cj, text); if (!why) return { via: "message" }; }
-  if (s.text) return { held: true, why: "something is written in the coordinator's input box and not sent" };
+  if (inTheWay(s, true)) return { held: true, why: inTheWay(s, true), refused: why };
   const r = await machine("", "/api/send", { target: `job:${cj.id}`, text: text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""), guard: true });   // no control characters: they would be keys
-  if (r.held) return { held: true, why: "a menu is open at the coordinator" };
+  if (r.held) return { held: true, why: inTheWay({ menu: r.held === "menu", box: r.held }, true), refused: why };
   return r.stuck ? { via: "typed", why: "it stayed in the input box" } : { via: "typed", ...(why ? { why } : {}) };
 }
 /** Short notices (merged, still working): in memory, sent when the coordinator is clear, before the reports that wait. */
-const pjNotices = new Map<string, { text: string; tries: number }[]>();
+const pjNotices = new Map<string, { text: string; tries: number; blind?: number }[]>();
 const tellCoordinator = (p: Project, text: string) => { pjNotices.set(p.id, [...(pjNotices.get(p.id) || []), { text, tries: 0 }]); };
 /** Is this report in the coordinator's own transcript, from where it ended when the report was sent? */
 function reportSeen(cj: Job, r: Report): "read" | "queued" | "" {
   const f = findSessionFile(cj.sessionId); if (!f) return ""; let out: "queued" | "" = "";
-  try { const size = statSync(f).size, from = r.delivery.to === cj.id && (r.delivery.from || 0) <= size ? r.delivery.from || 0 : 0; for (const l of readRange(f, from, size).split("\n")) { const x = reportIn(l); if (x?.n === r.n) { if (x.how === "read") return "read"; out = "queued"; } } } catch {}
+  try { const size = statSync(f).size, from = r.delivery.to === cj.id && (r.delivery.from || 0) <= size ? r.delivery.from || 0 : 0; for (const l of readRange(f, from, size).split("\n")) { const how = isReport(l, r); if (how === "read") return how; if (how) out = how; } } catch {}
   return out;
 }
-const pjDelivering = new Set<string>();
+const pjDelivering = new Set<string>(), UNREADABLE = inTheWay({ menu: false, box: "unknown" }, true);
 async function pjDeliver(p: Project) {
   const notices = pjNotices.get(p.id) || [];
   if (pjDelivering.has(p.id) || p.paused || !p.coordinator || !(notices.length || ledger.open(p.id).length)) return;
   const cj = listJobs().find((j) => j.id === p.coordinator!.id); if (!cj || cj.fresh) return; pjDelivering.add(p.id);
   try {
-    while (notices.length) { const n = notices[0]; const s = await coordSend(p, cj, n.text, n.tries > 0); if (s.held) return; if (s.via && !(s.via === "typed" && s.why === "it stayed in the input box")) { notices.shift(); console.log(`[project] ${p.name}: told the coordinator: ${n.text.slice(0, 80)}`); } else if (++n.tries >= 3) notices.shift(); else return; }
+    while (notices.length) { const n = notices[0]; const s = await coordSend(p, cj, n.text, n.tries > 0);
+      if (s.held) { if (s.refused) n.tries++; if (s.why === UNREADABLE) { n.blind ||= Date.now(); if (Date.now() - n.blind >= paced(BLIND_MS)) { notices.shift(); console.warn(`[project] ${p.name}: a notice was NOT delivered: ${s.why}`); continue; } } else delete n.blind; return; } if (s.via && !(s.via === "typed" && s.why === "it stayed in the input box")) { notices.shift(); console.log(`[project] ${p.name}: told the coordinator: ${n.text.slice(0, 80)}`); } else if (++n.tries >= 3) notices.shift(); else return; }
     const r = ledger.open(p.id)[0]; if (!r) return; const d = r.delivery;
-    const seen = d.state === "sent" ? reportSeen(cj, r) : "", screen = seen === "read" ? { menu: false, text: false } : await coordScreen(cj), typed = d.tries > 0 || Date.now() <= courier.offUntil;
-    const step = deliveryStep(d, { now: Date.now(), seen, clear: !screen.menu && !(typed && screen.text), busy: cj.phase === "working" });
-    if (step === "wait") { const why = screen.menu ? "a menu is open at the coordinator" : typed && screen.text ? "something is written in the coordinator's input box and not sent" : ""; if (d.state === "waiting" && why && d.why !== why) { d.why = why; ledger.save(r); console.log(`[project] ${p.name}: report #${r.n} held: ${why}`); } return; }
+    const seen = d.state === "sent" ? reportSeen(cj, r) : "", typed = d.typed || d.tries > 0 || Date.now() <= courier.offUntil, why = seen === "read" ? "" : inTheWay(await coordScreen(cj), typed);
+    if (why === UNREADABLE) d.blind ||= Date.now(); else delete d.blind;
+    const step = deliveryStep(d, { now: Date.now(), seen, clear: !why, busy: cj.phase === "working" });
+    if (step === "wait") { if (d.state === "waiting" && why && d.why !== why) { ledger.mark(r, { ...d, why }); console.log(`[project] ${p.name}: report #${r.n} held: ${why}`); } return; }
     if (step === "delivered") {
-      r.delivery = { state: "delivered", tries: d.tries, sentAt: d.sentAt, at: Date.now(), via: d.via, to: d.to }; ledger.save(r); console.log(`[project] ${p.name}: report #${r.n} of ${r.thread} delivered (${d.via})`);
+      ledger.mark(r, { state: "delivered", tries: d.tries, sentAt: d.sentAt, at: Date.now(), via: d.via, to: d.to, ...(d.why ? { why: d.why } : {}) }); console.log(`[project] ${p.name}: report #${r.n} of ${r.thread} delivered (${d.via})`);
       if (!limiterOf(p).hit()) pjSpinning(p);
       const t = p.threads.find((x) => x.name === r.thread);
-      if (t && r.state === "idle" && /^review-/.test(t.name)) {                  // a reviewer has one thing to say: once it has arrived, it is out of the way
-        t.done = Date.now(); if (t.agent === "codex" && t.tmux) machine(t.node, "/api/codex/close", { tmux: t.tmux }).then(() => console.log(`[project] ${p.name}: closed the terminal of ${t.name} (${t.tmux})`)).catch(() => {});
+      // A reviewer has one thing to say: once its verdict has arrived, it is out of the way — if that is still the last thing it did. An old report
+      // that arrives late says nothing about a reviewer that was given more to do, or that has asked something since.
+      const sn = pjSnapshot(), moved = t ? jobOfThread(t, sn)?.activityAt ?? cxOfThread(t, sn)?.mtime ?? 0 : 0;
+      if (t && r.review && /^review-/.test(t.name) && ledger.latest(p.id, t.name)?.n === r.n && stateOf(t, sn) === "idle" && t.state === "idle" && moved <= r.at) {
+        t.done = Date.now(); if (t.agent === "codex" && t.tmux) machine(t.node, "/api/codex/close", { tmux: t.tmux, id: t.codexId }).then(() => console.log(`[project] ${p.name}: closed the terminal of ${t.name} (${t.tmux})`)).catch(() => {});
       }
       pjSave(); return;
     }
     if (step === "failed") {
-      d.state = "failed"; d.why ||= "it never appeared in the coordinator's conversation"; ledger.save(r); console.warn(`[project] ${p.name}: report #${r.n} of ${r.thread} NOT delivered after ${d.tries} tries: ${d.why}`);
+      const said = why || d.why || "it never appeared in the coordinator's conversation"; ledger.mark(r, { ...d, state: "failed", why: said }); console.warn(`[project] ${p.name}: report #${r.n} of ${r.thread} NOT delivered after ${d.tries} tries: ${said}`);
       sendAll({ title: `⚠ ${p.name}`, body: tr("The report of {name} did not reach the coordinator. Tell it to run: qd report {name}", { name: r.thread }), url: `/#/job/${cj.id}`, tag: `pjreport:${p.id}` }); return;
     }
     if (d.tries === 0 && !limiterOf(p).room()) { pjSpinning(p); pjSave(); return; }
     // "sent" is written down first: after a crash in between it is looked for before it is sent again
     const f = findSessionFile(cj.sessionId); let from = 0; try { from = f ? statSync(f).size : 0; } catch {}
-    const before = { ...d }; r.delivery = { ...d, state: "sent", tries: d.tries + 1, sentAt: Date.now(), to: cj.id, from }; delete r.delivery.why; ledger.save(r);
-    let s: Awaited<ReturnType<typeof coordSend>>; try { s = await coordSend(p, cj, reportText(r, reportLimitOf(p), qdPrefix(p.id)), before.tries > 0); } catch (e: any) { s = { why: e?.message || String(e) }; }
-    r.delivery = s.held ? { ...before, why: s.why } : { ...r.delivery, via: s.via, sentAt: Date.now(), ...(s.why ? { why: s.why } : {}) }; ledger.save(r);
+    const before = { ...d }, again = d.tries > 0 && d.to === cj.id && d.first; if (again) from = d.from || 0;       // an earlier try may still arrive
+    { const { why: _, ...was } = d; ledger.mark(r, { ...was, state: "sent", tries: d.tries + 1, sentAt: Date.now(), to: cj.id, from, first: again || Date.now() }); }
+    let s: Awaited<ReturnType<typeof coordSend>>; try { s = await coordSend(p, cj, reportText(r, reportLimitOf(p), qdPrefix(p.id)), typed); } catch (e: any) { s = { why: e?.message || String(e) }; }
+    ledger.mark(r, s.held ? { ...before, why: s.why, ...(s.refused ? { typed: true } : {}) } : { ...r.delivery, via: s.via, sentAt: Date.now(), ...(s.why ? { why: s.why } : {}) });
   } finally { pjDelivering.delete(p.id); }
 }
 function pjSpinning(p: Project) {
   p.paused = `more than ${tripsMax(p)} round trips in an hour`; console.warn(`[project] ${p.name} paused: ${p.paused}`);
   sendAll({ title: `⚠ ${p.name}`, body: tr("Paused: too many round trips between the coordinator and its threads. Look at it, then resume."), url: "/", tag: `pj:${p.id}` });
 }
-setInterval(() => { for (const p of pj.projects) pjDeliver(p).catch((e) => console.warn(`[project] ${p.name}: delivery: ${e?.message || e}`)); }, 1500);
+setInterval(() => { for (const p of pj.projects) pjDeliver(p).catch((e) => console.warn(`[project] ${p.name}: delivery: ${e?.message || e}`)); }, paced(1500));
 const qdPrefix = (id: string) => `"${process.execPath}" "${join(import.meta.dir, "scripts", "qd")}" --port ${PORT} -p ${id}`;
 // `qd` from the coordinator. Answers are plain text: they are read by a model.
 async function pjCommand(pid: string, argv: string[]): Promise<string> {
   const p = pj.projects.find((x) => x.id === pid); if (!p) return "unknown project";
   const { cmd, flags, rest } = parseQd(argv); const snap = pjSnapshot();
   const find = (n: string) => p.threads.find((t) => t.name === threadName(n));
+  const away = (t: Thread) => `${nodeLabel(t.node)}, the machine ${t.name} runs on, cannot be reached. Nothing was done; what ${t.name} is doing is not known.`;
   if (cmd === "threads") {
     if (!p.threads.length) return "(no threads yet)";
-    return p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap), st = threadState(t, j, c); const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
+    return p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap), st = stateOf(t, snap); const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
       if (t.done) return `${t.name}  [${t.agent}]  finished (does not count; "send" brings it back)`;
-      return `${t.name}${j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? ` ("${j.name}")` : ""}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
+      return `${t.name}${j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? ` ("${j.name}")` : ""}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st === "offline" ? `offline (${nodeLabel(t.node)} cannot be reached, so nothing is known about it)` : st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
   }
   if (cmd === "note") { const text = rest.join(" ").trim().slice(0, 500); if (!text) return "usage: note \"text\""; p.notes.push(text); if (p.notes.length > 200) p.notes.shift(); pjSave(); return "noted"; }
   if (cmd === "read") { const t = find(rest[0] || ""); if (!t) return "no such thread — see: threads"; const tx = await threadLast(t, snap); return tx.length ? tx.join("\n---\n") : "(nothing written yet)"; }
@@ -1925,12 +1945,13 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     return r.state === "asking" ? `It waited for the user at a question: ${r.needs || ""}` : r.state === "gone" ? "Its session was closed." : r.text;
   }
   if (cmd === "reports") {
-    const l = ledger.all(p.id).slice(-20); if (!l.length) return "(no reports yet)";
-    return l.map((r) => `#${r.n}  ${r.thread}  ${new Date(r.at).toLocaleString("sv").slice(5, 16)}  ${r.state === "idle" ? "stopped" : r.state === "asking" ? "asks the user" : "closed"}  ${r.delivery.state === "failed" ? "NOT DELIVERED" : r.delivery.state === "delivered" ? "delivered" : r.delivery.state === "sent" ? "sent, not seen yet" : "waiting"}${r.delivery.why && r.delivery.state !== "delivered" ? ` (${r.delivery.why})` : ""}${r.block?.result ? `  — ${r.block.result.slice(0, 160)}` : ""}`).join("\n");
+    const l = ledger.list(p.id).slice(-20), un = p.threads.flatMap((t) => (pjUnwritten.has(`${p.id}/${t.name}`) ? [`NOT SAVED  ${t.name}: its report could not be written to disk (${pjUnwritten.get(`${p.id}/${t.name}`)}); it is tried again. See: read ${t.name}`] : []));
+    if (!l.length && !un.length) return "(no reports yet)";
+    return [...l.map((r) => `#${r.n}  ${r.thread}  ${new Date(r.at).toLocaleString("sv").slice(5, 16)}  ${r.state === "idle" ? "stopped" : r.state === "asking" ? "asks the user" : "closed"}  ${r.delivery.state === "failed" ? "NOT DELIVERED" : r.delivery.state === "delivered" ? "delivered" : r.delivery.state === "sent" ? "sent, not seen yet" : "waiting"}${r.delivery.why && r.delivery.state !== "delivered" ? ` (${r.delivery.why})` : ""}${r.block?.result ? `  — ${r.block.result.slice(0, 160)}` : ""}`), ...un].join("\n");
   }
   if (cmd === "review") {                                    // a second look by a session that did not write the work — by default the other agent
     const t = find(rest[0] || ""); if (!t) return 'usage: review <thread-name> [--agent claude|codex] — starts a reviewer thread for that thread\'s work';
-    const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "working" || st === "starting") return `${t.name} is still working — review it when it has reported`;
+    const st = stateOf(t, snap); if (st === "working" || st === "starting") return `${t.name} is still working — review it when it has reported`; if (st === "offline") return away(t);
     const land = pjLandCache.get(`${p.id}/${t.name}`)?.info; const root = p.roots.find((r) => r.node === t.node) || p.roots[0];
     if (t.agent === "claude" && !land?.ahead) return `${t.name} has nothing unmerged on its branch to review`;
     const agent = flags.agent === "claude" || flags.agent === "codex" ? flags.agent : t.agent === "claude" ? "codex" : "claude";
@@ -1942,7 +1963,8 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   if (cmd === "done" || cmd === "reopen") {
     const t = find(rest[0] || ""); if (!t) return `usage: ${cmd} <thread-name> — see: threads`;
     if (cmd === "reopen") { delete t.done; pjSave(); return `${t.name} is open again`; }
-    const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if ((st === "working" && !backgroundOnly(t, jobOfThread(t, snap))) || st === "starting") return `${t.name} is still working — wait for its report`;
+    const st = stateOf(t, snap); if ((st === "working" && !backgroundOnly(t, jobOfThread(t, snap))) || st === "starting") return `${t.name} is still working — wait for its report`;
+    if (st === "offline") return away(t);
     if (st === "asking") return `${t.name} waits at a question for the user — not finished`;
     const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
     t.done = Date.now(); pjSave(); console.log(`[project] ${p.name}: ${t.name} marked finished`);
@@ -1954,7 +1976,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     if ((!t && !self) || !title) return 'usage: rename <thread-name>|coordinator "New name" — the name shown to the user; you keep addressing the thread by its short name';
     if (title.startsWith("/")) return "a name cannot begin with /";
     if (t && t.agent !== "claude") return `${t.name} is a Codex thread; Codex sessions have no name to change`;
-    if (t && threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)) === "gone") return `${t.name} is closed`;
+    if (t && stateOf(t, snap) === "gone") return `${t.name} is closed`;
     try { const r = await machine(t ? t.node : "", "/api/send", { target: `job:${t ? t.id : p.coordinator!.id}`, text: `/rename ${title}` }); if (r.stuck) return "NOT renamed: the text stayed in its input box"; }
     catch (e: any) { return `could not rename: ${e?.message || e}`; }
     console.log(`[project] ${p.name}: rename ${t ? t.name : "coordinator"} → ${title}`);
@@ -1965,7 +1987,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   if (!limiterOf(p).hit()) { p.paused = `more than ${tripsMax(p)} round trips in an hour`; pjSave(); return `Limit reached: the project is now paused (${p.paused}). Tell the user.`; }
   if (cmd === "send") {
     const t = find(rest[0] || ""); const text = rest.slice(1).join(" ").trim(); if (!t || !text) return "usage: send <name> \"message\" — see: threads";
-    const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "gone") return `${t.name} is closed; start a new thread instead`;
+    const st = stateOf(t, snap); if (st === "gone") return `${t.name} is closed; start a new thread instead`; if (st === "offline") return away(t);
     if (t.said === undefined) t.said = msgMark((await threadSaid(t, snap))?.said.pop());   // what it said before is not an answer to this
     const back = !!t.done;                                    // asked before: pjTick may see it at work, and open, before the message is confirmed
     const r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text });
@@ -1975,15 +1997,16 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   const name = threadName(flags.name || ""), task = rest.join(" ").trim(), agent = flags.agent === "codex" ? "codex" : "claude";
   if (!name || !task) return 'usage: start --agent claude|codex --name <short-name> "task"';
   if (find(name)) return `a thread named ${name} exists already — use: send ${name} "…"`;
-  if (p.threads.filter((t) => threadOpen(t, threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)))).length >= p.maxThreads) return `limit reached: ${p.maxThreads} open threads in this project. Mark a thread whose task is finished with "done <name>", or give the work to an existing thread.`;
+  if (p.threads.filter((t) => threadOpen(t, stateOf(t, snap))).length >= p.maxThreads) return `limit reached: ${p.maxThreads} open threads in this project. Mark a thread whose task is finished with "done <name>", or give the work to an existing thread.`;
   const node = flags.on ? nodeByName(flags.on) : p.roots[0].node; if (node === null) return `unknown machine "${flags.on}". This project is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const root = p.roots.find((r) => r.node === node); if (!root) return `this project has no folder on ${nodeLabel(node)}. It is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting", said: "" }; let startedIn = "";
+  { const f = await folderMark(p, t, root.cwd); try { f.keep(); } catch {} }      // before it starts, so that its first report can say what changed since
   try {
     if (agent === "claude") { const r = await machine(node, "/api/new", { cwd: root.cwd, name: `${p.name} · ${name}`, permissionMode: pjMode(p.mode), ...(PJ_MODEL ? { model: PJ_MODEL } : {}), prompt, trustFallback: true }); if (!r.id) return `could not start: ${String(r.out || "").slice(0, 300)}`; t.id = r.id; if (r.startedIn) startedIn = r.startedIn; }
     else { const r = await machine(node, "/api/codex/start", { cwd: root.cwd, prompt, quiet: true, noAsk: pjMode(p.mode) === "bypassPermissions" || /^review-/.test(name) }); t.tmux = r.tmux; }
   } catch (e: any) { return `could not start ${name}: ${e?.message || e}`; }
-  p.threads.push(t); pjSave(); folderMark(p, t, root.cwd).catch(() => {}); console.log(`[project] ${p.name}: started ${name} [${agent}] on ${nodeLabel(node)}`);
+  p.threads.push(t); pjSave(); console.log(`[project] ${p.name}: started ${name} [${agent}] on ${nodeLabel(node)}`);
   return `started ${name} [${agent}${p.roots.length > 1 ? " on " + nodeLabel(node) : ""}]. A report arrives here when it stops.${startedIn ? ` (It was started in ${startedIn}, the trusted folder above the project's, and told that ${root.cwd} is its folder.)` : ""}${agent === "codex" ? " (If Codex has not seen this folder before, it first asks the user to trust it in its terminal.)" : ""}`;
 }
 // How a project's Claude threads are started: "auto" (asks before risky steps) or "bypassPermissions" (never asks) — the user's choice per project.
@@ -2062,7 +2085,7 @@ async function pjAct(b: any) {
   }
   if (b.op === "pause") { p.paused = "paused by you"; pjSave(); return json({ ok: true }); }
   if (b.op === "resume") {
-    delete p.paused; pjLimiter.delete(p.id); for (const r of ledger.all(p.id)) if (r.delivery.state === "failed") { r.delivery = { state: "waiting", tries: 0 }; ledger.save(r); } p.budgetDay = new Date().toLocaleDateString("sv"); if (p.quotaStop && pjQuota.pct !== null && pjQuota.pct >= p.quotaStop) p.quotaOver = true; pjSave();
+    delete p.paused; pjLimiter.delete(p.id); for (const r of ledger.list(p.id)) if (r.delivery.state === "failed") { ledger.mark(r, { state: "waiting", tries: 0 }); } p.budgetDay = new Date().toLocaleDateString("sv"); if (p.quotaStop && pjQuota.pct !== null && pjQuota.pct >= p.quotaStop) p.quotaOver = true; pjSave();
     if (p.coordinator && !listJobs().some((j) => j.id === p.coordinator!.id)) return json({ error: "the coordinator's session is gone — remove the project and create it again" }, 409);
     return json({ ok: true });
   }
@@ -2176,7 +2199,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
     if (path === "/api/last") {                              // the last things said in a session, for a coordinator's "read" and its reports
       const cx = url.searchParams.get("codex"); const f = cx ? codexFile(cx) : findSessionFile(url.searchParams.get("session") || "");
       if (!f) return json({ error: "no such session" }, 404);
-      const said = lastSaid(f, cx ? (codexEvents as unknown as (l: string) => Ev[]) : parseLine, 2);
+      const said = lastSaid(f, !!cx);
       return json({ texts: said.map((x) => x.text), ids: said.map((x) => x.id), ...(cx ? { tokens: codexTokens(f) } : {}) });
     }
     if (path === "/api/folder-changes") { const c = await folderChanges(url.searchParams.get("dir") || "", url.searchParams.get("since") || ""); return c ? json(c) : json({ error: "not a git repository" }, 404); }

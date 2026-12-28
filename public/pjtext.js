@@ -5,8 +5,8 @@
 /** "[report from thread NAME (agent)] …" → who, what happened, and what the thread said last. */
 export function parseReport(text) {
   const m = /^\[report from thread (.+?) \((claude|codex)\)\]\s*([\s\S]*)$/.exec(String(text || "").trim()); if (!m) return null;
-  const rest = m[3], no = /^[^\n]*?\(report #(\d+)\)/.exec(rest), who = { name: m[1], agent: m[2], ...(no ? { n: Number(no[1]) } : {}) };   // n: its number in the ledger; reports from before there was one have none
-  if (/^It has stopped\. Its last message:/.test(rest)) return { ...who, kind: "stopped", body: rest.replace(/^It has stopped\. Its last message:[ \t]*(?:\(report #\d+\))?\s*/, "") };
+  const rest = m[3], no = /^[^\n]*?\(report #(\d+)(?:, project [\w-]+)?\)/.exec(rest), who = { name: m[1], agent: m[2], ...(no ? { n: Number(no[1]) } : {}) };   // n: its number in the ledger; reports from before there was one have none
+  if (/^It has stopped\. Its last message:/.test(rest)) return { ...who, kind: "stopped", body: rest.replace(/^It has stopped\. Its last message:[ \t]*(?:\(report #\d+(?:, project [\w-]+)?\))?\s*/, "") };
   if (/^It is waiting for the user/.test(rest)) return { ...who, kind: "asking", body: (rest.match(/own view: ([\s\S]*?)\. This is for your information/) || [])[1] || "" };
   if (/session has been closed/.test(rest)) return { ...who, kind: "closed", body: "" };
   return { ...who, kind: "stopped", body: rest };

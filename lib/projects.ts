@@ -29,8 +29,8 @@ export type Project = {
   budgetDay?: string; quotaOver?: boolean;                                   // the user resumed past the budget today · …past the quota mark, until it falls below again
   notes: string[]; created: number;
 };
-export type ThreadState = "starting" | "working" | "idle" | "asking" | "gone";
-/** A thread that still counts: its session exists and it has not been marked finished. */
+export type ThreadState = "starting" | "working" | "idle" | "asking" | "gone" | "offline";   // offline: its machine cannot be reached, so nothing is known about it
+/** A thread that still counts: its session exists, or may exist (its machine cannot be asked), and it has not been marked finished. */
 export const threadOpen = (t: Thread, st: ThreadState) => st !== "gone" && !t.done;
 
 export const MAX_THREADS_DEFAULT = 4;

@@ -4,7 +4,7 @@
 bun test
 ```
 
-No Claude Code, no network and no running Quarterdeck needed; it takes about two minutes and a half, nearly all of it in the files that start a server and in the two `land` files, which work in
+No Claude Code, no network and no running Quarterdeck needed; it takes about a minute, nearly all of it in the files that start a server and in the two `land` files, which work in
 throw-away git repositories (git 2.38 or newer).
 
 Some tests start a server and have to listen on a local port. Where that is not allowed — a sandbox — they are skipped, and their

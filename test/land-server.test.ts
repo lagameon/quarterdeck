@@ -26,12 +26,13 @@ beforeAll(async () => {
   g("config", "branch.main.mergeoptions", "--no-commit --no-ff");
   const job = (id: string, more = {}) => put(join(H, ".claude/jobs", id, "state.json"), JSON.stringify({ sessionId: "", name: id, state: "done", tempo: "idle", cwd: P, originCwd: P, ...more }));
   job("aaaa1111"); job("cccc3333", { worktreePath: P, worktreeBranch: "thread-b" });
-  put(join(T, "claude"), '#!/bin/sh\ncase "$1" in agents) echo "[]";; attach) exec cat >/dev/null;; -p) exit 1;; esac\n'); chmodSync(join(T, "claude"), 0o755);
+  const rule = "─".repeat(30);                                                       // attach: a screen with an empty input box
+  put(join(T, "claude"), `#!/bin/sh\ncase "$1" in agents) echo "[]";; attach) printf '%s\\r\\n❯ \\r\\n%s\\r\\n' ${rule} ${rule}; exec cat >/dev/null;; -p) exit 1;; esac\n`); chmodSync(join(T, "claude"), 0o755);
   put(join(conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "demo", instructions: "", roots: [{ node: "", cwd: P }], maxThreads: 4, mode: "auto", coordinator: { id: "aaaa1111", at: 1 }, notes: [], created: 1, threads: [{ name: "ready", agent: "claude", node: "", at: 1, id: "cccc3333", state: "idle" }] }] }));
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
   put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(T, "claude") }));
   const log = Bun.file(join(T, "log"));
-  server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { ...env, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf }, stdout: log, stderr: log });
+  server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { ...env, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_TEST_SPEED: "4" }, stdout: log, stderr: log });
   if (!(await until(() => fetch(`http://127.0.0.1:${port}/api/hello`).then((r) => r.ok, () => false)))) throw new Error("the test server did not start:\n" + readFileSync(join(T, "log"), "utf8"));
 }, 20_000);
 afterAll(async () => { server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });
@@ -49,5 +50,5 @@ portTest("not merged, not marked, nobody told — then merged, marked and told o
   // nothing in the way: the user's mergeoptions and the tag of the same name change nothing
   const { status, d } = await press(); expect(d.ok).toBe(true); expect(status).toBe(200); expect(tip.startsWith(d.head)).toBe(true);
   expect(g("rev-parse", "HEAD^2")).toBe(tip); expect(existsSync(join(P, ".git/MERGE_HEAD"))).toBe(false); expect(landed()).toBe(d.head);
-  expect(await until(() => told() === 1, 10_000)).toBe(true); await Bun.sleep(3500); expect(told()).toBe(1);
+  expect(await until(() => told() === 1, 10_000)).toBe(true); await Bun.sleep(1000); expect(told()).toBe(1);
 }, 30_000);

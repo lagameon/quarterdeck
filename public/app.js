@@ -588,7 +588,7 @@ function renderThreadBar() {
 }
 // ───────────── a project's coordinator: one conversation that hands work to threads (Claude Code and Codex, on any machine) ─────────────
 const pjRec = (p) => (data.projects || []).find((x) => (x.roots[0].node || "") === (p.node || "") && x.roots[0].cwd === p.cwd);
-const TSTATE = { starting: "starting", working: "working", idle: "stopped (thread)", asking: "asks you", gone: "closed", done: "task finished" };
+const TSTATE = { starting: "starting", working: "working", idle: "stopped (thread)", asking: "asks you", gone: "closed", offline: "machine offline", done: "task finished" };
 const threadHref = (t) => (t.agent === "claude" ? hrefOf("job", t.id, t.node) : t.codexId ? hrefOf("cx", t.codexId, t.node) : hrefOf("tmux", t.tmux, t.node));
 // The first thing on the home page: every coordinated project in one glance — what its coordinator said last (or what
 // it needs from you), how many threads run, how many wait to be merged. A card opens the project.

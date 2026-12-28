@@ -80,12 +80,13 @@ export function inputBox(lines: string[]): string | null {
 }
 /** One cell of a terminal line. */
 export type Cell = { ch: string; dim: boolean; inverse: boolean };
-/** Has somebody written in the input box without sending it? Claude Code draws a suggestion of its own there, dim, with the cursor (inverse)
- *  on its first letter: that is not text. `cells`: the same lines as inputBox reads. */
-export function draftIn(cells: Cell[][]): boolean {
-  const lines = cells.map((l) => l.map((c) => c.ch || " ").join("")); if (!inputBox(lines)) return false;
+/** What stands in the input box and was not sent: "text", nothing ("empty"), or "unknown" when the box is not on the screen as a whole — a draft
+ *  of many lines whose top has scrolled away looks like no box at all — and then nobody may type there. Claude Code draws a suggestion of its
+ *  own in it, dim, with the cursor (inverse) on its first letter: that is not text. `cells`: the same lines as inputBox reads. */
+export function boxState(cells: Cell[][]): "empty" | "text" | "unknown" {
+  const lines = cells.map((l) => l.map((c) => c.ch || " ").join("")), box = inputBox(lines); if (box === null) return "unknown"; if (!box) return "empty";
   const rules: number[] = []; lines.forEach((l, i) => { if (/^[─━]{20,}/.test(l)) rules.push(i); });
   const body = cells.slice(rules[rules.length - 2] + 1, rules[rules.length - 1]).flat(), text = body.slice(body.findIndex((c) => c.ch === "❯") + 1).filter((c) => c.ch.trim());
-  if (text.some((c) => !c.dim && !c.inverse)) return true;
-  return text.length > 0 && !text.some((c) => c.dim);                          // only the letter under the cursor: written, unless it begins a dim suggestion
+  if (text.some((c) => !c.dim && !c.inverse)) return "text";
+  return text.length > 0 && !text.some((c) => c.dim) ? "text" : "empty";                          // only the letter under the cursor: written, unless it begins a dim suggestion
 }

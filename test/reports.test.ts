@@ -3,9 +3,9 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Ledger, MAX_TRIES, OPENING, changedSince, cutMiddle, deliveryStep, isNews, listOf, msgMark, parseBlock, parseReview, readPicture, reportIn, reportText, settleMs, statusFiles, type Report } from "../lib/reports";
+import { BLIND_MS, Ledger, MAX_TRIES, OPENING, changedSince, claudeSaid, codexSaid, cutMiddle, isReport, paced, deliveryStep, isNews, listOf, msgMark, parseBlock, parseReview, readPicture, reportIn, reportText, settleMs, statusFiles, type Report } from "../lib/reports";
 import { Limiter, backgroundOnly, reviewTask, threadBrief, threadState } from "../lib/projects";
-import { draftIn, notesOf, type Cell } from "../lib/notes";
+import { boxState, notesOf, type Cell } from "../lib/notes";
 import { phaseOfLines } from "../lib/phase";
 import { codexMark, codexState } from "../lib/codex";
 // @ts-ignore — a plain browser module
@@ -67,7 +67,7 @@ test("a thread is finished only when nothing of its own still runs; one that has
   expect(backgroundOnly(t, { phase: "idle", bg: 1 })).toBe(true); expect(backgroundOnly(t, { phase: "working", bg: 1 })).toBe(false);
   expect(threadState(t, { phase: "idle", fresh: true }, undefined)).toBe("starting");
   expect(phaseOfLines([JSON.stringify({ type: "attachment", attachment: { type: "hook_success" } })])).toEqual({ phase: "idle", none: true });
-  expect(settleMs("codex", "idle")).toBeGreaterThan(settleMs("claude", "idle"));
+  expect([settleMs("codex", "idle"), settleMs("claude", "idle"), paced(1000)]).toEqual([20_000, 5000, 1000]);   // and nothing runs faster unless a test asks for it
 });
 test("no message is no news, the same message is none either — the same words in a new message are", () => {
   const a = msgMark({ id: "u1:0", text: "done" }), b = msgMark({ id: "u2:0", text: "done" });
@@ -81,17 +81,32 @@ test("a Codex turn longer than what was read of it is not over", () => {
 });
 
 const peer = (text: string) => `<cross-session-message from="uds:/tmp/x.sock" from-name="Quarterdeck" from-mode="prompting" from-plugin="qd-post">\n${text}\n</cross-session-message>`;
-const typed = (text: string) => JSON.stringify({ type: "user", message: { role: "user", content: text } });
+const typed = (text: string) => JSON.stringify({ type: "user", timestamp: "2026-12-28T12:00:00.000Z", message: { role: "user", content: text } });
 test("a report counts as seen only when the coordinator's transcript has it as a message", () => {
-  const s = reportText(rec());
-  expect(reportIn(typed(s))).toEqual({ n: 7, how: "read" }); expect(reportIn(typed(`<pasted_content id="a1">\n${s}\n</pasted_content id="a1">`))).toEqual({ n: 7, how: "read" });
-  expect(reportIn(JSON.stringify({ type: "user", isMeta: true, origin: { kind: "peer" }, message: { content: `Another Claude session sent a message:\n${peer(s)}\n\nThis came from another Claude session` } }))).toEqual({ n: 7, how: "read" });
-  expect(reportIn(JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt: peer(s), origin: { kind: "peer" } } }))).toEqual({ n: 7, how: "read" });
-  expect(reportIn(JSON.stringify({ type: "queue-operation", operation: "enqueue", content: peer(s) }))).toEqual({ n: 7, how: "queued" });
+  const s = reportText(rec()), has = (l: string) => { const x = reportIn(l); return x && { n: x.n, how: x.how }; };
+  expect(reportIn(typed(s))).toEqual({ project: "p1", thread: "alpha", n: 7, at: Date.parse("2026-12-28T12:00:00Z"), how: "read" }); expect(has(typed(`<pasted_content id="a1">\n${s}\n</pasted_content id="a1">`))).toEqual({ n: 7, how: "read" });
+  expect(has(JSON.stringify({ type: "user", isMeta: true, origin: { kind: "peer" }, message: { content: `Another Claude session sent a message:\n${peer(s)}\n\nThis came from another Claude session` } }))).toEqual({ n: 7, how: "read" });
+  expect(has(JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt: peer(s), origin: { kind: "peer" } } }))).toEqual({ n: 7, how: "read" });
+  expect(has(JSON.stringify({ type: "queue-operation", operation: "enqueue", content: peer(s) }))).toEqual({ n: 7, how: "queued" });
   // quoted by the user, printed by a tool, said by the coordinator, inside another report, taken out of the queue, without a number
   for (const l of [typed("look at this: " + s), JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: s }] } }), JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: s }] } }),
     JSON.stringify({ type: "queue-operation", operation: "remove", content: peer(s) }), typed("[report from thread x (claude)] It has stopped. Its last message:\nold (report #7)"), "not json [report from thread "]) expect(reportIn(l)).toBeNull();
-  expect(reportIn(typed(reportText(rec({ n: 8, text: s }))))).toEqual({ n: 8, how: "read" });
+  expect(has(typed(reportText(rec({ n: 8, text: s }))))).toEqual({ n: 8, how: "read" });
+});
+test("another thread's or another project's report with the same number, and one from before the sending, does not confirm this one", () => {
+  const at = Date.parse("2026-12-28T12:00:00Z"), mine = rec({ delivery: { state: "sent", tries: 1, first: at - 1000 } }), line = (more: Partial<Report>) => typed(reportText(rec(more)));
+  expect(isReport(line({}), mine)).toBe("read");
+  for (const l of [line({ thread: "beta" }), line({ project: "p2" }), line({ n: 8 }), line({ n: 77 }), typed("[report from thread alpha (claude)] It has stopped. Its last message: (report #7)\nold form"), line({ thread: "beta", text: reportText(rec()) })]) expect(isReport(l, mine)).toBe("");
+  expect(isReport(line({}), rec({ delivery: { state: "sent", tries: 1, first: at + 1 } }))).toBe(""); expect(isReport(line({}), rec({ delivery: { state: "sent", tries: 1 } }))).toBe("");
+  expect(isReport(line({}).replace(/"timestamp":"[^"]*",/, ""), mine)).toBe("");                             // no time: cannot be told
+});
+test("a message is kept whole: every text part in order, nothing trimmed, nothing between them", () => {
+  const a = "\n    indented\n", b = "\tsecond part  \n\n", l = (id: string, uuid: string, ...content: object[]) => JSON.stringify({ type: "assistant", uuid, message: { id, content } }), t = (text: string) => ({ type: "text", text });
+  // Claude Code writes the parts of one message on lines of their own (same message.id), sometimes with something else between them
+  expect(claudeSaid([l("m1", "u1", t("before")), l("m2", "u2", { type: "thinking", thinking: "x" }), l("m2", "u3", t(a)), '{"type":"attachment"}', l("m2", "u4", t(b)), l("m2", "u4", t(b)), JSON.stringify({ type: "assistant", isSidechain: true, message: { id: "s", content: [t("sub")] } })])).toEqual([{ id: "m1", text: "before" }, { id: "m2", text: a + b }]);
+  expect(claudeSaid([l("m1", "u1", t(a), t(b)), l("m2", "u2", t(" \n")), "{ half"])).toEqual([{ id: "m1", text: a + b }]);
+  const cx = (role: string, ...x: string[]) => JSON.stringify({ type: "response_item", payload: { type: "message", role, id: "c1", content: x.map((text) => ({ type: "output_text", text })) } });
+  expect(codexSaid([cx("user", "no"), cx("assistant", a, b)])).toEqual([{ id: "c1", text: a + b }]);
 });
 test("in the Chat view a report that came as a message from another session is a report; anyone else's message is not", () => {
   const s = reportText(rec()), line = (text: string) => ({ type: "user", isMeta: true, origin: { kind: "peer", name: "x", body: text }, message: { content: `Another Claude session sent a message:\n${text}` } });
@@ -106,6 +121,7 @@ test("delivery: held while the coordinator is not clear, sent again when it was 
   expect(deliveryStep({ state: "waiting", tries: 0 }, o)).toBe("send"); expect(deliveryStep({ state: "waiting", tries: 0 }, { ...o, clear: false })).toBe("wait");
   expect(deliveryStep(sent(1, 5000), o)).toBe("wait"); expect(deliveryStep(sent(1, 20_000), o)).toBe("send"); expect(deliveryStep(sent(1, 20_000), { ...o, clear: false })).toBe("wait");
   expect(deliveryStep(sent(1, 0), { ...o, seen: "read" })).toBe("delivered"); expect(deliveryStep(sent(1, 600_000), { ...o, seen: "queued", busy: true })).toBe("wait");
+  expect(deliveryStep({ state: "waiting", tries: 0, blind: 1e6 - BLIND_MS + 1000 }, { ...o, clear: false })).toBe("wait"); expect(deliveryStep({ state: "waiting", tries: 0, blind: 1e6 - BLIND_MS }, { ...o, clear: false })).toBe("failed"); expect(deliveryStep({ state: "waiting", tries: 0 }, { ...o, now: 1e12, clear: false })).toBe("wait");   // a menu or a draft that is seen may stay as long as it likes
   expect(deliveryStep(sent(MAX_TRIES, 600_000), o)).toBe("failed"); expect(deliveryStep(sent(MAX_TRIES - 1, 600_000), o)).toBe("send");
 });
 test("the limiter says whether there is room without counting", () => { const l = new Limiter(1); expect([l.room(0), l.room(0), l.hit(0), l.room(0)]).toEqual([true, true, true, false]); });
@@ -113,10 +129,22 @@ test("the limiter says whether there is room without counting", () => { const l 
 const RULE = "─".repeat(40), cells = (s: string, dim = false, cursor = -1): Cell[] => [...s].map((ch, i) => ({ ch, dim: dim && i > 1 && i !== cursor, inverse: i === cursor }));
 test("something written in the input box counts, Claude Code's own dim suggestion does not", () => {
   const box = (l: Cell[]) => [cells("answer"), cells(RULE), l, cells(RULE), cells("  footer")];
-  expect(draftIn(box(cells("❯ half a sentence")))).toBe(true); expect(draftIn(box(cells("❯ a")))).toBe(true); expect(draftIn(box(cells("❯ a", false, 2)))).toBe(true);
-  expect(draftIn(box(cells("❯ run the tests", true, 2)))).toBe(false); expect(draftIn(box(cells("❯ ")))).toBe(false); expect(draftIn(box(cells("❯  ", false, 2)))).toBe(false);
+  const is = (l: Cell[]) => boxState(box(l));
+  for (const l of [cells("❯ half a sentence"), cells("❯ a"), cells("❯ a", false, 2)]) expect(is(l)).toBe("text"); for (const l of [cells("❯ run the tests", true, 2), cells("❯ "), cells("❯  ", false, 2)]) expect(is(l)).toBe("empty");
 });
 
+test("an input box that is not seen as a whole is not taken for empty", () => {
+  const draft = Array.from({ length: 6 }, (_, i) => cells(`  line ${i} of a long draft`));
+  expect(boxState([...draft, cells(RULE), cells("  footer")])).toBe("unknown");                              // its top has scrolled off the screen
+  expect(boxState([cells(RULE), ...draft, cells(RULE)])).toBe("unknown"); expect(boxState([cells("starting")])).toBe("unknown"); expect(boxState([])).toBe("unknown");   // the first line of the box is not its first · nothing drawn
+  expect(boxState([cells("a"), cells(RULE), cells("❯ first"), ...draft, cells(RULE)])).toBe("text"); expect(boxState([cells(RULE), cells("❯ "), cells("  second line"), cells(RULE)])).toBe("text");
+});
+test("a report that cannot be written is not in the ledger and keeps its number; a folder that cannot be read is not an empty one", () => {
+  const dir = join(T, "full"), l = new Ledger(dir), { n: _n, delivery: _d, ...r } = rec(); l.add(r); rmSync(join(dir, "p1"), { recursive: true }); writeFileSync(join(dir, "p1"), "in the way");
+  expect(() => l.add(r)).toThrow(); expect(l.all("p1").length).toBe(1); expect(() => l.mark(l.get("p1", 1)!, { state: "delivered", tries: 1 })).toThrow(); expect(l.get("p1", 1)!.delivery.state).toBe("waiting");
+  const again = new Ledger(dir); expect(() => again.all("p1")).toThrow(); expect(() => again.add(r)).toThrow(); expect(again.list("p1")).toEqual([]);
+  rmSync(join(dir, "p1")); expect(l.add(r).n).toBe(2);
+});
 test("the ledger: numbered, whole, still there after a restart, and a file that cannot be read costs neither the others nor its number", () => {
   const dir = join(T, "led"), l = new Ledger(dir), { n: _n, delivery: _d, ...r } = rec({ text: "é\r\n\t尾 " });
   expect([l.add(r).n, l.add({ ...r, thread: "beta" }).n, l.add(r).n]).toEqual([1, 2, 3]); const one = l.get("p1", 1)!; one.delivery.state = "delivered"; l.save(one);

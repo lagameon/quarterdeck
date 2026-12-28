@@ -266,10 +266,14 @@ A coordinator session hands work to threads (Claude Code or Codex, on any machin
 message is not empty and is not the one reported before (`msgMark`: the message's id, so the same words said again are news). A session in which nothing has been said is `fresh` and counts
 as `starting`. For Codex, `codexTurn` looks for the last start or end mark as far back as it takes: turns are often longer than any fixed tail.
 
-**A report** (`Report` in `lib/reports.ts`) holds the whole last message, the three opening lines every thread is asked for (`OPENING`, read by `parseBlock`),
+A thread whose machine cannot be reached is `offline` (`stateOf`): nothing is reported or concluded about it, and it keeps its place under the thread limit.
+
+**A report** (`Report` in `lib/reports.ts`) holds the whole last message (`claudeSaid`, `codexSaid`: every text part in order, to the byte; Claude Code writes the parts of one message as lines with the same `message.id`), the three opening lines every thread is asked for (`OPENING`, read by `parseBlock`),
 a reviewer's verdict, the branch with head and diffstat, the files (of the branch and not yet committed; without a branch, what `git status` and new commits show since the
-thread's previous report, whoever changed it), tokens, and what the user wrote to the thread from the page (`userSaid`; `machine()` marks the server's own messages with `by: "qd"`).
+thread's previous report, or since it was started, whoever changed it; none for the first report of a session that was taken in), tokens, and what the user wrote to the thread from the page (`userSaid`; `machine()` marks the server's own messages with `by: "qd"`).
 `pjView` gives the page the latest one per thread as `report`. `qd report <thread> [n]` prints one to the byte, `qd reports` lists them with their delivery state.
+
+It is on disk before anything is noted as dealt with (`settled` in `pjTick`, `Ledger.mark`). When it cannot be written it is tried again every round; meanwhile `pjView` has it under `unwritten` and `qd reports` says NOT SAVED.
 
 **Delivery** (`pjDeliver`, every 1.5 s; the decision is `deliveryStep`). Oldest first, one at a time. What is sent is `reportText`: whole up to `reportLimit` of the project
 (or `projectReportLimit` in the config, 8000 characters), else beginning and end with a line between them that says what is missing. Two ways:
@@ -277,9 +281,9 @@ thread's previous report, whoever changed it), tokens, and what the user wrote t
 - *A message from another session* (`peerSend`), Claude Code's documented way: `claude -p "/qd-post <session> <file>"` with the small plug-in in `lib/qd-post`, whose
   `command.run` hook calls `$.session.send`. No model is called; should the plug-in not load, the line would be a prompt, so the command has a dead API address, one tool and 15 s. A
   message is read between two steps or starts a turn, and never answers a menu. `crossSessionInbound` of the user's Claude Code settings applies.
-- *Typed* (`/api/send` with `guard`), when the first does not work on this machine or was not seen: only while no menu is open and nothing stands in the input box (`coordScreen`, `draftIn`: a dim suggestion is not text).
+- *Typed* (`/api/send` with `guard`), when the first does not work on this machine or was not seen: only while no menu is open and the input box is seen, whole and empty (`coordScreen`, `boxState`: a dim suggestion is not text; a box whose top is off the screen is `unknown`, which is not empty). An unreadable box for as long as all tries together take (`BLIND_MS`) makes the report `failed`.
 
-Either way it waits while a menu is open at the coordinator. A report is `delivered` only when its number appears in the coordinator's own transcript as a message (`reportIn`), and only then does it count for the `Limiter`.
+Either way it waits while a menu is open at the coordinator. A report is `delivered` only when a message with its project, thread and number, later than the first sending, appears in the coordinator's own transcript (`isReport`), and only then does it count for the `Limiter`.
 Otherwise it is sent again, five times at most, then it is `failed`: shown by `qd reports` and `undelivered`, pushed to the user, and tried again when the project is resumed.
 Notices (merged, still working) take the same way through `tellCoordinator`, but are kept in memory only.
 
@@ -287,7 +291,7 @@ Notices (merged, still working) take the same way through `tellCoordinator`, but
 and `readPicture` opens it only when the real file is inside the thread's working copy or the project folder. Pictures on another machine are listed, not shown.
 
 `qd` commands and delivered reports pass the `Limiter`; over the hourly limit the project pauses. A **review** is an ordinary thread named
-`review-…`, started with `reviewTask` and marked finished once its report is delivered; a Codex reviewer's terminal is closed then (`/api/codex/close`, by its exact name). **Merging** is a plain `git merge` in the project
+`review-…`, started with `reviewTask` and marked finished once its report is delivered; a Codex reviewer's terminal is closed then (`/api/codex/close`, by its exact name). Only if that report is the reviewer's latest and has a verdict, and it is idle and has done nothing since. **Merging** is a plain `git merge` in the project
 folder (`lib/land.ts`). It is refused while the folder has a merge, rebase, cherry-pick or revert of the user's open, or unresolved
 conflicts, or is on no branch. The thread's branch is resolved once, as `refs/heads/…`, and that commit is what is checked and merged. Then `git merge-tree --write-tree` tries the merge without touching the index or the files (**git 2.38 or newer**; an older one is
 refused with that message): on conflicts the error names the files and the folder is untouched. It is also refused when anything
@@ -424,7 +428,7 @@ Also read, but steadier: `tailscale whois|status --json`, `tailscale ip -4`, tmu
 
 ## Where to start for common changes
 
-Before anything else read `.claude/skills/verify/SKILL.md`: how to run a private test server and what to check.
+Before anything else read `.claude/skills/verify/SKILL.md`: how to run a private test server and what to check. In tests of the projects code `QUARTERDECK_TEST_SPEED` runs its timers faster by one factor (`paced`).
 
 **A new endpoint.** Add it in `handle` (`server.ts`, *server*). GET routes stand in a row by path; POST routes with a JSON
 body go into the block after `req.json()`; a raw body has to be handled before that block. Auth, origin check, compression and `/n/<id>/` forwarding are

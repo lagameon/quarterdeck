@@ -2,8 +2,12 @@
 // counts as delivered. No server here, so that every rule can be tested; server.ts ("coordinated projects") does the rest.
 //
 // A report is written to disk in full before anything is sent, one JSON file each: <data dir>/reports/<project>/<number>.json.
-import { constants, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { constants, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, sep } from "node:path";
+
+// Tests of the server run its timers faster (QUARTERDECK_TEST_SPEED=4), all by the same factor, so that their order stays what it is.
+const SPEED = Math.min(10, Math.max(1, Number(process.env.QUARTERDECK_TEST_SPEED) || 1));
+export const paced = (ms: number) => ms / SPEED;
 
 export type Block = { result: string; needs: string[]; unverified: string[] };
 export type Review = { of: string; verdict: "OK" | "PROBLEMS"; first: string };
@@ -18,7 +22,9 @@ export type Report = {
   use?: { today?: number; week?: number; context?: number; total?: number }; // tokens: Claude Code by day and week, Codex in all
   user?: string[];                                                          // what the user wrote to the thread directly since its previous report
   block: Block | null; review?: Review;
-  delivery: { state: "waiting" | "sent" | "delivered" | "failed"; tries: number; sentAt?: number; at?: number; via?: "message" | "typed"; to?: string; from?: number; why?: string };
+  delivery: { state: "waiting" | "sent" | "delivered" | "failed"; tries: number; sentAt?: number; at?: number; via?: "message" | "typed"; why?: string;
+    to?: string; from?: number; first?: number;                             // the coordinator it was sent to · how long its transcript was, and what time it was, before the first try
+    typed?: boolean; blind?: number };                                       // messages were refused, so it has to be typed · since when the coordinator's input box cannot be read
 };
 
 // ───────────────────────────── the opening block of a final message ─────────────────────────────
@@ -74,6 +80,28 @@ export function parseReview(text: string): Review | null {
   return { of: m[1], verdict: m[2] as Review["verdict"], first: f ? bare(f[1]).slice(0, 400) : "" };
 }
 
+// ───────────────────────────── what an agent said, whole ─────────────────────────────
+// A message exactly as it was written: every text part, in order, nothing trimmed and nothing put between them.
+export type Said = { text: string; id?: string };
+const records = (lines: string[]) => lines.flatMap((l) => { if (!l.startsWith("{")) return []; try { return [JSON.parse(l)]; } catch { return []; } });
+/** Claude Code writes each part of a message on a line of its own; the lines of one message share message.id. */
+export function claudeSaid(lines: string[]): Said[] {
+  const out = new Map<string, { id: string; text: string }>(), seen = new Set<string>();
+  for (const d of records(lines)) {
+    if (d.type !== "assistant" || d.isSidechain || (d.uuid && seen.has(d.uuid))) continue; if (d.uuid) seen.add(d.uuid);         // a line can be there twice after a session has moved
+    const parts = (Array.isArray(d.message?.content) ? d.message.content : []).filter((b: any) => b?.type === "text" && typeof b.text === "string"); if (!parts.length) continue;
+    const id = String(d.message.id || d.uuid || ""), m = out.get(id) || { id, text: "" }; m.text += parts.map((b: any) => b.text).join(""); out.set(id, m);
+  }
+  return [...out.values()].filter((m) => m.text.trim());
+}
+export function codexSaid(lines: string[]): Said[] {
+  return records(lines).flatMap((d) => {
+    const p = d.payload; if (d.type !== "response_item" || p?.type !== "message" || p.role !== "assistant") return [];
+    const text = typeof p.content === "string" ? p.content : (Array.isArray(p.content) ? p.content : []).map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("");
+    return text.trim() ? [{ text, id: String(p.id || `${d.ordinal ?? ""}:${d.timestamp || ""}`) }] : [];
+  });
+}
+
 // ───────────────────────────── when a thread has finished ─────────────────────────────
 /** How long a thread must stay as it is before that is believed. Claude Code: the moment between the end of a background
  *  command and the turn it starts was under a second, five give the record time as well. Codex: of 275 recorded turns that were
@@ -101,7 +129,7 @@ export function cutMiddle(text: string, limit: number, how: string): string {
 const one = (s: string) => s.replace(/\s+/g, " ").trim();
 /** `qd`: the command prefix the coordinator uses. The first line is what public/pjtext.js and reportIn() recognise. */
 export function reportText(r: Report, limit = REPORT_LIMIT_DEFAULT, qd = "qd"): string {
-  const who = `[report from thread ${r.thread} (${r.agent})]`, no = `(report #${r.n})`;
+  const who = `[report from thread ${r.thread} (${r.agent})]`, no = `(report #${r.n}, project ${r.project})`;
   const user = r.user?.length ? `\n\nThe user wrote to this thread directly: ${r.user.map((u) => JSON.stringify(cutMiddle(u, 1000, `look into thread ${r.thread}`))).join(" · ")}` : "";
   if (r.state === "asking") return `${who} It is waiting for the user at a question in its own view${r.needs ? `: ${one(r.needs).slice(0, 300)}` : ""}. This is for your information — the user answers it. ${no}${user}`;
   if (r.state === "gone") return `${who} Its session has been closed. ${no}${user}`;
@@ -112,30 +140,37 @@ export function reportText(r: Report, limit = REPORT_LIMIT_DEFAULT, qd = "qd"): 
 // ───────────────────────────── delivery ─────────────────────────────
 /** Which report a line of the coordinator's transcript shows, and whether it has been read ("read") or lies in the queue ("queued").
  *  Only a message that IS a report counts: one that quotes a report, or a tool's output with one in it, does not. */
-export function reportIn(line: string): { n: number; how: "read" | "queued" } | null {
+export function reportIn(line: string): { project: string; thread: string; n: number; at: number; how: "read" | "queued" } | null {
   if (!line.includes("[report from thread ")) return null;
   let d: any; try { d = JSON.parse(line); } catch { return null; }
   if (d.isSidechain) return null;
   const texts: unknown[] = d.type === "queue-operation" && d.operation === "enqueue" ? [d.content] : d.type === "attachment" && d.attachment?.type === "queued_command" ? (Array.isArray(d.attachment.prompt) ? d.attachment.prompt.map((b: any) => b?.text) : [d.attachment.prompt])
     : d.type === "user" ? (typeof d.message?.content === "string" ? [d.message.content] : (Array.isArray(d.message?.content) ? d.message.content : []).filter((b: any) => b?.type === "text").map((b: any) => b.text)) : [];
   for (const t of texts) {
-    const m = /^\[report from thread \S+ \((?:claude|codex)\)\] [^\n]*\(report #(\d+)\)/.exec(unwrap(String(t ?? "")));
-    if (m) return { n: Number(m[1]), how: d.type === "queue-operation" ? "queued" : "read" };
+    const m = /^\[report from thread (\S+) \((?:claude|codex)\)\] [^\n]*\(report #(\d+), project ([\w-]+)\)/.exec(unwrap(String(t ?? "")));
+    if (m) return { project: m[3], thread: m[1], n: Number(m[2]), at: Date.parse(d.timestamp || "") || 0, how: d.type === "queue-operation" ? "queued" : "read" };
   }
   return null;
+}
+/** Is a line this very report, written after it was first sent? The number alone is not enough: every project counts from one. */
+export function isReport(line: string, r: Report): "read" | "queued" | "" {
+  const x = reportIn(line); return x && x.project === r.project && x.thread === r.thread && x.n === r.n && x.at >= (r.delivery.first ?? Infinity) ? x.how : "";
 }
 /** A message without what Claude Code puts around it: a message from another session, or a paste. */
 export function unwrap(t: string): string {
   return t.replace(/^\s*(?:Another Claude session sent a message[^\n]*\n)?\s*<cross-session-message\b[^>]*>\n?/, "").replace(/^\s*<pasted_content(?: id="[^"]*")?>\n?/, "").trimStart();
 }
 export const MAX_TRIES = 5;
-/** What to do with the report whose turn it is. `clear`: no menu is open at the coordinator (and, for typing, its input box is empty). */
+/** How long a coordinator's input box may be unreadable before a report that has to be typed is given up: as long as all tries together. */
+export const BLIND_MS = 15_000 * (1 + 2 + 3 + 4 + 5);
+/** What to do with the report whose turn it is. `clear`: no menu is open at the coordinator (and, for typing, its input box is seen to be empty). */
 export function deliveryStep(d: Report["delivery"], o: { now: number; seen: "read" | "queued" | ""; clear: boolean; busy: boolean }): "send" | "wait" | "delivered" | "failed" {
   if (o.seen === "read") return "delivered";
+  if (!o.clear && d.blind && o.now - d.blind >= paced(BLIND_MS)) return "failed";
   if (d.state === "sent") {
     const quiet = o.now - (d.sentAt || 0);
-    if (o.seen === "queued" && (o.busy || !o.clear || quiet < 60_000)) return "wait";           // it has it, and reads it between two steps
-    if (quiet < 15_000 * Math.max(1, d.tries)) return "wait";
+    if (o.seen === "queued" && (o.busy || !o.clear || quiet < paced(60_000))) return "wait";           // it has it, and reads it between two steps
+    if (quiet < paced(15_000) * Math.max(1, d.tries)) return "wait";
     if (!o.clear) return "wait";
     if (d.tries >= MAX_TRIES) return "failed";
   }
@@ -147,16 +182,18 @@ export class Ledger {
   private mem = new Map<string, Report[]>(); private top = new Map<string, number>();
   constructor(private dir: string) {}
   private at(project: string) { if (!/^[\w-]{1,40}$/.test(project)) throw new Error("bad project id"); return join(this.dir, project); }
-  /** All reports of a project, oldest first. */
+  /** All reports of a project, oldest first. Throws when the folder is there but cannot be read: "none" would give numbers out twice. */
   all(project: string): Report[] {
     const had = this.mem.get(project); if (had) return had;
-    const out: Report[] = [], dir = this.at(project); let top = 0, names: string[] = []; try { names = readdirSync(dir); } catch {}
+    const out: Report[] = [], dir = this.at(project); let top = 0, names: string[] = []; try { names = readdirSync(dir); } catch (e: any) { if (e?.code !== "ENOENT") throw e; }
     for (const f of names) {
       const n = Number(/^(\d+)\.json$/.exec(f)?.[1] || 0); if (!n) continue; top = Math.max(top, n);   // a number is used once, also when its file cannot be read
       try { const r = JSON.parse(readFileSync(join(this.at(project), f), "utf8")); if (r?.n === n && r.delivery) out.push(r); } catch (e: any) { console.warn(`[project] report ${project}/${f} cannot be read: ${e?.message || e}`); }
     }
     out.sort((a, b) => a.n - b.n); this.mem.set(project, out); this.top.set(project, top); return out;
   }
+  /** …for looking only: what cannot be read is not there. */
+  list(project: string): Report[] { try { return this.all(project); } catch { return []; } }
   add(r: Omit<Report, "n" | "delivery">): Report {
     const list = this.all(r.project), rec: Report = { ...r, n: (this.top.get(r.project) || 0) + 1, delivery: { state: "waiting", tries: 0 } };
     this.save(rec); this.top.set(r.project, rec.n); list.push(rec); return rec;
@@ -164,12 +201,14 @@ export class Ledger {
   /** Written beside and moved into place: a crash leaves the old one or the new one, never half of one. */
   save(r: Report) {
     const d = this.at(r.project); mkdirSync(d, { recursive: true, mode: 0o700 });
-    const f = join(d, `${r.n}.json`); writeFileSync(f + ".new", JSON.stringify(r), { mode: 0o600 }); renameSync(f + ".new", f);
+    const f = join(d, `${r.n}.json`); try { writeFileSync(f + ".new", JSON.stringify(r), { mode: 0o600 }); renameSync(f + ".new", f); } catch (e) { try { unlinkSync(f + ".new"); } catch {} throw e; }
   }
-  get(project: string, n: number) { return this.all(project).find((r) => r.n === n); }
-  latest(project: string, thread: string, state?: Report["state"]) { return this.all(project).findLast((r) => r.thread === thread && (!state || r.state === state)); }
+  /** Change how far a report has got: on disk first, and only then for everybody who reads it here. */
+  mark(r: Report, delivery: Report["delivery"]) { this.save({ ...r, delivery }); r.delivery = delivery; }
+  get(project: string, n: number) { return this.list(project).find((r) => r.n === n); }
+  latest(project: string, thread: string, state?: Report["state"]) { return this.list(project).findLast((r) => r.thread === thread && (!state || r.state === state)); }
   /** Those still to be delivered, in order. */
-  open(project: string) { return this.all(project).filter((r) => r.delivery.state === "waiting" || r.delivery.state === "sent"); }
+  open(project: string) { return this.list(project).filter((r) => r.delivery.state === "waiting" || r.delivery.state === "sent"); }
 }
 
 // ───────────────────────────── pictures among the files ─────────────────────────────

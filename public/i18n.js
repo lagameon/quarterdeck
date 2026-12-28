@@ -112,7 +112,7 @@ const zh = {
   "updating…": "更新中…", "A new version is ready — tap to reload": "有新版本——点这里刷新",
   "global": "全局", "global rules": "全局规则", "parent": "上级", "parent rules": "上级规则", "this folder": "本文件夹", "this folder rules": "本文件夹规则", "auto-memory": "自动记忆",
   // a thread's report
-  "Result:": "结果：", "Needs you:": "需要你决定：", "Not verified:": "没验证：", "Show all": "显示全部", "Show less": "收起", "Files ({n})": "文件（{n}）",
+  "machine offline": "机器离线", "Result:": "结果：", "Needs you:": "需要你决定：", "Not verified:": "没验证：", "Show all": "显示全部", "Show less": "收起", "Files ({n})": "文件（{n}）",
 };
 // Where one English word needs two translations, the second use has a key of its own; this is what English shows for it.
 const en = { "stopped (thread)": "stopped" };
