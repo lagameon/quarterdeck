@@ -1613,9 +1613,10 @@ function pjView() {
         // files this thread's unmerged work shares with another thread's unmerged work: merging both will need care
         const overlap = mine?.ahead > 0 && mine.files?.length ? p.threads.filter((o) => o !== t && !o.done).map((o) => { const li = pjLandCache.get(`${p.id}/${o.name}`)?.info; if (!li?.ahead || li.root !== mine.root || o.node !== t.node) return null;
           const same = (li.files || []).filter((f: string) => mine.files.includes(f)); return same.length ? { with: o.name, n: same.length, files: same.slice(0, 3) } : null; }).filter(Boolean) : [];
+        // `quiet`: seconds, but in whole minutes — a value that moves with every poll would defeat the "nothing changed" answer
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
         const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
-        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.round((Date.now() - j.activityAt) / 1000)) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.floor((Date.now() - j.activityAt) / 60_000) * 60) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
