@@ -21,7 +21,7 @@ function world(name: string, bg = "") {
   const tool = (f: string, body: string) => { put(f, "#!/bin/sh\n" + body); chmodSync(f, 0o755); };
   tool(join(H, ".local/bin/claude"), `case "$1" in agents) echo "[]"; exit;; stop|rm) echo "claude $*" >> "${said}";; esac
 [ "$1" = rm ] && { [ -f "${JOBS}/$2/stuck" ] && { echo "it does not want to"; exit 1; }; rm -r "${JOBS}/$2"; }
-if [ "$1" = --bg ]; then while [ $# -gt 0 ]; do [ "$1" = -n ] && n="$2"; shift; done; ${bg.startsWith("sleep") ? bg : ""}
+if [ "$1" = --bg ]; then while [ $# -gt 0 ]; do [ "$1" = -n ] && n="$2"; shift; done; ${bg.startsWith("sleep") ? `${bg}; [ -d "${H}" ] || exit 0` : ""}
   mkdir -p "${JOBS}/${ID}"; printf '{"name":"%s","cwd":"%s","sessionId":"${SID}"}' "$n" "$PWD" > "${JOBS}/${ID}/state.json"; echo '{}' > "${slug}/${SID}.jsonl"; touch "${H}/made"; ${bg.startsWith("sleep") ? "" : bg}
   echo "backgrounded · ${ID} · $n"; fi\n`);
   tool(join(bin, "tmux"), `echo "tmux $*" >> "${said}"; [ "$1" = list-sessions ] && echo cx-0000; exit 0\n`);
