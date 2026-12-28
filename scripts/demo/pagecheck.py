@@ -321,10 +321,10 @@ LOOK_TEXT = """() => { const rgb = (s) => { const m = s.match(/[\\d.]+/g).map(Nu
       if (r < (px >= 24 || (px >= 18.6 && +s.fontWeight >= 600) ? 3 : 4.5)) bad.push(`${e.tagName}#${e.id}.${e.className} ${e.textContent.trim().slice(0, 18)} ${r.toFixed(2)}`) } return [...new Set(bad)] }"""
 def look(b):
     """The two looks. Classic (the default) is held to recorded values (--record writes them anew: only after a wanted change of the classic look)."""
-    def at(w, h, hash_="", look_=None, home="old", settle=False):
+    def at(w, h, hash_="", look_=None, home="old", touch=True):
         st = S.home_state(); st["api"].update({"/api/sessions": copy.deepcopy(F.DASH), "/api/stats": F.DASH_STATS})
         if hash_.startswith("#/job"): st.pop("chats")
-        ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script(f"localStorage.setItem('home', '{home}')" + (f"; if (!localStorage.getItem('look')) localStorage.setItem('look', '{look_}')" if look_ else "")); pg.st, pg.errs = st, []; pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.goto(S.BASE + "/" + hash_); return pg
+        ctx, pg = S.page_for(b, w, h, 1, st, has_touch=touch); ctx.add_init_script(f"localStorage.setItem('home', '{home}')" + (f"; if (!localStorage.getItem('look')) localStorage.setItem('look', '{look_}')" if look_ else "")); pg.st, pg.errs = st, []; pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.goto(S.BASE + "/" + hash_); return pg
     PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
     views = lambda lk=None: {"home": at(1440, 900, look_=lk), "phone": at(390, 844, look_=lk), "project": at(1440, 900, PROJ, lk), "conversation": at(1440, 900, "#/job/c0de0001", lk), "session": at(1440, 900, "#/job/a41c07e2", lk), "dialog": at(1440, 900, look_=lk), "list": at(1180, 820, look_=lk, home="new")}
     print("the classic look"); V = views(); pause(V["list"], 2500); V["dialog"].click("#newBtn"); pause(V["dialog"], 500)
@@ -353,6 +353,8 @@ def look(b):
         ok(f"{sel_}: the state is the ground of the whole card, one thin outline all round, no line at the left", sum(map(bool, got_.values())) >= kinds and all([json.loads(x)[2] for x in xs] == ["1px,1px,1px,1px"] * len(xs) for xs in got_.values()) and got_["blocked"] == {json.dumps(AMBER + ["1px,1px,1px,1px"], separators=(",", ":"))} and got_["working"] <= {json.dumps(BLUE + ["1px,1px,1px,1px"], separators=(",", ":"))} and not got_["quiet"] & (got_["blocked"] | got_["working"]))
     ok("nothing is drawn in front of or behind a row", H.evaluate("[...document.querySelectorAll('#sideList .si')].every(e => ['::before', '::after'].every(p => getComputedStyle(e, p).content === 'none'))"))
     T = at(1180, 820, look_="soft"); pause(T, 1500); low = T.evaluate("[...document.querySelectorAll('#sideList .si, #sideList summary')].filter(e => e.offsetHeight).map(e => e.offsetHeight)"); ok(f"for a finger every row is at least 44 px: {min(low)}", len(low) > 20 and min(low) >= 44)
+    fit = "(() => { const r = [...document.querySelectorAll('#sideList .si')].map(e => e.getBoundingClientRect()); return [Math.max(...r.map(x => x.height)), r.filter(x => x.bottom <= innerHeight).length, matchMedia('(hover: hover) and (pointer: fine)').matches] })()"
+    M1, M2 = at(1440, 900, touch=False), at(1440, 900, look_="soft", touch=False); pause(M2, 1500); f1, f2 = M1.evaluate(fit), M2.evaluate(fit); ok(f"with a mouse: rows of at most 46 px, and at least 14 of them in 900 px (classic {f1[1]}): {f2}", f1[2] and f2[2] and f2[0] <= 46 and f2[1] >= 14); worse = bare(M2.evaluate(LOOK_TEXT)) - bare(M1.evaluate(LOOK_TEXT)); ok(f"…and as readable as before {sorted(worse)[:4] or ''}", not worse)
     P = A["phone"]; ok("phone: nothing sticks out, fields keep the 16 px that stop iOS from zooming", P.evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#dash').scrollWidth <= innerWidth && ['#input', '#newPrompt', '#findInput', '#sideFilter'].every(s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize) >= 16)"))
     ok("phone: every project card still shows a name, no shorter than in classic by more than a letter", all(a > 12 and a >= c - 9 for a, c in zip(*(x.evaluate("[...document.querySelectorAll('.pjc1 b')].map(e => e.offsetWidth)") for x in (P, ref["phone"]))))); ok("a tag is one line", H.evaluate("[...document.querySelectorAll('#side .hn')].every(e => e.offsetHeight < 22)"))
     print("a day of the activity map"); days = F.DASH_STATS["days"]; sec = lambda pg, i: pg.locator(".actm-right section").nth(i).inner_text(); fmt = lambda n: f"{n / 1e6:.1f}M" if n >= 1e6 else f"{int(n / 1000 + .5)}k"; row_ = lambda pg, i: pg.locator(".actm-row").nth(i)
@@ -368,7 +370,7 @@ def look(b):
     row_(C0, 9).locator(".actm-cells").tap(); pause(C0, 100); ok("in the classic look a tap changes nothing", C0.locator(".actm-row.sel, [data-day], .actm-back").count() == 0 and "Top today" in sec(C0, 2))
     Zp = at(1440, 900, look_="soft"); Zp.st["api"]["/api/ui"] = {"lang": "zh"}; Zp.evaluate("localStorage.setItem('lang', 'zh')"); Zp.reload(); pause(Zp, 1200); row_(Zp, 9).locator(".actm-cells").tap(); pause(Zp, 100); ok("Chinese", "外观: 经典 · 柔和" in Zp.inner_text("#dashBody") and "回到今天" in sec(Zp, 0) and "当天最多" in sec(Zp, 2))
     W.evaluate("document.querySelector('[data-setlook=classic]').click()"); W.wait_for_load_state(); pause(W, 1500); ok("back to classic: as recorded again", W.evaluate(LOOK_READ, [LOOK_KEYS["home"].split(";"), LOOK_PROPS]) == was["home"])
-    return [*V.values(), *A.values(), T, Zp, C0]
+    return [*V.values(), *A.values(), T, Zp, C0, M1, M2]
 
 PARTS = {"dash": dash, "look": look, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
 def main():

@@ -67,6 +67,17 @@
   [data-look="soft"] #dash .actm-row[data-day]:hover .actm-day { color: var(--text); }
   [data-look="soft"] #dash .actm-map.picked .actm-row:not(.sel):hover .actm-cells { opacity: .8; }
 }
+/* with a mouse the sidebar is about as dense as the classic one; a finger keeps the roomy rows */
+@media (hover: hover) and (pointer: fine) {
+  [data-look="soft"] #sideFilter { margin: 8px 10px 2px; padding: 5px 14px; }
+  [data-look="soft"] #sideList .sg { margin-top: 2px; padding: 6px 6px 3px; }
+  [data-look="soft"] #sideList .si { margin-bottom: 3px; padding: 4px 11px; line-height: 1.35; }
+  [data-look="soft"] #sideList .si .n b { font-size: 13px; }
+  [data-look="soft"] #sideList .si .d { font-size: 11.5px; margin-top: 0; }
+  [data-look="soft"] #side .hn { padding: 0 7px; line-height: 15px; }
+  [data-look="soft"] #sideList .sgrp { margin-bottom: 3px; }
+  [data-look="soft"] #sideList .sgrp > summary { min-height: 26px; padding: 3px 6px; font-size: 13px; }
+}
 @media (pointer: coarse) { [data-look="soft"] #sideList .sgrp > summary, [data-look="soft"] #sideList .si { min-height: 44px; } }
 @media (max-width: 899px) { [data-look="soft"] body:not(.onelist) #sideList { padding: 0 8px 24px; } }
 @media (prefers-reduced-motion: no-preference) { [data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .actm-cells) { transition: background-color .15s ease, opacity .15s ease; } }
