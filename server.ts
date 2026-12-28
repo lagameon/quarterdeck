@@ -15,6 +15,7 @@ import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, us
 import { applyMarks, dropLater, type Marks } from "./lib/marks";
 import { askedElse, type Last, type Shown } from "./lib/asked";
 import { activity } from "./public/home.js";
+import { addHours, dayHours, hasHours } from "./lib/hours";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { isSelfCheck } from "./lib/selfname";
@@ -1164,8 +1165,8 @@ async function statsApi(daysN: number, localOnly = false) {
   const c = JSON.parse(readFileSync(STATS_CACHE, "utf8"));
   const days: any[] = [];
   for (let i = daysN - 1; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86400000).toLocaleDateString("sv"); const x = c.days[d];
-    days.push(x ? { date: d, out: x.out, inp: x.inp + x.cw, cr: x.cr, turns: x.turns, prompts: x.prompts, tools: x.tools, sessions: Object.keys(x.sessions).length, models: x.models } : { date: d, out: 0, inp: 0, cr: 0, turns: 0, prompts: 0, tools: 0, sessions: 0, models: {} });
+    const d = new Date(Date.now() - i * 86400000).toLocaleDateString("sv"); const x = c.days[d], hours = dayHours(x, c.v >= 3, i === 0);
+    days.push(x ? { date: d, hours, out: x.out, inp: x.inp + x.cw, cr: x.cr, turns: x.turns, prompts: x.prompts, tools: x.tools, sessions: Object.keys(x.sessions).length, models: x.models } : { date: d, hours, out: 0, inp: 0, cr: 0, turns: 0, prompts: 0, tools: 0, sessions: 0, models: {} });
   }
   const today = c.days[new Date().toLocaleDateString("sv")];
   const names = new Map<string, { name: string; href: string }>();
@@ -1177,7 +1178,7 @@ async function statsApi(daysN: number, localOnly = false) {
   }) : [];
   const last = days[days.length - 1];
   if (localOnly) return { ready: true, updatedAt: c.updatedAt, days, top, quota: null };
-  const machines: any[] = [{ id: FLEET.self.id, label: FLEET.self.label, ok: true, out: last.out, inp: last.inp + last.cr }];
+  const machines: any[] = [{ id: FLEET.self.id, label: FLEET.self.label, ok: true, hours: hasHours(days), out: last.out, inp: last.inp + last.cr }];
   const theirs = await Promise.all(FLEET.nodes.map((n) => nodeStats(n, daysN)));
   let all = top as { name: string; href: string; tokens: number }[];
   FLEET.nodes.forEach((n, i) => {
@@ -1185,9 +1186,10 @@ async function statsApi(daysN: number, localOnly = false) {
     for (const x of d.days as any[]) {
       const m = days.find((y) => y.date === x.date); if (!m) continue;
       for (const k of ["out", "inp", "cr", "turns", "prompts", "tools", "sessions"]) m[k] += Number(x[k]) || 0;
+      m.hours = addHours(m.hours, x.hours);
       for (const [k, v] of Object.entries(x.models || {})) m.models[k] = (m.models[k] || 0) + (Number(v) || 0);
     }
-    const t = d.days[d.days.length - 1]; machines.push({ id: n.id, label: n.label, ok: true, out: t?.out || 0, inp: (t?.inp || 0) + (t?.cr || 0) });
+    const t = d.days[d.days.length - 1]; machines.push({ id: n.id, label: n.label, ok: true, hours: hasHours(d.days), out: t?.out || 0, inp: (t?.inp || 0) + (t?.cr || 0) });
     all = all.concat((d.top || []).map((x: any) => ({ name: String(x.name), href: `${String(x.href)}/${n.id}`, tokens: Number(x.tokens) || 0, node: n.label })));
   });
   all = all.sort((a, b) => b.tokens - a.tokens).slice(0, 5);

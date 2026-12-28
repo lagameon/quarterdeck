@@ -210,7 +210,20 @@ DASH = copy.deepcopy(HOME)
 DASH["projects"][3]["coordinator"]["last"] = (__import__("pathlib").Path(__file__).resolve().parents[2] / "test/fixtures/coordinator-table.md").read_text()
 DASH["projects"][2]["threads"] = [_th(f"page-{n}", f"ee{n:06d}", "idle", "", 200) for n in range(1, 13)] + [_th("starting-one", "ee000090", "starting", "", 0), _th("gone-one", "ee000091", "gone", "", 90)] + DASH["projects"][2]["threads"] + [_th("asks-last", "ee000099", "asking", "Which size first?", 2)]
 DASH["projects"][2]["threads"][0]["title"] = "Product list & filters"
-DASH_STATS = copy.deepcopy(HOME_STATS); DASH_STATS["quota"]["bars"][0]["w"] = 91; DASH_STATS["quota"]["bars"][1].update({"state": "auth", "w": 28})
+def _hours():
+    """14 days by the hour: working days with a dip at lunch, a weekend with an hour or two, one long run through a night, today so far."""
+    day = [0, 0, 0, 0, 0, 0, 0, 3, 14, 31, 42, 36, 9, 24, 45, 52, 38, 21, 8, 2, 11, 17, 6, 0]; hour, out = datetime.datetime.now().hour, []
+    for i in range(14):
+        d = datetime.date.today() - datetime.timedelta(days=13 - i); f = 0.6 + ((i * 37) % 11) / 10; rough = lambda h: ((i * 31 + h * 17) % 13) / 8
+        hs = [int(v * f * rough(h) * 1000) for h, v in enumerate(day)] if d.weekday() < 5 else [int(9000 * rough(h)) if h in (10, 11, 20) else 0 for h in range(24)]
+        if i == 9: hs[21:] = [88_000, 131_000, 140_000]
+        if i == 10: hs[:6] = [152_000, 149_000, 160_000, 138_000, 91_000, 22_000]
+        out.append([None if i == 13 and h > hour else v for h, v in enumerate(hs)])
+    return out
+DASH_STATS = copy.deepcopy(HOME_STATS)
+for _d, _h in zip(DASH_STATS["days"], _hours()): _d.update({"hours": _h, "out": sum(v or 0 for v in _h)}); _d["models"] = {"opus": _d["out"] * 4 // 5, "haiku": _d["out"] // 5}
+DASH_STATS["machines"] = [{"id": i, "label": l, "ok": True, "hours": True, "out": DASH_STATS["days"][-1]["out"] * p // 10, "inp": 9_000_000 * p} for i, l, p in (("desk", "Desk", 6), ("laptop", "Laptop", 3), ("gpu", "GPU box", 1))]
+DASH_STATS["quota"]["bars"][0]["w"] = 91; DASH_STATS["quota"]["bars"][1].update({"state": "auth", "w": 28})
 DASH_STATS["quota"]["bars"][2].update({"state": "stale", "ageHours": 30})
 
 # The same machine later in the day: everything answered and merged, some work still running.

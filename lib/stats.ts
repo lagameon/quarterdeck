@@ -6,6 +6,7 @@
 import { readdirSync, statSync, existsSync, readFileSync, writeFileSync, renameSync, openSync, readSync, closeSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
 import { homedir } from "node:os";
+import { hourOf } from "./hours";
 
 const HOME = homedir();
 const PROJECT_DIRS = (process.env.QUARTERDECK_PROJECT_DIRS || "").split(":").filter(Boolean);
@@ -16,16 +17,17 @@ const CACHE = join(KB, "stats_cache.json");
 const KEEP_DAYS = 35;
 const SKIP_OLDER_MS = 31 * 86400000;
 
-type Day = { out: number; inp: number; cr: number; cw: number; turns: number; prompts: number; tools: number; sessions: Record<string, number>; models: Record<string, number> };
+type Day = { hours: number[]; out: number; inp: number; cr: number; cw: number; turns: number; prompts: number; tools: number; sessions: Record<string, number>; models: Record<string, number> };
 // `files` is keyed by the transcript's identity (session id, or session id + sub-agent file), NOT its path:
 // Claude Code moves a session's transcript to another project folder whenever the session changes directory
 // (entering a worktree, for one), and a path key made every move count the whole file again — a session that
 // moved ten times showed ten times its tokens. v2 = identity keys; an older cache is rebuilt from the transcripts.
+// v3 = output tokens per hour of the day as well (`hours`, see lib/hours.ts).
 type Cache = { v?: number; files: Record<string, { size: number; off: number }>; days: Record<string, Day>; updatedAt?: string; lastRunMs?: number };
-let cache: Cache = existsSync(CACHE) ? JSON.parse(readFileSync(CACHE, "utf8")) : { v: 2, files: {}, days: {} };
-if (cache.v !== 2) cache = { v: 2, files: {}, days: {} };
+let cache: Cache = existsSync(CACHE) ? JSON.parse(readFileSync(CACHE, "utf8")) : { v: 3, files: {}, days: {} };
+if (cache.v !== 3) cache = { v: 3, files: {}, days: {} };
 const localDay = (ts: string) => new Date(ts).toLocaleDateString("sv"); // YYYY-MM-DD in the Mac's timezone
-const dayOf = (d: string): Day => (cache.days[d] ||= { out: 0, inp: 0, cr: 0, cw: 0, turns: 0, prompts: 0, tools: 0, sessions: {}, models: {} });
+const dayOf = (d: string): Day => (cache.days[d] ||= { hours: Array(24).fill(0), out: 0, inp: 0, cr: 0, cw: 0, turns: 0, prompts: 0, tools: 0, sessions: {}, models: {} });
 
 function* walk(dir: string): Generator<string> {
   let ents: string[] = []; try { ents = readdirSync(dir); } catch { return; }
@@ -67,7 +69,7 @@ for (const p of allFiles()) {
           if (seen.includes(id)) continue; seen.push(id); if (seen.length > 64) seen.shift();
           const u = d.message.usage;
           const out = u.output_tokens || 0, inp = u.input_tokens || 0, cr = u.cache_read_input_tokens || 0, cw = u.cache_creation_input_tokens || 0;
-          day.out += out; day.inp += inp; day.cr += cr; day.cw += cw; day.turns++;
+          day.out += out; day.hours[hourOf(d.timestamp)] += out; day.inp += inp; day.cr += cr; day.cw += cw; day.turns++;
           day.sessions[sid] = (day.sessions[sid] || 0) + out + inp + cw;
           const m = String(d.message.model || "?").replace(/^claude-/, ""); day.models[m] = (day.models[m] || 0) + out;
         } else if (isUser && d.type === "user" && typeof d.message?.content === "string" && !d.isMeta && !d.message.content.startsWith("<")) {

@@ -39,7 +39,7 @@ Five ideas explain most of the code:
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
-| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `home.js` (what is in the list, and where), `pjtext.js` (reads a coordinator's messages; what a thread needs), `sw.js` |
+| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `home.js` (what is in the list, and where), `activity.js` (activity grid, quota bars), `pjtext.js` (reads a coordinator's messages; what a thread needs), `sw.js` |
 | `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
@@ -57,7 +57,7 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | `projects.json` | coordinated projects | Projects, their threads, notes, limits |
 | `codex_tmux.json` | Codex | Codex session id → the tmux session it runs in |
 | `selfcheck.json` | self-check | The last result |
-| data: `stats_cache.json` | `lib/stats.ts` | Token counts per day and session, read offset per transcript |
+| data: `stats_cache.json` | `lib/stats.ts` | Token counts per day, hour and session, read offset per transcript; `v` is raised when its form changes, and it is then rebuilt from the transcripts |
 | data: `uploads/` | attachments | Files for sessions without a usable project folder |
 | data: `reports/<project>/<n>.json` | `Ledger` (`lib/reports.ts`) | One report of a thread each, in full, with its delivery state; kept when the project is removed |
 | data: `reports/<project>/files-<thread>.json` | `folderMark` | How the folder looked at the thread's last report, to tell what changed since |
@@ -362,9 +362,10 @@ What to know before changing it:
 
 **The default home page** (`newHome()` false) has two forms, chosen by `wide()` (900 px, where the sidebar shows):
 
-- Beside the sidebar: `renderPjStrip` draws `bigCard`s, then `#pluginTop`, `renderOverview` as one line until unfolded (`ovOpen`, the same device setting as on a phone), `machinesBlock`, and the device's settings. No session cards: the sidebar lists the same sessions.
+- Beside the sidebar: `renderPjStrip` draws `bigCard`s, then `#pluginTop`, `renderOverview` → `drawActivity`: the activity grid and the quota bars, and once unfolded (`ovOpen`, the same device setting as on a phone) the numbers in words, `machinesBlock`, and the device's settings. No session cards: the sidebar lists the same sessions.
 - Without it: a strip of small project cards and the columns of session cards.
 - The excerpt on a big card is `plainWords`, a thread's colour and place `threadGroup` and `openThreads` (all in `pjtext.js`; the project page groups by the same `threadGroup`). `fitDots` hides what does not fit in two rows once the card is drawn, from the end, so a thread that asks is the last to go.
+- The grid: `activityColumns`, `shadeScale` (six shades by quantile), `quotaBar` in `public/activity.js`. A day's `hours` are 24 numbers from `lib/stats.ts` through `lib/hours.ts`; `null` for the day = no figures (an older cache or node, never drawn as zero), `null` for an hour = still to come. The usage page of the one-list home keeps the tiles and charts.
 - The style rules stand between `@project-cards` and `@end` in `style.css` and start from `#dash`. Tests: `test/dashcards.test.ts`, `pagecheck.py dash`.
 
 **The message box** belongs to the open conversation: text and files are put away (`putAway`) and brought back (`openDraft`) per `ctxKey`.

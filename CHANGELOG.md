@@ -15,7 +15,8 @@ Changes since 0.4.0, up to 2026-12-28.
 - Statistics, accounts, machines, language and quiet hours have a page of their own, *Usage*. A red dot beside it means a machine needs a look. The previous home page is still there: the switch is at the bottom of that page.
 - Interactive sessions to resume and terminals are no longer listed; they turn up in the filter and with `⌘K`.
 
-- The default home page beside the sidebar (from 900 px wide): project cards are larger and come first, with up to three lines of the coordinator's last words as plain text, every open thread as a link with a dot in the colour of its state (at most two rows, then `+N`), and tokens, finished threads and round trips. Statistics are one line that unfolds to all of them; the device remembers it. The machines follow. The cards of sessions, which repeated the sidebar, are gone there: *handled* and *all handled* are on the project pages. Narrower screens are unchanged.
+- After the update the usage figures are counted once more from the transcripts (a few seconds for some gigabytes); a day whose transcripts have been deleted since can show a little less than before.
+- The default home page beside the sidebar (from 900 px wide): project cards are larger and come first, with up to three lines of the coordinator's last words as plain text, every open thread as a link with a dot in the colour of its state (at most two rows, then `+N`), and tokens, finished threads and round trips. Statistics are a grid of the last 14 days by the hour, shaded by the output tokens, and one bar per account for its quota; the other numbers unfold as lines of text, and the device remembers that. On a narrow screen the same grid takes the place of tiles and charts when the statistics are unfolded. The machines follow. The cards of sessions, which repeated the sidebar, are gone there: *handled* and *all handled* are on the project pages. Narrower screens keep their cards.
 
 ### In a conversation
 
