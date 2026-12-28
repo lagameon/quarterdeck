@@ -215,6 +215,48 @@ async function pollPaint() {
     const sw = $("#swBtn"); const swText = blocked ? `⚑ ${blocked}` : "☰"; if (sw.textContent !== swText) sw.textContent = swText; sw.classList.toggle("warn", !!blocked);
   } catch (e) { console.warn(e); }
 }
+// ── Sounds and reading aloud ──
+// Sounds (off until switched on with the button in the header): a short rising chime when a session finishes, a lower
+// falling one when something waits for you. Made with the Web Audio API — no files. Browsers allow sound only after a
+// tap, so the button itself plays the chime once.
+let audioCtx = null, prevAsking = null;
+const soundOn = () => store.get("sound") === "1";
+function chime(kind, force) {
+  if (!force && !soundOn()) return;
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === "suspended") audioCtx.resume();
+    const notes = kind === "ask" ? [[392, 0], [294, 0.22]] : [[659, 0], [880, 0.16]], t0 = audioCtx.currentTime + 0.02;
+    for (const [hz, at] of notes) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.type = "sine"; o.frequency.value = hz;
+      g.gain.setValueAtTime(0.0001, t0 + at); g.gain.exponentialRampToValueAtTime(kind === "ask" ? 0.22 : 0.16, t0 + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + (kind === "ask" ? 0.7 : 0.45));
+      o.connect(g).connect(audioCtx.destination); o.start(t0 + at); o.stop(t0 + at + 0.8);
+    }
+  } catch {}
+}
+function refreshSoundBtn() { const b = $("#soundBtn"); if (b) { b.textContent = soundOn() ? "🔈" : "🔇"; b.classList.toggle("on", soundOn()); } }
+$("#soundBtn")?.addEventListener("click", () => { store.set("sound", soundOn() ? "0" : "1"); refreshSoundBtn(); if (soundOn()) { chime("done", true); toast(t("Sounds on: a chime when a session finishes, a lower one when something waits for you"), 4000); } });
+refreshSoundBtn();
+// Reading aloud: the latest reply of the conversation on screen, with the device's own voice. Code, tables and
+// tool output are left out — they are not meant for the ear. A second tap stops it.
+const canSpeak = () => "speechSynthesis" in window && typeof SpeechSynthesisUtterance === "function";
+function speakableText(el) {
+  const c = el.cloneNode(true);
+  c.querySelectorAll("pre, table, details, .tool, .subrow, button, .st").forEach((x) => x.replaceWith(document.createTextNode(x.tagName === "PRE" || x.tagName === "TABLE" ? ` ${t("(code left out)")} ` : " ")));
+  return c.innerText.replace(/https?:\/\/\S+/g, " ").replace(/[*_`#>|]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function speakLatest() {
+  if (!canSpeak()) return;
+  const btn = $("#speak"); if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); btn.classList.remove("on"); btn.textContent = "🔊"; return; }
+  const all = [...document.querySelectorAll("#events .ev.assistant:not(.live)")]; const last = all[all.length - 1]; if (!last) return toast(t("nothing to read yet"));
+  const text = speakableText(last); if (!text) return toast(t("nothing to read yet"));
+  const zh = (text.match(/[\u4e00-\u9fff]/g) || []).length > text.length * 0.15;
+  // in pieces: one very long utterance is cut off by some browsers
+  const parts = text.match(/[^。！？.!?\n]{1,220}[。！？.!?]?/g) || [text];
+  btn.classList.add("on"); btn.textContent = "■";
+  parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p.trim()); u.lang = zh ? "zh-CN" : "en-US"; u.rate = 1.05; if (i === parts.length - 1) u.onend = u.onerror = () => { btn.classList.remove("on"); btn.textContent = "🔊"; }; speechSynthesis.speak(u); });
+}
+$("#speak")?.addEventListener("click", speakLatest);
+if ($("#speak")) $("#speak").hidden = !canSpeak();
 function notifyTransitions() {
   const now = new Map(data.jobs.map((j) => [`${j.node}:${j.id}`, jobState(j)]));
   if (prevJobState) for (const [id, st] of now) {
@@ -228,10 +270,14 @@ function notifyTransitions() {
       // System notifications now come from the server (Web Push), so only an in-page toast here.
       const h = hrefOf("job", j.id, j.node);
       if (location.hash !== h) toast(`${multiHost() ? `[${hostLabel(j.node)}] ` : ""}${j.name} — ${msg}`, 8000, { href: h, kind: st }); // already looking at it → no toast
-      navigator.vibrate?.(120);
+      navigator.vibrate?.(120); chime(st === "blocked" ? "ask" : "done");
     }
   }
   prevJobState = now;
+  // a thread that starts to wait at a question (its coordinator cannot answer those): the lower sound
+  const asking = new Set((data.projects || []).flatMap((r) => r.threads.filter((x) => x.state === "asking").map((x) => `${r.home}/${r.id}/${x.name}`)));
+  if (prevAsking && [...asking].some((k) => !prevAsking.has(k))) chime("ask");
+  prevAsking = asking;
 }
 // ───────────── push notifications (server → this device) ─────────────
 const b64ToU8 = (b) => { const s = atob((b + "=".repeat((4 - (b.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
@@ -561,7 +607,7 @@ function coordBlock(pj) {
   const c = r.coordinator, st = !c ? "gone" : c.state, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || "");
   const row = (x) => {
     const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
-    return `<div class="trow ${x.state}"><a class="tname" href="${threadHref(x)}"${x.title ? ` title="${esc(x.name)}"` : ""}>${esc(x.title || x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}</span>${x.use && x.use.w ? `<span class="tuse" title="${t("today")} · ${t("7 days")}">${fmtTok(x.use.d)} · ${fmtTok(x.use.w)}</span>` : ""}` +
+    return `<div class="trow ${x.state}"><a class="tname" href="${threadHref(x)}"${x.title ? ` title="${esc(x.name)}"` : ""}>${esc(x.title || x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}${x.state === "working" && x.since ? ` ${ago(x.since)}` : ""}</span>${x.state === "working" && x.quiet !== null && x.quiet >= 600 ? `<span class="tquiet" title="${t("Nothing new in its record for that long: a long command, or it hangs")}">${t("quiet for {d}", { d: ago(Date.now() - x.quiet * 1000) })}</span>` : ""}${x.use && x.use.w ? `<span class="tuse" title="${t("today")} · ${t("7 days")}">${fmtTok(x.use.d)} · ${fmtTok(x.use.w)}</span>` : ""}` +
       `<span class="tnote">${stuck ? `<a href="${hrefOf("tmux", x.tmux, x.node)}">${t("may be waiting in its terminal (a folder Codex has not seen asks to be trusted)")}</a>` : esc(x.note || "")}</span>` +
       (land && land.ahead > 0 ? `<span class="tland">${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</span>${x.agent === "claude" ? `<button class="mini" data-diff="${esc(x.id)}" data-node="${esc(x.node || "")}">${t("Changes")}</button>` : ""}<button class="mini" data-review="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""} title="${t("A second look by a session that did not write it; the verdict goes to the coordinator")}">⚖ ${t(x.agent === "claude" ? "Review by Codex" : "Review by Claude")}</button><button class="mini primary" data-land="${esc(x.name)}" ${x.state === "working" ? "disabled" : ""}>${t("Merge")}</button>${(x.overlap || []).map((o) => `<span class="toverlap">⚠ ${t("{n} files also changed by {w}", { n: o.n, w: o.with })}: ${esc(o.files.join(", "))}${o.n > o.files.length ? " …" : ""}</span>`).join("")}` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") +
       (x.state === "done" ? `<button class="mini" data-reopen="${esc(x.name)}">${t("Open again")}</button>` : x.state === "idle" || x.state === "gone" ? `<button class="mini" data-done="${esc(x.name)}" title="${t("Out of the way and not counted; its session is kept")}">✓ ${t("Mark finished")}</button>` : "") + `</div>`;
@@ -583,7 +629,7 @@ function openPjDlg(pj, rec) {
   const nodes = (fleet.nodes || []);
   $("#pjDlgTitle").textContent = t(rec ? "Project settings" : "Add a coordinator"); $("#pjOk").textContent = t(rec ? "Save" : "Start the coordinator");
   $("#pjName").value = rec?.name || projName(pj.cwd); $("#pjInstr").value = rec?.instructions || ""; $("#pjMax").value = rec?.maxThreads || 4; $("#pjMode").value = rec?.mode === "bypassPermissions" ? "bypassPermissions" : "auto";
-  $("#pjBudget").value = rec?.dailyTokens ? Math.round(rec.dailyTokens / 1e6) : 0; $("#pjQuota").value = rec?.quotaStop || 0; $("#pjQuotaRow").hidden = !rec || rec.quota === null || rec.quota === undefined;
+  $("#pjCheck").value = rec ? rec.checkMinutes ?? 45 : 45; $("#pjBudget").value = rec?.dailyTokens ? Math.round(rec.dailyTokens / 1e6) : 0; $("#pjQuota").value = rec?.quotaStop || 0; $("#pjQuotaRow").hidden = !rec || rec.quota === null || rec.quota === undefined;
   $("#pjRootsRow").hidden = !nodes.length; $("#pjRootsLabel").textContent = t("The same project on other machines, one per line as machine:folder ({m})", { m: nodes.map((n) => n.id).join(", ") });
   $("#pjRoots").value = (rec?.roots || []).slice(1).map((r) => `${r.node}:${r.cwd}`).join("\n");
   // A new project can be built around sessions that exist: one as the coordinator, others as its threads.
@@ -601,7 +647,7 @@ function openPjDlg(pj, rec) {
 $("#pjDlg").addEventListener("close", async () => {
   const d = $("#pjDlg"); if (d.returnValue !== "ok") return;
   const roots = $("#pjRoots").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(":"); return { node: l.slice(0, i).trim(), cwd: l.slice(i + 1).trim() }; });
-  const body = { name: $("#pjName").value, instructions: $("#pjInstr").value, maxThreads: Number($("#pjMax").value) || 4, mode: $("#pjMode").value, dailyTokens: (Number($("#pjBudget").value) || 0) * 1e6, quotaStop: Number($("#pjQuota").value) || 0, roots };
+  const body = { name: $("#pjName").value, instructions: $("#pjInstr").value, maxThreads: Number($("#pjMax").value) || 4, mode: $("#pjMode").value, dailyTokens: (Number($("#pjBudget").value) || 0) * 1e6, quotaStop: Number($("#pjQuota").value) || 0, checkMinutes: Math.max(0, Number($("#pjCheck").value) || 0), roots };
   if (!d.dataset.id) { body.coordinatorId = $("#pjCoordPick").value; body.threads = [...$("#pjThreadPick").querySelectorAll("[data-tid]:checked")].map((c) => ({ id: c.dataset.tid, name: $("#pjThreadPick").querySelector(`[data-tname="${c.dataset.tid}"]`).value })); body.maxThreads = Math.max(body.maxThreads, body.threads.length); }
   try { await api(nb(d.dataset.node || "") + "/api/project", d.dataset.id ? { op: "update", id: d.dataset.id, ...body } : { op: "create", cwd: d.dataset.cwd, ...body }); toast(t(d.dataset.id ? "saved" : "The coordinator is starting")); await poll(); }
   catch (e) { toast(e.message, 8000); }

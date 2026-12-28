@@ -29,6 +29,7 @@
   </div>
   <div class="spacer"></div>
   <button id="findBtn" title="Switch session (⌘K)" data-i18n-title>⌘K</button>
+  <button id="soundBtn" class="icon" title="Sounds: a chime when a session finishes, a lower one when something waits for you" data-i18n-title>🔇</button>
   <button id="notif" class="icon" title="Enable notifications" data-i18n-title>🔔</button>
   <button id="newBtn" class="primary" title="New session (Alt+N)" data-i18n data-i18n-title>＋ New</button>
 </header>
@@ -61,6 +62,7 @@
     <div id="attachRow" hidden></div>
     <form id="composer">
       <button type="button" id="attach" class="icon" data-i18n-title title="Attach a picture or file">📎</button>
+      <button type="button" id="speak" class="icon" data-i18n-title title="Read the latest reply aloud" hidden>🔊</button>
       <input type="file" id="file" multiple hidden>
       <textarea id="input" rows="1"></textarea>
       <button id="send" class="primary" type="submit" data-i18n>Send</button>
@@ -96,6 +98,7 @@
     <label><span data-i18n>Threads at most</span><input id="pjMax" type="number" min="1" max="12" value="4"></label>
     <label><span data-i18n>Permissions of its Claude threads</span><select id="pjMode"><option value="auto" data-i18n>auto — works on its own, asks before risky steps and new websites</option><option value="bypassPermissions" data-i18n>bypass — never asks</option></select></label>
     <div class="dim pjmodehint" data-i18n>Codex threads: with “bypass” they never ask either, but stay inside Codex's sandbox (they write only in the project folder and temp folders).</div>
+    <label><span data-i18n>Tell the coordinator when a thread has worked this many minutes without a report (0 = never)</span><input id="pjCheck" type="number" min="0" max="1440" step="5" value="45"></label>
     <div class="two"><label><span data-i18n>Budget: million tokens a day (0 = none)</span><input id="pjBudget" type="number" min="0" max="5000" step="1" value="0"></label>
       <label id="pjQuotaRow"><span data-i18n>Pause when the account's quota reaches % (0 = never)</span><input id="pjQuota" type="number" min="0" max="100" step="5" value="0"></label></div>
     <div class="dim pjmodehint" data-i18n>Over the budget the project is paused and you are told; resuming lets it run for the rest of the day.</div>

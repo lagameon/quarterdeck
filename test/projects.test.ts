@@ -1,6 +1,6 @@
 // Coordinated projects: the parts that need no server (lib/projects.ts).
 import { expect, test } from "bun:test";
-import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, reviewTask, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
+import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, reviewTask, stillWorkingText, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
 
 const p: Project = { id: "ab12cd", name: "Word counter", instructions: "Python 3.11, no dependencies.", roots: [{ node: "", cwd: "/home/me/wc" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: ["tests use unittest"], created: 0 };
 const label = (n: string) => (n ? n.toUpperCase() : "Desk");
@@ -100,4 +100,12 @@ test("a reviewer is told to look at a copy and never to write into the repositor
   expect(text).toContain("git -C \"/p\" archive worktree-mul");
   expect(text).toContain("REVIEW of mul: OK");
   expect(reviewTask("cx", "/p", "", 0, "")).toContain("git -C \"/p\" status --short");
+});
+
+test("the note about a thread that is long at work names the thread and how to look", () => {
+  const text = stillWorkingText("loco", 50, 20, "training epoch 3");
+  expect(text).toContain("Thread loco has been working for 50 minutes");
+  expect(text).toContain("20 minutes old");
+  expect(text).toContain('read loco');
+  expect(stillWorkingText("a", 45, null, "")).not.toContain("old");
 });

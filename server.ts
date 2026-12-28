@@ -11,7 +11,7 @@ import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
-import { Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
+import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename, dirname } from "node:path";
@@ -1606,7 +1606,7 @@ function pjView() {
   const snap = pjSnapshot();
   return pj.projects.map((p) => {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
-    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
+    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, checkMinutes: p.checkMinutes ?? CHECK_MINUTES_DEFAULT, paused: p.paused || "", notes: p.notes.length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap); const mine = pjLandCache.get(`${p.id}/${t.name}`)?.info;
         // files this thread's unmerged work shares with another thread's unmerged work: merging both will need care
@@ -1614,7 +1614,7 @@ function pjView() {
           const same = (li.files || []).filter((f: string) => mine.files.includes(f)); return same.length ? { with: o.name, n: same.length, files: same.slice(0, 3) } : null; }).filter(Boolean) : [];
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
         const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
-        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, overlap, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.round((Date.now() - j.activityAt) / 1000)) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
@@ -1650,6 +1650,17 @@ async function pjTick() {
         const key = `${p.id}/${t.name}`, j = jobOfThread(t, snap), c = cxOfThread(t, snap);
         if (c?.id && !t.codexId) { t.codexId = c.id; dirty = true; }
         const st = threadState(t, j, c), was = t.state;
+        // how long it has been at it, and a word to the coordinator when that gets long (once per period, never while paused)
+        if (st === "working" && !t.since) { t.since = Date.now(); dirty = true; }
+        else if (st !== "working" && st !== "starting" && (t.since || t.nudged)) { delete t.since; delete t.nudged; dirty = true; }
+        const every = (p.checkMinutes ?? CHECK_MINUTES_DEFAULT) * 60_000;
+        if (every > 0 && st === "working" && t.since && cj && !p.paused && Date.now() - Math.max(t.since, t.nudged || 0) >= every) {
+          t.nudged = Date.now(); dirty = true;
+          if (limiterOf(p).hit()) {
+            const quiet = j?.activityAt ? Math.round((Date.now() - j.activityAt) / 60_000) : null;
+            machine("", "/api/send", { target: `job:${p.coordinator!.id}`, text: stillWorkingText(t.name, Math.round((Date.now() - t.since) / 60_000), quiet, j ? String(j.detail || "") : "") }).then(() => console.log(`[project] ${p.name}: told the coordinator that ${t.name} is still working`)).catch(() => {});
+          }
+        }
         if (t.done && (st === "working" || st === "asking")) { delete t.done; dirty = true; console.log(`[project] ${p.name}: ${t.name} is at work again — open`); }
         // merge information for a Claude thread that has a branch, refreshed when the session moves
         if (j?.wt && st !== "working") { const lk = `${j.updatedAt}|${j.activityAt}|${t.landed || ""}`; if (pjLandCache.get(key)?.key !== lk) { pjLandCache.set(key, { key: lk, info: pjLandCache.get(key)?.info || null }); machine(t.node, `/api/land?id=${t.id}`).then((info) => pjLandCache.set(key, { key: lk, info })).catch(() => {}); } }
@@ -1805,6 +1816,7 @@ async function pjAct(b: any) {
     if (typeof b.name === "string" && b.name.trim()) p.name = b.name.trim().slice(0, 60);
     if (typeof b.instructions === "string") p.instructions = b.instructions.slice(0, 16000);
     if (b.maxThreads) p.maxThreads = Math.max(1, Math.min(12, Number(b.maxThreads) || p.maxThreads));
+    if (b.checkMinutes !== undefined) p.checkMinutes = Math.max(0, Math.min(1440, Math.round(Number(b.checkMinutes) || 0)));
     if (b.dailyTokens !== undefined) { p.dailyTokens = Math.max(0, Math.min(5e9, Math.round(Number(b.dailyTokens) || 0))); delete p.budgetDay; }
     if (b.quotaStop !== undefined) { p.quotaStop = Math.max(0, Math.min(100, Math.round(Number(b.quotaStop) || 0))); delete p.quotaOver; }
     if (typeof b.mode === "string") { const was = pjMode(p.mode); p.mode = pjMode(b.mode); if (was !== p.mode) console.log(`[project] ${p.name}: threads now start in ${p.mode}`); }

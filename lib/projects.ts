@@ -12,12 +12,14 @@ export type Thread = {
   id?: string;                                                               // Claude Code: background session id
   tmux?: string; codexId?: string;                                           // Codex: its tmux session, then its record id
   state?: ThreadState; landed?: string;                                      // last state reported · branch head that was merged
+  since?: number; nudged?: number;                                           // working since · when the coordinator was last told it is still at it
   done?: number;                                                             // when it was marked finished: out of the way and not counted, until it is given work again
 };
 export type Project = {
   id: string; name: string; instructions: string; roots: Root[];            // roots[0]: where the coordinator runs (on the hub)
   maxThreads: number; mode: string; paused?: string;                         // permission mode of Claude threads · why it is paused
   coordinator: { id: string; at: number } | null; threads: Thread[];
+  checkMinutes?: number;                                                     // tell the coordinator when a thread has worked this long without a report (absent = 45, 0 = never)
   dailyTokens?: number; quotaStop?: number;                                  // budget: tokens a day for the whole project · pause when the account's quota reaches this percent (0/absent = no limit)
   budgetDay?: string; quotaOver?: boolean;                                   // the user resumed past the budget today · …past the quota mark, until it falls below again
   notes: string[]; created: number;
@@ -114,6 +116,12 @@ From now on:
 - After acting on a report, tell the user in one or two sentences what finished, what is running, and what needs them. Begin a paragraph with "NEEDS YOU:" only when something really does.
 ${p.instructions.trim() ? `\nAbout this project (from the user):\n${p.instructions.trim()}\n` : ""}
 Acknowledge in one sentence; do not start anything because of this message.`;
+}
+
+export const CHECK_MINUTES_DEFAULT = 45;
+/** Sent to the coordinator when a thread has been at work for a long time without reporting. */
+export function stillWorkingText(name: string, minutes: number, quietMinutes: number | null, detail: string): string {
+  return `[from Quarterdeck] Thread ${name} has been working for ${minutes} minutes without a report.${quietMinutes !== null ? ` The last entry in its record is ${quietMinutes} minute${quietMinutes === 1 ? "" : "s"} old${quietMinutes >= 15 ? " — a long command looks like that, and so does a thread that hangs" : ""}.` : ""}${detail ? ` Its status line: "${detail.slice(0, 200)}".` : ""} This is for your information. If that is what you expect, do nothing and end your turn. If it looks stuck or off its task, look with "read ${name}" and then "send" it a correction, or tell the user.`;
 }
 
 /** The task of a reviewer: a second look at one thread's work by a session that did not write it — best by the other agent.
