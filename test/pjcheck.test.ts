@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { portTest } from "./port";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-pjc-test-"))), H = join(T, "home"), tmp = join(T, "tmp"), bin = join(T, "bin"), JOBS = join(H, ".claude/jobs"), RECORDS = join(H, ".codex/sessions"), day = join(RECORDS, ...new Date().toLocaleDateString("sv").split("-"));
-const folders = ["killed", "names", "foreign", "recorded", "commits", "dirty", "later", "reused"].map((n) => join(H, n)), GIT = Bun.which("git")!;
+const folders = ["killed", "names", "foreign", "recorded", "commits", "dirty", "later", "reused", "open", "moved"].map((n) => join(H, n)), GIT = Bun.which("git")!;
 const env = { PATH: `${bin}:${process.env.PATH || ""}`, HOME: H, TMPDIR: tmp, TMUX_TMPDIR: T, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const check = (dir: string) => Bun.spawn([process.execPath, join(import.meta.dir, "..", "scripts", "pjcheck.ts"), "--cwd", dir, "--no-codex"], { env, stdout: "pipe", stderr: "pipe" });
 /** Run it on a folder with a manifest: it cleans up, and refuses to go on when something is left. */
@@ -36,7 +36,7 @@ rm) j="${JOBS}/$2"; if [ -f "$j/stuck" ]; then echo "it does not want to"; exit 
   rm -r "$j";; esac\n`);
   tool(join(bin, "tmux"), `echo "$*" >> "${T}/calls-tmux"
 case "$1 $4" in 'display-message $1:') [ -f "${T}/killed-1" ] && { echo "can't find session: \\$1" >&2; exit 1; }; printf 'cx-aaaa\\t100\\n';;
-'display-message $2:') printf 'cx-bbbb\\t999\\n';; esac
+'display-message $2:') printf 'cx-bbbb\\t999\\n';; 'display-message $3:') printf 'cx-cccc\\t300\\n';; esac
 [ "$1 $3" = 'kill-session $1' ] && touch "${T}/killed-1"; exit 0\n`);
 });
 
@@ -89,6 +89,11 @@ test("what was recorded is removed; what cannot be is reported, and the manifest
   expect(existsSync(rec)).toBe(false); expect(calls("tmux").filter((c) => c.startsWith("kill"))).toEqual(["kill-session -t $1"]); expect(existsSync(join(D, ".qd-pjcheck.json"))).toBe(true);
 });
 
+test("a terminal that would not close is reported, and the manifest stays", async () => {
+  const D = folders[8]; manifest(D, { tmux: [{ name: "cx-cccc", id: "$3", created: "300", record: "" }] });
+  const err = await recover(D); expect(err).toContain("tmux session cx-cccc"); expect(err).toContain("perhaps a Codex record of terminal cx-cccc"); expect(existsSync(join(D, ".qd-pjcheck.json"))).toBe(true);
+});
+
 /** A repository with a session's worktree in it, one commit ahead. */
 function withWorktree(D: string, id: string) {
   const g = (cwd: string, ...a: string[]) => { const p = Bun.spawnSync([GIT, "-C", cwd, "-c", "user.name=Alex", "-c", "user.email=alex@example.com", ...a], { env, stdout: "pipe", stderr: "pipe" }); if (p.exitCode) throw new Error(p.stderr.toString()); return p.stdout.toString().trim(); };
@@ -108,4 +113,11 @@ test("…but not while its worktree holds something that is not committed", asyn
 test("…nor when it is at a commit the run did not record", async () => {
   const D = folders[6], { tree, tip, commit } = withWorktree(D, "abab3333"); manifest(D, { sessions: [{ id: "abab3333", created: AT }], trees: [{ path: ".claude/worktrees/alpha", branch: "wt", tip }] }); commit();
   expect(await recover(D)).toContain("a commit this run did not record"); expect(existsSync(join(tree, "b.txt"))).toBe(true); expect(calls("claude").filter((c) => c.includes("abab3333"))).toEqual([]);
+});
+test("in the check's own repository, the commits it recorded go and somebody's later commit stays, with the branch that names it", async () => {
+  const D = folders[9], g = (...a: string[]) => Bun.spawnSync([GIT, "-C", D, "-c", "user.name=Alex", "-c", "user.email=alex@example.com", ...a], { env, stdout: "pipe" }).stdout.toString().trim();
+  g("init", "-q", "-b", "main", "--template="); g("commit", "-q", "--allow-empty", "-m", "Start"); const start = g("rev-parse", "HEAD"); put(join(D, ".git/qd-pjcheck"), "qd self-check 00ff");
+  g("commit", "-q", "--allow-empty", "-m", "mine"); const mine = g("rev-parse", "HEAD"), object = (o: string) => existsSync(join(D, ".git/objects", o.slice(0, 2), o.slice(2)));
+  manifest(D, { files: [{ path: ".git/qd-pjcheck", text: "qd self-check 00ff" }], start, objects: [start] });
+  expect(await recover(D)).toContain(".git/refs/heads/main"); expect(readFileSync(join(D, ".git/refs/heads/main"), "utf8").trim()).toBe(mine); expect([object(start), object(mine)]).toEqual([false, true]);
 });

@@ -207,9 +207,10 @@ async function cleanup(m: Made): Promise<string[]> {
     settled(x.name);                                            // said once; the next run has nothing more to go by
   }
 
+  let open = false;                                            // a terminal that would not close
   for (const t of m.tmux) {
     if (await tmuxIs(t)) await sh(["tmux", "kill-session", "-t", t.id]);
-    const still = await tmuxIs(t); if (still !== false) left.push(`tmux session ${t.name}${still === null ? " (tmux did not answer)" : ""}`);
+    const still = await tmuxIs(t); if (still !== false) open = true, left.push(`tmux session ${t.name}${still === null ? " (tmux did not answer)" : ""}`);
     if (!t.record) left.push(`perhaps a Codex record of terminal ${t.name}, under ${RECORDS}: it was not identified`);
   }
   for (const said of await Promise.all(m.sessions.map((s) => removeSession(s.id)))) if (said) left.push(said);
@@ -228,8 +229,8 @@ async function cleanup(m: Made): Promise<string[]> {
     const l = codexConf(), a = l.indexOf(TRUST()[0]); if (l[a + 1] === TRUST()[1] && (!l[a + 2] || l[a + 2].startsWith("["))) { l.splice(a, l[a + 2] === "" ? 3 : 2); writeFileSync(join(CODEX, "config.toml"), l.join("\n")); }
     if (codexTrusts()) left.push(`the entry for ${DIR} in ${join(CODEX, "config.toml")}`);
   }
-  // While something recorded is still there, the manifest and the repository stay, for the next run to finish.
-  if (m.sessions.some((s) => sessionIs(s.id)) || m.trees.some((t) => { const p = inside(t.path); return p && stat(p); }) || (srv ? false : await serverRuns()) || m.codex.some((c) => stat(c.path)) || transcripts().length) return left;
+  // While a session, a worktree, a terminal, a record or the server is still there, the manifest and the repository stay, for the next run to finish.
+  if (open || m.sessions.some((s) => sessionIs(s.id)) || m.trees.some((t) => { const p = inside(t.path); return p && stat(p); }) || (srv ? false : await serverRuns()) || m.codex.some((c) => stat(c.path)) || transcripts().length) return left;
   const repo = repoIsOurs(), branch = (b: string, tip: string) => { const p = inside(".git/refs/heads/" + b); if (p && SHA.test(tip) && stat(p)?.isFile() && readFileSync(p, "utf8").trim() === tip) unlinkSync(p); };
   if (repo) {
     branch("main", m.start); for (const t of m.trees) branch(t.branch, t.tip);
