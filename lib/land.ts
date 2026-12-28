@@ -12,19 +12,23 @@ type Tr = (key: string, vars?: Record<string, unknown>) => string;
 
 const few = (files: string[]) => files.slice(0, 5).join(", ") + (files.length > 5 ? ", …" : "");
 const list = (z: string) => z.split("\0").filter(Boolean);
-/** Names a disk may take for the same one: Unicode normalisation and case do not count. */
-const fold = (s: string) => s.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
-/** Where adding `path` meets something on disk: the path itself, or a file where it needs a folder — as it is written on
- *  the disk, which may tell neither case nor normalisation apart. "" = nowhere. */
+/** What already exists where `path` would be added: the path itself, or something other than a folder where it needs one.
+ *  The disk answers, by its own rules for case and Unicode; names are never compared here. "" = nothing. */
 function inTheWay(top: string, path: string): string {
-  const parts = path.split("/"); let real = "";
+  const parts = path.split("/"); let dir = "";
   for (const [i, part] of parts.entries()) {
-    let st; try { st = lstatSync(join(top, real, part)); } catch { return ""; }
-    const names = readdirSync(join(top, real)), name = names.includes(part) ? part : names.find((n) => fold(n) === fold(part)) ?? part;
-    real = real ? `${real}/${name}` : name;
-    if (i === parts.length - 1 || !st.isDirectory()) return real;
+    const at = dir ? `${dir}/${part}` : part; let st;
+    try { st = lstatSync(join(top, at)); } catch (e: any) { return e?.code === "ENOENT" ? "" : at; }
+    if (i === parts.length - 1 || !st.isDirectory()) return onDisk(top, dir, part, st);
+    dir = at;
   }
   return "";
+}
+/** The same thing as its folder lists it, for the message: the entry that is this very file. */
+function onDisk(top: string, dir: string, part: string, st: { dev: number; ino: number }): string {
+  let name = part;
+  try { const all = readdirSync(join(top, dir)); if (!all.includes(part)) name = all.find((n) => { const x = lstatSync(join(top, dir, n)); return x.ino === st.ino && x.dev === st.dev; }) ?? part; } catch {}
+  return dir ? `${dir}/${name}` : name;
 }
 const words = (r: { code: number; out: string; err: string }) => (r.out + r.err).replace(/\0/g, " ").trim().split("\n").slice(0, 4).join(" · ").slice(0, 400) || `git: ${r.code}`;
 
@@ -58,9 +62,7 @@ export async function mergeBranch(run: Run, root: string, branch: string, tr: Tr
   // git replaces an ignored file without a word when the merge brings one of that name (or a folder where the file is, or the other way round).
   const added = await git(top, "diff-tree", "-r", "--name-only", "-z", "--no-renames", "--diff-filter=A", start.head, tree); if (added.code !== 0) return no(readable);
   const met = [...new Set(list(added.out).map((f) => inTheWay(top, f)).filter(Boolean))];
-  const local: string[] = [];
-  for (let i = 0; i < met.length; i += 200) { const o = await git(top, "ls-files", "--others", "-z", "--", ...met.slice(i, i + 200).map((f) => `:(top,literal)${f}`)); if (o.code !== 0) return no(readable); local.push(...list(o.out)); }
-  if (local.length) return no(tr("{branch} brings files that exist in {dir} but are not in git there (untracked or ignored): {files}. Merging would replace them. Move or rename them first. Nothing was merged.", { branch, dir: root, files: few(local) }));
+  if (met.length) return no(tr("{branch} adds files where something already exists in {dir}, for example a file that is not in git (untracked or ignored): {files}. Merging could replace it. Move or rename it first, or merge by hand. Nothing was merged.", { branch, dir: root, files: few(met) }));
   // 3. The real one, if everything is still as it was when checked. The user's settings must not change what "merge" means:
   // the branch's mergeoptions are emptied and the options spelled out; without autostash git itself refuses when local changes are in the way.
   const again = await busy(); if (again) return no(again);

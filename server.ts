@@ -106,7 +106,7 @@ const ZH: Record<string, string> = {
   "{dir} has unresolved conflicts ({files}): resolve them first. Nothing was merged.": "{dir} 里有未解决的冲突（{files}）：请先解决。没有合并任何内容。",
   "git could not merge {branch}: {said}": "git 没能合并 {branch}：{said}",
   "{dir} is now in the middle of a merge: finish it there (git commit) or abort it (git merge --abort).": "{dir} 现在停在一个没做完的合并里：请在那里完成它（git commit）或中止它（git merge --abort）。",
-  "{branch} brings files that exist in {dir} but are not in git there (untracked or ignored): {files}. Merging would replace them. Move or rename them first. Nothing was merged.": "{branch} 带来的文件在 {dir} 里已经有同名的，但没有进 git（未跟踪或被忽略）：{files}。合并会把它们覆盖掉。请先移走或改名。没有合并任何内容。",
+  "{branch} adds files where something already exists in {dir}, for example a file that is not in git (untracked or ignored): {files}. Merging could replace it. Move or rename it first, or merge by hand. Nothing was merged.": "{branch} 要新增的文件，在 {dir} 里同样的位置已经有东西了，比如没有进 git 的文件（未跟踪或被忽略）：{files}。合并可能会把它覆盖掉。请先移走或改名，或手动合并。没有合并任何内容。",
   "{dir} changed while the merge was being checked. Nothing was merged: look at it and try again.": "检查期间 {dir} 有了变化。没有合并任何内容：请看一下再试。",
   "{dir} is not on a branch (detached HEAD), so there is nothing to merge into: switch to a branch there first. Nothing was merged.": "{dir} 现在不在任何分支上（detached HEAD），没有可以并入的分支：请先在那里切换到一个分支。没有合并任何内容。",
   "no branch": "（没有分支）", "{dir} is now on {now}, not on {was}": "{dir} 现在在 {now} 上，不在 {was} 上", "{branch} is not part of what is checked out there": "那里当前的内容不包含 {branch}",

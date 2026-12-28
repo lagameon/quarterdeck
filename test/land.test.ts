@@ -89,12 +89,12 @@ function adding(files: string[], ff: boolean) {
   if (!ff) { r.put("a.txt", "on\n"); r.g("commit", "-qam", "on"); }
   return r;
 }
-for (const ff of [true, false]) for (const [what, theirs, mine] of [["an ignored file", "build.log", "build.log"], ["an untracked file", "new.txt", "new.txt"], ["an ignored folder where a file comes", "out", "out/deep"], ["an ignored file where a folder comes", "data/x", "data"]])
+for (const ff of [true, false]) for (const [what, theirs, mine, named = mine] of [["an ignored file", "build.log", "build.log"], ["an untracked file", "new.txt", "new.txt"], ["an ignored folder where a file comes", "out", "out/deep", "out"], ["an ignored file where a folder comes", "data/x", "data"]])
   test(`${what} is not replaced (${ff ? "fast-forward" : "merge commit"})`, async () => {
     const r = adding([theirs, "fine.txt"], ff); mkdirSync(join(r.d, mine, ".."), { recursive: true }); r.put(mine, "mine\n"); const was = r.all();
-    const m = await mergeBranch(run, join(r.d, "sub"), "adds"); expect(r.all()).toBe(was); expect(r.get(mine)).toBe("mine\n"); expect(m.ok).toBe(false); expect(m.out).toContain(`(untracked or ignored): ${mine}.`);
+    const m = await mergeBranch(run, join(r.d, "sub"), "adds"); expect(r.all()).toBe(was); expect(r.get(mine)).toBe("mine\n"); expect(m.ok).toBe(false); expect(m.out).toContain(`(untracked or ignored): ${named}.`);
   });
-for (const [theirs, mine] of [["Notes.log", "notes.log"], ["Ä.log", "ä.log"], ["\u00c4.log", "a\u0308.log"], ["Über/x.log", "über"]])
+for (const [theirs, mine] of [["Notes.log", "notes.log"], ["Ä.log", "ä.log"], ["\u00c4.log", "a\u0308.log"], ["STRA\u1e9eE.log", "stra\u00dfe.log"], ["Über/x.log", "über"]])
   test(`${theirs} is not written over the user's ignored ${mine} where the disk takes them for one`, async () => {
     const r = adding([theirs], false); r.put(".git/info/exclude", mine + "\n"); r.put(mine, "mine\n"); const m = await mergeBranch(run, r.d, "adds");
     expect(r.get(mine)).toBe("mine\n");

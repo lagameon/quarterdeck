@@ -250,8 +250,10 @@ Each round trip passes the `Limiter`; over the hourly limit the project pauses. 
 `review-…`, started with `reviewTask` and marked finished after its report. **Merging** is a plain `git merge` in the project
 folder (`lib/land.ts`). It is refused while the folder has a merge, rebase, cherry-pick or revert of the user's open, or unresolved
 conflicts, or is on no branch. The thread's branch is resolved once, as `refs/heads/…`, and that commit is what is checked and merged. Then `git merge-tree --write-tree` tries the merge without touching the index or the files (**git 2.38 or newer**; an older one is
-refused with that message): on conflicts the error names the files and the folder is untouched. It is also refused when the branch brings a
-file where the folder has an untracked or ignored one: git would replace an ignored file without a word. Only then, and only if the
+refused with that message): on conflicts the error names the files and the folder is untouched. It is also refused when anything
+exists on disk where the branch adds a file (or where it needs a folder): git would replace an ignored file without a word. The disk itself is
+asked (`lstat`), so its own rules for case and Unicode apply. This also refuses a rename that only changes case on a disk that ignores case,
+and a tracked file that becomes a folder or the other way round: those are merged by hand. Only then, and only if the
 folder's branch and HEAD are still what was checked, does the real merge run, with autostash off and `branch.<name>.mergeoptions` emptied.
 **Success is read from the folder, not from the exit code**: same branch as before, no open merge, the thread's commit contained in HEAD. Only
 then does `pjAct` mark the thread as merged and tell the coordinator. Otherwise the folder stays as git left it and the error says what was found.
