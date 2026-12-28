@@ -55,6 +55,8 @@ Changes since 0.4.0, up to 2026-12-28.
 - The hourly limit on round trips, which pauses a project that spins, grows with the number of threads. *Pause* stops a project at any time.
 - A thread shows its session's current name, and the coordinator can rename threads and itself.
 - A project in a folder below a trusted one can start threads.
+- `projectThreadModel` in the config sets the model of the Claude threads a coordinator starts, reviewers included.
+- `scripts/pjcheck.ts` checks all of this end to end with a server and throw-away sessions of its own (about two minutes).
 
 ### Long sessions
 
@@ -73,6 +75,7 @@ Changes since 0.4.0, up to 2026-12-28.
 - The example config no longer contains an `allowedDevices` line that locked you out when copied.
 - The *minutes without a report* set while creating a project is kept; before, only a later change of the settings was.
 - A coordinator's message passed to `qd` without quotes arrives whole; words after the twelfth were dropped.
+- A Codex terminal that waits at a question is noticed wherever the question stands on its screen; the folder-trust question of a new Codex was missed.
 - Chinese: the notification about a project paused for too many round trips is translated, and a stopped session reads 已停止 again.
 - After an update the page no longer mixes an old and a new version of its own files because one of them was not kept with the others.
 - A machine with an old copy of `scripts/qd` or `scripts/qd-notify` is noticed as running a different build.

@@ -40,7 +40,7 @@ Five ideas explain most of the code:
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
 | `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `i18n.js`, `pjtext.js` (reads a coordinator's messages), `sw.js` |
-| `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
+| `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
 ### State on disk
@@ -213,6 +213,14 @@ One page for several machines.
 
 - **Where:** *weekly self-check*: `runSelfCheck` runs `scripts/selfcheck.ts` against this server with a throw-away session. **Endpoint:** `POST /api/selfcheck`. **State:** `selfcheck.json`.
 
+### Project check
+
+- **Where:** `scripts/pjcheck.ts`, run by hand (`bun run pjcheck --cwd <folder>`), never by the server or the GitHub workflow: it needs a Claude login.
+- It starts this checkout's server on a free port with a temporary config, builds a project around a throw-away Haiku session and walks
+  through threads, reports, limits, pause, budget, rename, review and removal; with Codex installed, one Codex thread and one Codex review too.
+- **What it created** is kept in `.git/qd-pjcheck.json` of the folder while it runs. `cleanup` removes exactly that — also after a failure, after
+  Ctrl-C, and, for a run that was killed, at the start of the next one. The folder must be empty and trusted by Claude Code.
+
 ### Other agents and hooks
 
 Anything in tmux can report "needs you" or "finished" through its own hook.
@@ -236,6 +244,7 @@ A coordinator session hands work to threads (Claude Code or Codex, on any machin
 - **`POST /api/project`** is the page's side (`pjAct`): `op` = `create`, `update`, `pause`, `resume`, `remove`, `land`, `review`, `done`, `reopen`.
 - **`/api/land`** works on the machine that has the branch: GET shows what would be merged (`diff=1` adds the diff), POST merges (`landInfo`, `actLand`; the merge itself is `mergeBranch` in `lib/land.ts`).
 - **`machine(node, path, body)`** is the one way to call any machine's API, this one included.
+- **`projectThreadModel`** in the config (`PJ_MODEL`) is the model of the Claude threads started by `pjCommand`, reviewers included; without it, the account's default.
 - **State:** `projects.json`; in memory the hourly limiter, merge information, the coordinator's last words, the quota.
 
 `pjTick` runs every 3 s and, for each project:
@@ -313,7 +322,7 @@ fetching the current ones (`isShell` lists which). So a device shows the previou
 ## What it relies on that is not a public interface
 
 This is what breaks when Claude Code or Codex updates. Paths under `~/.claude` apply to each profile's directory. After an
-update run `scripts/selfcheck.ts`.
+update run `scripts/selfcheck.ts` and `scripts/pjcheck.ts`.
 
 ### Claude Code: files
 
