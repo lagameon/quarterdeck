@@ -25,6 +25,7 @@ function world(name: string, bg = "") {
 if [ "$1" = --bg ]; then while [ $# -gt 0 ]; do [ "$1" = -n ] && n="$2"; shift; done; ${bg.startsWith("sleep") ? `${bg}; [ -d "${H}" ] || exit 0` : ""}
   mkdir -p "${JOBS}/${ID}"; printf '{"name":"%s","cwd":"%s","sessionId":"${SID}"}' "$n" "$PWD" > "${JOBS}/${ID}/state.json"; echo '{}' > "${slug}/${SID}.jsonl"; touch "${H}/made"; ${bg.startsWith("sleep") ? "" : bg}
   echo "backgrounded · ${ID} · $n"; fi\n`);
+  tool(join(H, ".local/bin/codex"), "exit 0\n");                                    // else the server finds the machine's own and asks npm about it, which writes here after the end
   tool(join(bin, "tmux"), `echo "tmux $*" >> "${said}"; [ "$1" = list-sessions ] && echo cx-0000; exit 0\n`);
   for (const t of ["git", "ps", "pgrep", "lsof", "kill", "codex"]) tool(join(bin, t), `echo "${t} $*" >> "${said}"\n`);
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: H, TMPDIR: tmp, TZ: "UTC" }, start = () => { const p = Bun.spawn([process.execPath, SCRIPT, "--cwd", D], { env, stdout: "pipe", stderr: "pipe" }); procs.push(p.pid); return p; };
