@@ -1,6 +1,6 @@
 // Coordinated projects: the parts that need no server (lib/projects.ts).
 import { expect, test } from "bun:test";
-import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread } from "../lib/projects";
+import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
 
 const p: Project = { id: "ab12cd", name: "Word counter", instructions: "Python 3.11, no dependencies.", roots: [{ node: "", cwd: "/home/me/wc" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: ["tests use unittest"], created: 0 };
 const label = (n: string) => (n ? n.toUpperCase() : "Desk");
@@ -73,4 +73,18 @@ test("an existing conversation that is made the coordinator is told its threads 
   expect(s).toContain("These existing sessions are its threads: 固件, server.");
   expect(s).toContain("QD -p ab12cd send <name>"); expect(s).toContain("NEEDS YOU:");
   expect(s).toContain("do not start anything because of this message");
+});
+
+test("a finished thread does not count; a closed one neither", () => {
+  const t: any = { name: "a", agent: "claude", node: "", at: 0 };
+  expect(threadOpen(t, "idle")).toBe(true);
+  expect(threadOpen({ ...t, done: 1 }, "idle")).toBe(false);
+  expect(threadOpen(t, "gone")).toBe(false);
+});
+test("both prompts teach task-shaped threads and the done command", () => {
+  const p: any = { id: "x", name: "P", instructions: "", roots: [{ node: "", cwd: "/p" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: [], created: 0 };
+  for (const text of [coordinatorPrompt(p, "qd", () => "here"), adoptPrompt(p, "qd", () => "here")]) {
+    expect(text).toContain("qd done <name>");
+    expect(text).toContain("A thread is for a task, not for ever");
+  }
 });

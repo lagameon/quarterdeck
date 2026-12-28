@@ -12,6 +12,7 @@ export type Thread = {
   id?: string;                                                               // Claude Code: background session id
   tmux?: string; codexId?: string;                                           // Codex: its tmux session, then its record id
   state?: ThreadState; landed?: string;                                      // last state reported · branch head that was merged
+  done?: number;                                                             // when it was marked finished: out of the way and not counted, until it is given work again
 };
 export type Project = {
   id: string; name: string; instructions: string; roots: Root[];            // roots[0]: where the coordinator runs (on the hub)
@@ -20,6 +21,8 @@ export type Project = {
   notes: string[]; created: number;
 };
 export type ThreadState = "starting" | "working" | "idle" | "asking" | "gone";
+/** A thread that still counts: its session exists and it has not been marked finished. */
+export const threadOpen = (t: Thread, st: ThreadState) => st !== "gone" && !t.done;
 
 export const MAX_THREADS_DEFAULT = 4;
 // Short and plain, in any script: letters and digits, the rest becomes "-".
@@ -64,10 +67,12 @@ export function coordinatorPrompt(p: Project, qd: string, label: (node: string) 
   ${qd} read <name>                                        a thread's latest messages
   ${qd} note "text"                                        add a line to the project notes (every new thread is given them)
   ${qd} rename <name>|coordinator "New name"               change what a thread, or this conversation, is called in the user's lists
+  ${qd} done <name>                                        mark a thread finished: it leaves the user's lists and no longer counts; "send" brings it back
 
 ${many ? `The project is on these machines: ${machineList(p, label)}. A thread runs on one of them; choose with --on (default: ${label(p.roots[0].node)}).\n\n` : ""}Rules:
-- A new, separate piece of work gets a new thread. Work that belongs to what an existing thread is doing goes to that thread with "send" — look at "threads" first.
-- At most ${p.maxThreads} threads. Threads cannot start threads.
+- A new, separate piece of work gets a new thread, named after the task. Work that belongs to what an existing thread is doing — a follow-up, a correction, the next step of the same thing — goes to that thread with "send"; look at "threads" first.
+- A thread is for a task, not for ever. When its task is finished and nothing waits to be merged, mark it with "done". Do not keep giving unrelated work to an old thread because it is there: its conversation only grows, and a fresh thread with a well-written task does better. Put what later threads must know into the project notes with "note".
+- At most ${p.maxThreads} threads at a time; finished ones do not count. Threads cannot start threads.
 - Write each task so that it can be understood without this conversation.
 - You see what threads report, not every step. When a thread stops, a message beginning with "[report from thread …]" arrives here by itself. Do not poll in a loop while you wait: end your turn.
 - Claude threads work on a branch of their own and cannot write into the project folder; their work is merged by the user with a button in Quarterdeck, never by you and never by a thread. When a thread's work is ready, say that it is ready to merge. Codex threads write straight into the folder.
@@ -90,10 +95,12 @@ export function adoptPrompt(p: Project, qd: string, label: (node: string) => str
                                                            start a new thread (at most ${p.maxThreads} in all)
   ${qd} note "text"                                        add a line to the project notes (new threads are given them)
   ${qd} rename <name>|coordinator "New name"               change what a thread, or this conversation, is called in the user's lists
+  ${qd} done <name>                                        mark a thread finished: it leaves the user's lists and no longer counts; "send" brings it back
 
 From now on:
 - When a thread stops, a message beginning with "[report from thread …]" arrives here by itself with its last words. Do not poll for it.
-- Give work to the thread it belongs to with "send"; start a new thread only for a new, separate piece of work. Write tasks so they can be understood without this conversation.
+- Give a follow-up to the thread it belongs to with "send"; a new, separate piece of work gets a new thread, named after the task. Write tasks so they can be understood without this conversation.
+- A thread is for a task, not for ever: when its task is finished and nothing waits to be merged, mark it with "done" (finished threads do not count towards the limit). Do not keep giving unrelated work to an old thread because it is there — its conversation only grows. Put what later threads must know into the project notes with "note".
 - A thread that works on a branch of its own has its work merged by the user with a button in Quarterdeck, not by you.
 - When a thread asks a question: answer it yourself with "send" if the way forward is obvious or ordinary good practice, and mention it in your next summary. If it is a real decision — it changes what the user asked for, deletes or overwrites something, costs something, or is a matter of taste the user would care about — do not answer: tell the user here, in a paragraph that begins with "NEEDS YOU:".
 - A report that says a thread is waiting at a question in its own view is for your information: the user answers those.

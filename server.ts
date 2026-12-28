@@ -11,7 +11,7 @@ import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
-import { Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
+import { Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { join, basename, dirname } from "node:path";
@@ -1575,7 +1575,7 @@ function pjView() {
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap);
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
         const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
-        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: threadState(t, j, c), note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        return { name: t.name, title, agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : threadState(t, j, c), done: t.done || 0, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
@@ -1610,6 +1610,7 @@ async function pjTick() {
         const key = `${p.id}/${t.name}`, j = jobOfThread(t, snap), c = cxOfThread(t, snap);
         if (c && !t.codexId) { t.codexId = c.id; dirty = true; }
         const st = threadState(t, j, c), was = t.state;
+        if (t.done && (st === "working" || st === "asking")) { delete t.done; dirty = true; console.log(`[project] ${p.name}: ${t.name} is at work again — open`); }
         // merge information for a Claude thread that has a branch, refreshed when the session moves
         if (j?.wt && st !== "working") { const lk = `${j.updatedAt}|${j.activityAt}|${t.landed || ""}`; if (pjLandCache.get(key)?.key !== lk) { pjLandCache.set(key, { key: lk, info: pjLandCache.get(key)?.info || null }); machine(t.node, `/api/land?id=${t.id}`).then((info) => pjLandCache.set(key, { key: lk, info })).catch(() => {}); } }
         if (st === was) { pjPending.delete(key); continue; }
@@ -1638,10 +1639,20 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   if (cmd === "threads") {
     if (!p.threads.length) return "(no threads yet)";
     return p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap), st = threadState(t, j, c); const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
+      if (t.done) return `${t.name}  [${t.agent}]  finished (does not count; "send" brings it back)`;
       return `${t.name}${j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? ` ("${j.name}")` : ""}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
   }
   if (cmd === "note") { const text = rest.join(" ").trim().slice(0, 500); if (!text) return "usage: note \"text\""; p.notes.push(text); if (p.notes.length > 200) p.notes.shift(); pjSave(); return "noted"; }
   if (cmd === "read") { const t = find(rest[0] || ""); if (!t) return "no such thread — see: threads"; const tx = await threadLast(t, snap); return tx.length ? tx.map((x) => x.slice(0, 2000)).join("\n---\n") : "(nothing written yet)"; }
+  if (cmd === "done" || cmd === "reopen") {
+    const t = find(rest[0] || ""); if (!t) return `usage: ${cmd} <thread-name> — see: threads`;
+    if (cmd === "reopen") { delete t.done; pjSave(); return `${t.name} is open again`; }
+    const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "working" || st === "starting") return `${t.name} is still working — wait for its report`;
+    if (st === "asking") return `${t.name} waits at a question for the user — not finished`;
+    const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
+    t.done = Date.now(); pjSave(); console.log(`[project] ${p.name}: ${t.name} marked finished`);
+    return `${t.name} is marked finished: it has left the user's lists and no longer counts towards the limit. Its session is kept; "send ${t.name} …" brings it back.${land?.ahead ? ` Note: its branch still has ${land.ahead} commit${land.ahead > 1 ? "s" : ""} the user has not merged — tell them, the Merge button stays on the project page.` : ""}`;
+  }
   if (cmd === "rename") {                                    // the session's name as the user sees it in every list; the thread's handle stays
     const who = rest[0] || "", title = rest.slice(1).join(" ").replace(/\s+/g, " ").trim().slice(0, 60);
     const t = find(who), self = /^(coordinator|me|self)$/i.test(who);
@@ -1654,7 +1665,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     console.log(`[project] ${p.name}: rename ${t ? t.name : "coordinator"} → ${title}`);
     return `${t ? t.name : "this conversation"} is now shown as "${title}"${t ? `. Keep using "${t.name}" with send and read.` : ""}`;
   }
-  if (cmd !== "start" && cmd !== "send") return 'commands: threads | rename <name>|coordinator "New name" | start --agent claude|codex --name <short-name> [--on <machine>] "task" | send <name> "message" | read <name> | note "text"';
+  if (cmd !== "start" && cmd !== "send") return 'commands: threads | done <name> | rename <name>|coordinator "New name" | start --agent claude|codex --name <short-name> [--on <machine>] "task" | send <name> "message" | read <name> | note "text"';
   if (p.paused) return `The project is paused (${p.paused}). Nothing was sent. Tell the user; they resume it in Quarterdeck.`;
   if (!limiterOf(p).hit()) { p.paused = `more than ${tripsMax(p)} round trips in an hour`; pjSave(); return `Limit reached: the project is now paused (${p.paused}). Tell the user.`; }
   if (cmd === "send") {
@@ -1662,12 +1673,12 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     const st = threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)); if (st === "gone") return `${t.name} is closed; start a new thread instead`;
     const r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text });
     if (r.stuck) return `NOT delivered to ${t.name}: the text stayed in its input box`;
-    t.state = "working"; pjSave(); return `sent to ${t.name}`;
+    const back = !!t.done; delete t.done; t.state = "working"; pjSave(); return `sent to ${t.name}${back ? " (it was marked finished and is open again)" : ""}`;
   }
   const name = threadName(flags.name || ""), task = rest.join(" ").trim(), agent = flags.agent === "codex" ? "codex" : "claude";
   if (!name || !task) return 'usage: start --agent claude|codex --name <short-name> "task"';
   if (find(name)) return `a thread named ${name} exists already — use: send ${name} "…"`;
-  if (p.threads.filter((t) => threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)) !== "gone").length >= p.maxThreads) return `limit reached: ${p.maxThreads} threads in this project. Give the work to an existing thread, or ask the user to close one.`;
+  if (p.threads.filter((t) => threadOpen(t, threadState(t, jobOfThread(t, snap), cxOfThread(t, snap)))).length >= p.maxThreads) return `limit reached: ${p.maxThreads} open threads in this project. Mark a thread whose task is finished with "done <name>", or give the work to an existing thread.`;
   const node = flags.on ? nodeByName(flags.on) : p.roots[0].node; if (node === null) return `unknown machine "${flags.on}". This project is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const root = p.roots.find((r) => r.node === node); if (!root) return `this project has no folder on ${nodeLabel(node)}. It is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const prompt = threadBrief(p, name, task); const t: Thread = { name, agent, node, at: Date.now(), state: "starting" }; let startedIn = "";
@@ -1732,9 +1743,14 @@ async function pjAct(b: any) {
     let r: any; try { r = await machine(t.node, "/api/land", { id: t.id }); } catch (e: any) { return json({ error: e?.message || String(e) }, 409); }
     if (r.ok) {
       t.landed = r.head || "merged"; pjLandCache.delete(`${p.id}/${t.name}`); pjSave(); console.log(`[project] ${p.name}: merged ${t.name} (${r.branch})`);
-      if (p.coordinator && !p.paused) machine("", "/api/send", { target: `job:${p.coordinator.id}`, text: `[from Quarterdeck] The user merged thread ${t.name}'s branch (${r.branch}, ${r.head}) into the project folder.` }).catch(() => {});
+      if (p.coordinator && !p.paused) machine("", "/api/send", { target: `job:${p.coordinator.id}`, text: `[from Quarterdeck] The user merged thread ${t.name}'s branch (${r.branch}, ${r.head}) into the project folder. If that thread's task is finished, mark it with: done ${t.name}` }).catch(() => {});
     }
     return json(r, r.ok ? 200 : 409);
+  }
+  if (b.op === "done" || b.op === "reopen") {                 // the user's own button on the project page
+    const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t) return json({ error: "no such thread" }, 404);
+    if (b.op === "done") t.done = Date.now(); else delete t.done;
+    pjSave(); console.log(`[project] ${p.name}: ${t.name} ${b.op === "done" ? "marked finished" : "open again"} by the user`); return json({ ok: true });
   }
   return json({ error: "bad op" }, 400);
 }
