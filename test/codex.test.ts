@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { codexAsks, codexEvents, codexMeta, codexState } from "../lib/codex";
+import { claimCodex, codexAsks, codexEvents, codexMeta, codexSaid, codexState } from "../lib/codex";
 
 const lines = readFileSync(join(import.meta.dir, "fixtures", "codex-rollout.jsonl"), "utf8").split("\n").filter(Boolean);
 const evs = lines.flatMap(codexEvents);
@@ -63,4 +63,29 @@ test("a terminal that waits at a question is recognised wherever the question st
   expect(codexAsks([...trust, ...Array(40 - trust.length).fill("")].join("\n") + "\n")).toBe(true);
   expect(codexAsks([...Array(36).fill("text"), "  Would you like to run the following command?", "", "› 1. Yes, proceed", "  2. No"].join("\n"))).toBe(true);
   expect(codexAsks([...Array(37).fill("text"), "› Ask Codex to do anything", "", "  gpt-6 high · ~/proj"].join("\n"))).toBe(false);
+});
+
+test("a terminal gets the record that begins with its own message, whatever order the records appear in", () => {
+  const start = (tmux: string, at: number, prompt: string, gone?: number) => ({ tmux, cwd: "/p", at, prompt, gone }), rec = (id: string, at: number, ...said: string[]) => ({ id, cwd: "/p", at, said });
+  const a = start("cx-a", 100, 'You are the worker thread "a".\nDo A.'), b = start("cx-b", 101, 'You are the worker thread "b".\nDo B.');
+  // two started together; the second one's record is written first
+  expect(claimCodex([a, b], [rec("rb", 900, b.prompt)])).toEqual([{ id: "rb", tmux: "cx-b" }]);
+  expect(claimCodex([a, b], [rec("rb", 900, b.prompt), rec("ra", 950, "# AGENTS.md instructions", a.prompt + "\n")])).toEqual([{ id: "ra", tmux: "cx-a" }, { id: "rb", tmux: "cx-b" }]);
+  expect(claimCodex([a], [rec("x", 900, "something else"), rec("y", 900)])).toEqual([]);          // a session of the user's own; a record without a message yet
+  expect(claimCodex([a], [rec("old", 50, a.prompt)])).toEqual([]);                               // older than the terminal
+  expect(claimCodex([a], [{ ...rec("ra", 900, a.prompt), cwd: "/q" }])).toEqual([]);
+  // what cannot be told apart is not guessed, also when one of the two terminals has been closed since
+  const c = start("cx-c", 100, "hello"), d = start("cx-d", 101, "hello");
+  expect(claimCodex([c, d], [rec("r1", 900, "hello")])).toEqual([]);
+  expect(claimCodex([{ ...c, gone: 1000 }, d], [rec("r1", 900, "hello")])).toEqual([]);
+  expect(claimCodex([{ ...c, gone: 500 }, d], [rec("r1", 900, "hello")])).toEqual([{ id: "r1", tmux: "cx-d" }]);   // closed before it was written
+  // started without a message: only a record that is nobody else's, and only when there is one such terminal
+  const e = start("cx-e", 100, ""), f = start("cx-f", 101, "");
+  expect(claimCodex([a, e], [rec("ra", 900, a.prompt), rec("re", 950, "typed later")])).toEqual([{ id: "ra", tmux: "cx-a" }, { id: "re", tmux: "cx-e" }]);
+  expect(claimCodex([e, f], [rec("re", 950, "typed later")])).toEqual([]);
+});
+test("the first messages of a record are read whole, without Codex's own notes", () => {
+  const long = "x ".repeat(5000) + "end", line = (role: string, text: string) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: [{ type: "input_text", text }] } });
+  expect(codexSaid([line("developer", "rules"), line("user", "<environment_context>…"), line("user", long), line("assistant", "ok"), '{"cut":"role":"user"'].join("\n"))).toEqual([long]);
+  expect(codexSaid(lines.join("\n")).length).toBeGreaterThan(0);
 });

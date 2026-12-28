@@ -226,8 +226,7 @@ async function checks(m: Made) {
       const t: any = await until("the new title in the listing", 30, async () => { const x = await thread("alpha"); return x?.title === title ? x : null; }); expect(t.name === "alpha", "the handle changed: " + t.name);
     }),
     codexThread(codex),
-    // Quarterdeck links a Codex record to its terminal by folder and order of appearance: two started at once can be mixed up.
-    (codex ? until("gamma's record", 60, async () => (await thread("gamma"))?.codexId).catch(() => {}) : Promise.resolve()).then(() => review(codex)),
+    review(codex),                                              // together with the thread above on purpose: two records in one folder must not be swapped
   ]);
   const counted = await step("the listing carries state, title and use for each thread", async () => {
     // The server counts tokens every five minutes; this is the same count, now.

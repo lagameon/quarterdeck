@@ -12,7 +12,7 @@ import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
-import { codexAsks, codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
+import { claimCodex, codexAsks, codexEvents, codexMeta, codexSaid, codexState, type CodexMeta, type CodexStart } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { mergeBranch } from "./lib/land";
 import { join, basename, dirname } from "node:path";
@@ -563,7 +563,7 @@ type CodexFile = { path: string; meta: CodexMeta; title?: string };
 const codexSeen = new Map<string, CodexFile | null>();                       // path → its first line (which never changes); null = not a session
 const codexById = new Map<string, CodexFile>();
 const codexTmux: Record<string, string> = confRead("codex_tmux.json", {});   // session id → the tmux session it runs in
-let codexPending: { tmux: string; cwd: string; at: number }[] = [];         // started from here, session id not known yet
+let codexPending: CodexStart[] = [];         // started from here, session id not known yet
 let codexScanAt = 0;
 function codexScan() {
   if (Date.now() - codexScanAt < 8000) return; codexScanAt = Date.now();
@@ -589,11 +589,17 @@ function codexTitle(cf: CodexFile): string {
 function listCodex(tmuxNames: string[]) {
   codexScan();
   const mine = [...codexById.values()].filter((c) => c.meta.mine);
-  // A session started from here: the first new session in that folder is the one running in that tmux session.
-  codexPending = codexPending.filter((p) => Date.now() - p.at < 15 * 60_000 && tmuxNames.includes(p.tmux));
-  for (const p of [...codexPending]) {
-    const c = mine.filter((x) => x.meta.cwd === p.cwd && Date.parse(x.meta.at) >= p.at - 5000 && !codexTmux[x.meta.id]).sort((a, b) => Date.parse(a.meta.at) - Date.parse(b.meta.at))[0];
-    if (c) { codexTmux[c.meta.id] = p.tmux; codexPending = codexPending.filter((x) => x !== p); confWrite("codex_tmux.json", codexTmux); }
+  // Sessions started from here get the record that begins with the message they were started with (claimCodex). One whose
+  // terminal was closed stays for a while as a rival: a record it may have left must not go to another.
+  codexPending = codexPending.filter((p) => Date.now() - p.at < 30 * 60_000);
+  for (const p of codexPending) if (!p.gone && !tmuxNames.includes(p.tmux)) p.gone = Date.now();
+  if (codexPending.some((p) => !p.gone)) {
+    const since = Math.min(...codexPending.map((p) => p.at));
+    const recs = mine.filter((c) => !codexTmux[c.meta.id] && Date.parse(c.meta.at) >= since && codexPending.some((p) => p.cwd === c.meta.cwd))
+      .map((c) => { let said: string[] = []; try { said = codexSaid(readHead(c.path, 2_000_000)); } catch {} return { id: c.meta.id, cwd: c.meta.cwd, at: Date.parse(c.meta.at), said }; });
+    const got = claimCodex(codexPending, recs);
+    for (const g of got) codexTmux[g.id] = g.tmux;
+    if (got.length) { codexPending = codexPending.filter((p) => !got.some((g) => g.tmux === p.tmux)); confWrite("codex_tmux.json", codexTmux); }
   }
   let dropped = false; for (const [id, name] of Object.entries(codexTmux)) if (!tmuxNames.includes(name)) { delete codexTmux[id]; dropped = true; }
   if (dropped) confWrite("codex_tmux.json", codexTmux);
@@ -690,9 +696,9 @@ async function actCodexStart(body: any) {
   if (body.noAsk) cmd.push("-a", "never");                                   // a project's thread that must not stop to ask: Codex's sandbox stays on, a refused command fails instead
   if (resume) cmd.push("resume", resume);
   if (prompt) cmd.push("--", prompt);                                         // "--": a message that starts with "-" is not an option
-  const r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
+  const at = Date.now(), r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
   if (r.code !== 0) { console.warn(`[codex] start failed: ${(r.err || r.out).trim().slice(0, 200)}`); return json({ error: (r.err || r.out || "tmux failed").trim().slice(0, 300) }, 500); }
-  if (resume) { codexTmux[resume] = name; confWrite("codex_tmux.json", codexTmux); } else codexPending.push({ tmux: name, cwd, at: Date.now() });
+  if (resume) { codexTmux[resume] = name; confWrite("codex_tmux.json", codexTmux); } else codexPending.push({ tmux: name, cwd, at, prompt });
   console.log(`[codex] ${resume ? "resume " + resume.slice(0, 8) : "new"} in tmux ${name}`);
   return json({ ok: true, tmux: name });
 }

@@ -21,6 +21,31 @@ export function codexMeta(head: string): CodexMeta | null {
     mine: originator !== "codex_exec" && !!source && str("thread_source") !== "subagent" };
 }
 
+// Which record belongs to which terminal? Codex does not say: the record is written by a background process that all
+// terminals share, so neither a process id nor an open file leads from one to the other, and folder and time fit every
+// session started there at that moment. What a terminal alone has is the message it was started with: it is the first
+// message in its record, word for word. (A project's thread is told its own name in it, so no two are the same.)
+// Nothing is guessed. A record that two terminals could have written — the same message twice, or two started without
+// one — is given to neither; the terminal can still be opened as a terminal.
+export type CodexStart = { tmux: string; cwd: string; at: number; prompt: string; gone?: number };   // at: before it was launched · gone: when its terminal was seen closed
+export type CodexRecord = { id: string; cwd: string; at: number; said: string[] };
+const words = (s: string) => s.replace(/\s+/g, " ").trim();
+/** The user's messages in the first part of a record, unshortened. */
+export function codexSaid(head: string): string[] {
+  const out: string[] = [];
+  for (const l of head.split("\n")) { if (!l.includes('"role":"user"')) continue; try { const p = JSON.parse(l).payload; if (p?.type === "message" && p.role === "user") for (const c of p.content || []) if (typeof c?.text === "string" && !c.text.startsWith("<environment_context>")) out.push(c.text); } catch {} }
+  return out;
+}
+export function claimCodex(starts: CodexStart[], records: CodexRecord[]): { id: string; tmux: string }[] {
+  const has = (r: CodexRecord, prompt: string) => r.said.some((x) => words(x) === words(prompt));
+  const could = (s: CodexStart, r: CodexRecord) => r.cwd === s.cwd && r.at >= s.at && r.at <= (s.gone ?? Infinity) &&
+    (words(s.prompt) ? has(r, s.prompt) : r.said.length > 0 && !starts.some((o) => words(o.prompt) && has(r, o.prompt)));
+  return starts.filter((s) => !s.gone).flatMap((s) => {
+    const mine = records.filter((r) => could(s, r));
+    return mine.length === 1 && !starts.some((o) => o !== s && could(o, mine[0])) ? [{ id: mine[0].id, tmux: s.tmux }] : [];
+  });
+}
+
 type Ev = { k: string; id: string; ts: string; [x: string]: unknown };
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…" : s);
 const textOf = (content: unknown) => (Array.isArray(content) ? content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("\n") : typeof content === "string" ? content : "");
