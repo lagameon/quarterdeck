@@ -121,3 +121,6 @@ export function coordinatorTone(p) {
 export function projectTone(p, stateOf = () => "") {
   const all = [coordinatorTone(p), ...p.threads.map((x) => threadTone(p, x, stateOf(x)))]; for (const k of ["needs", "problem", "work", "ready"]) { const m = all.find((y) => y?.tone === k); if (m) return m; } return null;
 }
+/** A thread's report in its coordinator's conversation. It tells of a moment that is over, so only a reviewer's "PROBLEMS" (as lib/reports.ts reads it)
+ *  colours the card; else a dot beside the words that are there anyway: green = it has stopped, amber = it asked, none = closed. */
+export const reportTone = (kind, text) => (/REVIEW of [^\s:：]+\s*[:：][\s*_]*PROBLEMS\b/.test(String(text || "").slice(0, 2000)) ? tone("problem", "review: problems", "✕") : kind === "stopped" ? tone("ready", "stopped (thread)", "") : kind === "asking" ? tone("asked", "asks you", "") : null);

@@ -2,7 +2,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, projectTone, reportOf, sessionTone, threadTone } from "../public/home.js";
+import { parseReview } from "../lib/reports";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -192,3 +193,7 @@ test("a coordinator, and a project as its most urgent part", () => {
   expect([of(merge), of(merge, run), of(merge, run, bad, REVIEW), of(merge, run, bad, REVIEW, ask), of(TH())]).toEqual(["ready", "work", "problem", "needs", undefined]); expect(projectTone(PJ({}, TH()), () => "failed")!.tone).toBe("problem");
 });
 test("every word of a sign has a Chinese entry", () => { const zh = readFileSync(join(import.meta.dir, "../public/i18n.js"), "utf8"); for (const w of ["needs you", "paused", "working", "finished", "failed", "error", "review: problems", "report not saved", "report not delivered", "Ready to merge"]) expect(zh).toContain(`"${w}": "`); });
+test("a report in the conversation: red only for a reviewer's PROBLEMS, read as the server reads it", () => {
+  const of = (k: string, t = "") => reportTone(k, t)?.tone; expect([of("stopped"), of("asking"), of("closed"), of("stopped", "REVIEW of m: OK"), of("stopped", "No PROBLEMS left.")]).toEqual(["ready", "asked", undefined, "ready", "ready"]);
+  for (const t of ["REVIEW of m: PROBLEMS\n1. x", "Done.\n**REVIEW of a-b: PROBLEMS**", "REVIEW of m：PROBLEMS", "REVIEW of m: **PROBLEMS**", "REVIEW of m: OK", "REVIEW of m: PROBLEMSX", "x".repeat(2100) + "REVIEW of m: PROBLEMS"]) expect([t.slice(0, 30), of("stopped", t) === "problem"]).toEqual([t.slice(0, 30), parseReview(t)?.verdict === "PROBLEMS"]);
+});

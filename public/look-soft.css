@@ -74,6 +74,12 @@
 [data-look="soft"] #dash :not(.mrow) + .mrow, [data-look="soft"] #dash .mrow:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
 [data-look="soft"] #dash .mrow:last-child { border-bottom-width: 1px; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
 
+/* ── a coordinator's conversation: no line at the left edge here either ── */
+[data-look="soft"] .ev.report { border: 1px solid var(--line); border-radius: 14px; padding: 8px 14px; }
+[data-look="soft"] .ev.report[data-tone="problem"] { background: #2b1518; border-color: #6e3237; }
+[data-look="soft"] .look-dot.asked { background: var(--warn); }
+[data-look="soft"] .ev.assistant p.needsyou { border: 1px solid #5a4a22; border-radius: 14px; background: #241f12; padding: 8px 14px; }
+
 /* ── the activity map: a day can be chosen ── */
 [data-look="soft"] #dash .actm-row[data-day] { cursor: pointer; border-radius: 5px; }
 [data-look="soft"] #dash .actm-row[data-day]:focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }

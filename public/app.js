@@ -6,7 +6,7 @@ import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
-import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, projectTone, reportOf, sessionTone, threadTone } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, projectTone, reportOf, reportTone, sessionTone, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -134,6 +134,10 @@ function sessionSign(s, codex) {
   if (!soft()) return null; const node = s.node || "";
   for (const p of data.projects || []) { if (!codex && p.coordinator?.id === s.id && (p.home || "") === node) return coordinatorTone(p); const x = p.threads.find((y) => (y.node || "") === node && (codex ? y.codexId === s.id : y.agent === "claude" && y.id === s.id)); if (x && x.state !== "done" && x.state !== "gone") return threadTone(p, x, codex ? "" : jobState(s)); }
   return sessionTone(codex ? cxState(s) : jobState(s), isHandled(s));
+}
+function signReport(div, kind, text) {
+  if (!soft()) return; const m = reportTone(kind, text), rh = div.querySelector(".rh"); rh.querySelectorAll(".look-dot, .look-chip").forEach((x) => x.remove()); delete div.dataset.tone; if (!m) return;
+  div.dataset.tone = m.tone; if (filled(m)) rh.querySelector(".rstate").insertAdjacentHTML("afterend", toneChip(m)); else rh.insertAdjacentHTML("afterbegin", toneDot(m));
 }
 const refreshPlugins = () => Promise.all(plug.refresh.map((f) => Promise.resolve().then(f).catch((e) => console.warn(e))));
 // Language: this device's own choice (the switch at the bottom of the dashboard), else the server's "lang" setting.
@@ -1884,7 +1888,7 @@ $("#bgStrip").addEventListener("click", (e) => {
 // What the conversation holds may be cut in the middle. Without an answer the card stays as the conversation has it.
 async function fillReport(div, p, n) {
   const at = `project=${encodeURIComponent(p.id)}&n=${n}`; let r; try { r = await api(`${nb(p.home)}/api/report?${at}`); } catch { return; }
-  const body = div.querySelector(".rbody"); if (!body || !r?.text) return;
+  const body = div.querySelector(".rbody"); if (!body || !r?.text) return; signReport(div, "stopped", r.text);
   const row = (k, label, v) => (v.length ? `<div class="rl ${k}"><b>${label}</b> ${v.length > 1 ? `<ol>${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : esc(v[0])}</div>` : "");
   const b = r.block, html = b ? row("res", t("Result:"), [b.result]) + row("needs", t("Needs you:"), b.needs) + row("open", t("Not verified:"), b.unverified) : "";
   if (html) { const el = document.createElement("div"); el.className = "rblock"; el.innerHTML = html; body.before(el); }
@@ -1969,7 +1973,7 @@ function addEvent(e) {
     div.className = `ev report ${r.kind}`;
     div.innerHTML = `<div class="rh"><span class="rarrow">↩</span>${x ? `<a class="rname" href="${threadHref(x)}">${esc(r.name)}</a>` : `<b class="rname">${esc(r.name)}</b>`}${agentTag(r.agent === "codex")}<span class="rstate">${t({ stopped: "stopped (thread)", asking: "asks you", closed: "closed" }[r.kind])}</span><span class="spacer"></span>${x ? `<button class="mini" data-peek>${t("Look inside")}</button>` : ""}</div>${r.body ? `<div class="rbody clamp">${md(r.body)}</div>` : ""}<div class="rpeek" hidden></div>`;
     div.querySelector(".rbody")?.addEventListener("click", (ev2) => { if (!ev2.target.closest("a, img, button")) ev2.currentTarget.classList.toggle("clamp"); });
-    if (r.n && r.kind === "stopped" && p) fillReport(div, p, r.n);
+    signReport(div, r.kind, r.body); if (r.n && r.kind === "stopped" && p) fillReport(div, p, r.n);
     const pk = div.querySelector("[data-peek]");
     if (pk) pk.onclick = () => {
       if (cur.tab === "pj") { peerSelect(r.name); return; }       // the thread is, or can be, right beside

@@ -373,6 +373,13 @@ def look(b):
     for x in (SW, SN): bad_ = x.evaluate(LOOK_TEXT, ":is(#side, #dash) :is([data-tone=needs], [data-tone=problem])"); ok(f"every text on an amber or red card is readable {bad_[:4] or ''}", not bad_)
     SW.emulate_media(reduced_motion="reduce"); ok("still, where the system asks for less motion", SW.evaluate("[...document.querySelectorAll('.look-dot, .pjcard-th i')].every(e => getComputedStyle(e).animationName === 'none')"))
     ok("the classic page has none of these signs", C0.locator("[data-tone], .look-dot, .look-mark, .look-word").count() == 0)
+    say = "[report from thread {} ({})] {}"; talk = F.COORD_CHAT + [F.ev("user", 990, 3, text=say.format("review-webhooks", "codex", "It has stopped. Its last message:\nREVIEW of webhooks: PROBLEMS\n1. The mark is lost on a restart.")), F.ev("user", 991, 2, text=say.format("tests", "codex", "It is waiting for the user")), F.ev("user", 992, 1, text=say.format("old-one", "claude", "Its session has been closed"))]
+    def talks(lk): x = at(1440, 900, "#/job/c0de0001", lk); x.st["chats"] = {"c0de0001": talk}; x.reload(); return x
+    TS, TC = talks("soft"), talks("classic"); pause(TC, 2000); edges = """[...document.querySelectorAll('#events .ev.report, #events p.needsyou')].map(e => { const c = getComputedStyle(e), d = e.querySelector('.look-dot'); return { need: e.matches('.needsyou'), w: ['Left', 'Top', 'Right', 'Bottom'].map(k => c[`border${k}Width`]), col: new Set(['Left', 'Top', 'Right', 'Bottom'].map(k => c[`border${k}Color`])).size, bg: c.backgroundColor, dot: d && getComputedStyle(d).backgroundColor, head: (e.querySelector('.rh') || e).innerText } })"""
+    es, cl = TS.evaluate(edges), TC.evaluate(edges); reps = [e for e in es if not e["need"]]
+    ok("a report card and a NEEDS YOU paragraph: the left border as thin as the others", len(reps) == 4 and len(es) > 4 and all(set(e["w"]) == {"1px"} and e["col"] == 1 for e in es)); ok("…NEEDS YOU on amber, a review with problems on red, with its words", all(e["bg"] == AMBER[0] for e in es if e["need"]) and reps[1]["bg"] == RED[0] and "review: problems" in reps[1]["head"])
+    ok("…other reports neutral: a green dot (stopped), an amber one (asked), none (closed)", [e["dot"] for e in reps] == ["rgb(79, 191, 127)", None, "rgb(229, 180, 90)", None] and all(e["bg"] == "rgb(23, 26, 33)" for e in (reps[0], reps[2], reps[3]))); ok("…readable", not TS.evaluate(LOOK_TEXT, "#events :is(.ev.report[data-tone=problem], .needsyou)"))
+    ok("…and in classic as before: the line, no sign", len(cl) == len(es) and all(e["w"][0] == "3px" and not e["dot"] for e in cl) and TC.locator("#events .look-chip, #events [data-tone]").count() == 0)
     ok("nothing is drawn in front of or behind a row", H.evaluate("[...document.querySelectorAll('#sideList .si')].every(e => ['::before', '::after'].every(p => getComputedStyle(e, p).content === 'none'))"))
     T = at(1180, 820, look_="soft"); pause(T, 1500); low = T.evaluate("[...document.querySelectorAll('#sideList .si, #sideList summary')].filter(e => e.offsetHeight).map(e => e.offsetHeight)"); ok(f"for a finger every row is at least 44 px: {min(low)}", len(low) > 20 and min(low) >= 44)
     fit = "(() => { const r = [...document.querySelectorAll('#sideList .si')].map(e => e.getBoundingClientRect()); return [Math.max(...r.map(x => x.height)), r.filter(x => x.bottom <= innerHeight).length, matchMedia('(hover: hover) and (pointer: fine)').matches] })()"
@@ -392,7 +399,7 @@ def look(b):
     row_(C0, 9).locator(".actm-cells").tap(); pause(C0, 100); ok("in the classic look a tap changes nothing", C0.locator(".actm-row.sel, [data-day], .actm-back").count() == 0 and "Top today" in sec(C0, 2))
     Zp = at(1440, 900, look_="soft"); Zp.st["api"]["/api/ui"] = {"lang": "zh"}; Zp.evaluate("localStorage.setItem('lang', 'zh')"); Zp.reload(); pause(Zp, 1200); row_(Zp, 9).locator(".actm-cells").tap(); pause(Zp, 100); ok("Chinese", "外观: 经典 · 柔和" in Zp.inner_text("#dashBody") and "回到今天" in sec(Zp, 0) and "当天最多" in sec(Zp, 2))
     W.evaluate("document.querySelector('[data-setlook=classic]').click()"); W.wait_for_load_state(); pause(W, 1500); ok("back to classic: as recorded again", W.evaluate(LOOK_READ, [LOOK_KEYS["home"].split(";"), LOOK_PROPS]) == was["home"])
-    return [*V.values(), *A.values(), T, Zp, C0, M1, M2, SW, SN, SZ]
+    return [*V.values(), *A.values(), T, Zp, C0, M1, M2, SW, SN, SZ, TS, TC]
 
 PARTS = {"dash": dash, "look": look, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
 def main():
