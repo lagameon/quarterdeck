@@ -14,6 +14,7 @@ import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, us
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { codexEvents, codexMeta, codexState, type CodexMeta } from "./lib/codex";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
+import { mergeBranch } from "./lib/land";
 import { join, basename, dirname } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
 import type { ServerWebSocket } from "bun";
@@ -1864,13 +1865,10 @@ async function landInfo(id: string) {
 async function actLand(b: any) {
   const info = await landInfo(String(b.id || "")); if (!info) return json({ error: "this session has no branch of its own to merge" }, 400);
   if (!info.ahead) return json({ ok: false, error: "nothing to merge: the folder already has this branch's commits", ...info }, 409);
-  const m = await run(["git", "-C", info.root, "merge", "--no-edit", info.branch], { timeoutMs: 60000 });
-  if (m.code !== 0) {                                           // conflicts or local changes in the way: leave the folder as it was
-    await run(["git", "-C", info.root, "merge", "--abort"], { timeoutMs: 15000 });
-    return json({ ok: false, error: `git could not merge ${info.branch}: ${(m.out + m.err).trim().split("\n").slice(0, 4).join(" · ").slice(0, 400)}`, ...info }, 409);
-  }
+  const m = await mergeBranch(run, info.root, info.branch);
+  if (!m.ok) return json({ ok: false, error: m.out, ...info }, 409);
   console.log(`[land] merged ${info.branch} into ${info.root}`);
-  return json({ ok: true, ...info, out: (m.out + m.err).trim().split("\n").slice(-2).join(" · ").slice(0, 300) });
+  return json({ ok: true, ...info, out: m.out.split("\n").slice(-2).join(" · ").slice(0, 300) });
 }
 
 // ───────────────────────────── server ─────────────────────────────
