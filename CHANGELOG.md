@@ -93,6 +93,8 @@ Changes since 0.4.0, up to 2026-12-28.
 
 ### Known limits
 
+- An answer to a menu is checked against the menu on the screen, not against the session's record: if the very same menu (same title, same options) is asked again in the seconds between showing and answering, the answer goes to that one.
+
 Of the reports a project's threads send to their coordinator:
 
 - When a report cannot be written to disk and the thread answers again before the disk recovers, only the later report is kept.

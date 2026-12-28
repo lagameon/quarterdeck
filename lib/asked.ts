@@ -31,5 +31,11 @@ export function askedElse(shown: Shown, now: { menu: Menu | null; act: number; t
   if (typeof shown.act !== "number" || !shown.act) return "";
   if (now.last && now.last.at > shown.act && (now.time ?? Date.now()) - now.last.at < JUST_MS && now.last.token !== (shown.token || "-")) return "moved";      // another answer or message has just gone in: the record does not show it yet
   if (!now.act || now.act === shown.act) return "";
-  return shown.menu || spokenSince(now.tail(), shown.act) ? "moved" : "";      // while a menu waits nothing is written: any growth means it is another one
+  // With a menu, the menu is the question: it is still on the screen, word for word (checked above), and nothing else has just been typed
+  // into the session (checked above). The record is no witness here — while a menu waits it still gets lines (the text the agent wrote just
+  // before asking, a queued message, a report that came in), and what the page knew of the record may be seconds old. Taking growth for
+  // "another question" refused the user's answers to a coordinator whenever a thread had reported meanwhile. What this leaves open: the same
+  // menu, same title and same options, asked again in the seconds between showing and answering — the answer then goes to that one.
+  if (shown.menu) return "";
+  return spokenSince(now.tail(), shown.act) ? "moved" : "";
 }

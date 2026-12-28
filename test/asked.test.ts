@@ -15,7 +15,14 @@ describe("the rule", () => {
   test("the same question: go ahead", () => { expect(askedElse(shown, now())).toBe(""); expect(askedElse({}, now({ act: 9 }))).toBe(""); });
   test("another menu, another order, or none", () => { for (const m of [menu("Blue", "Red"), menu("Red", "Blue", "Green"), null]) expect(askedElse(shown, now({ menu: m }))).toBe("menu"); });
   test("a menu where none was shown", () => expect(askedElse({ menu: "", act: 1000 }, now())).toBe("menu"));
-  test("the same menu once more: the record has grown", () => expect(askedElse(shown, now({ act: 1001 }))).toBe("moved"));
+  test("the same menu on the screen is the same question, however the record has grown meanwhile", () => {
+    const at = (tail: string) => askedElse(shown, now({ act: 5000, tail: () => tail }));
+    expect(at("")).toBe(""); expect(at(line("assistant", 4000))).toBe("");                                                    // the text the agent wrote just before it asked
+    expect(at(line("system", 4000) + "\n" + JSON.stringify({ type: "queue-operation", timestamp: new Date(4000).toISOString() }))).toBe("");
+    expect(at(JSON.stringify({ type: "user", timestamp: new Date(4000).toISOString(), message: { content: "[report from thread x (claude)] It has stopped." } }))).toBe("");   // a report that came in while the menu waited
+    expect(askedElse(shown, now({ act: 5000, menu: menu("Red", "Green") }))).toBe("menu");                                      // another menu is another question
+    expect(askedElse(shown, now({ act: 5000, last: { at: 1500, token: "t2" } }))).toBe("moved");                                // and so is one that something else was just typed into
+  });
   test("in words: a new message counts, a longer record does not", () => {
     const words = { menu: "", act: 1000 }, at = (tail: string) => askedElse(words, now({ menu: null, act: 5000, tail: () => tail }));
     expect(at(line("assistant", 900) + "\n" + line("system", 4000))).toBe(""); expect(at(line("user", 4000))).toBe("moved"); expect(at(line("assistant", 4000))).toBe("moved");
@@ -57,7 +64,7 @@ portTest("the server writes an answer only while its question stands; one answer
   // two presses of one answer pass; the same question answered from another device in between does not
   const b = await seen(); expect((await keys({ ...b, token: "A" }, "x")).status).toBe(200); expect((await keys({ ...b, token: "B" }, "y")).status).toBe(409); expect((await keys({ ...b, token: "A" }, "z")).status).toBe(200); await until(() => typed().length >= 2); expect(typed()).toBe("xz");
   // the same menu again, after the session has gone on
-  said(Date.now() + 1000); expect((await keys({ ...b, token: "A" }, "1")).status).toBe(409); const c = await seen(); expect((await keys({ ...c, token: "C" }, "2")).status).toBe(200); await until(() => typed().length >= 3); expect(typed()).toBe("xz2");
+  said(Date.now() + 1000); expect((await keys({ ...b, token: "A" }, "1")).status).toBe(200); const c = await seen(); expect((await keys({ ...c, token: "A" }, "2")).status).toBe(200); await until(() => typed().length >= 4); expect(typed()).toBe("xz12");   // the record grew, the menu on the screen is the same: still the same question
   // without saying what it is for, a key is a key
   expect((await post("/api/keys", { target, data: "q" })).status).toBe(200);
 }, 30_000);
