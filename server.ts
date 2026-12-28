@@ -2078,7 +2078,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       if (path === "/api/project") return pjAct(body);
       if (path === "/api/pj") {                              // scripts/qd, from a coordinator on this machine only
         if (auth.who !== "local") return json({ error: "only from this machine" }, 403);
-        try { return json({ text: await pjCommand(String(body.project || ""), Array.isArray(body.argv) ? body.argv.map(String).slice(0, 12) : []) }); } catch (e: any) { return json({ text: `error: ${e?.message || e}` }); }
+        try { return json({ text: await pjCommand(String(body.project || ""), Array.isArray(body.argv) ? body.argv.map(String) : []) }); } catch (e: any) { return json({ text: `error: ${e?.message || e}` }); }
       }
       if (path === "/api/keys") return actKeys(body);
       if (path === "/api/stop") return actStop(body);
