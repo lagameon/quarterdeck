@@ -41,7 +41,7 @@ Changes since 0.4.0, up to 2026-12-28.
 ### Projects
 
 - A project can have a coordinator: a Claude Code session that hands work to Claude Code and Codex threads on any of your machines, is told when they stop, and comes to you with a summary or a *NEEDS YOU:*.
-- A Claude thread works on a branch of its own; you see what it would merge and merge it with a button. A conflict leaves the folder as it was.
+- A Claude thread works on a branch of its own; you see what it would merge and merge it with a button. Conflicts are found before anything in the folder is touched, and the message names the files. While a merge, rebase or cherry-pick of your own is open there, or when the merge would replace a file of yours that is not in git (ignored files included), or when the folder is on no branch, the button refuses. "Merged" is reported only when the work is really in the folder's branch, whatever your git settings are. Quarterdeck never aborts a merge in your folder. Needs git 2.38 or newer on the machine that has the folder.
 - A project can be built around existing sessions, and can live on any machine.
 - Threads finish: a finished thread leaves the lists and no longer counts towards the limit; giving it work again brings it back. The project page lists threads by what they need from you.
 - A bar across the top switches between the coordinator and its threads. On wide screens the *Threads* view shows one thread beside the coordinator, with three widths and a fold; on a phone a swipe from the edge moves between them.
@@ -71,6 +71,12 @@ Changes since 0.4.0, up to 2026-12-28.
 - Closing a session works while its page is open.
 - For a session in an untrusted folder below a trusted one, the error names the folder where it can start.
 - The example config no longer contains an `allowedDevices` line that locked you out when copied.
+- The *minutes without a report* set while creating a project is kept; before, only a later change of the settings was.
+- A coordinator's message passed to `qd` without quotes arrives whole; words after the twelfth were dropped.
+- Chinese: the notification about a project paused for too many round trips is translated, and a stopped session reads 已停止 again.
+- After an update the page no longer mixes an old and a new version of its own files because one of them was not kept with the others.
+- A machine with an old copy of `scripts/qd` or `scripts/qd-notify` is noticed as running a different build.
+- An open project page with a working thread no longer downloads the whole session list at every refresh.
 
 ## 0.4.0 (2026-12-12)
 

@@ -586,7 +586,7 @@ function renderThreadBar() {
 }
 // ───────────── a project's coordinator: one conversation that hands work to threads (Claude Code and Codex, on any machine) ─────────────
 const pjRec = (p) => (data.projects || []).find((x) => (x.roots[0].node || "") === (p.node || "") && x.roots[0].cwd === p.cwd);
-const TSTATE = { starting: "starting", working: "working", idle: "stopped", asking: "asks you", gone: "closed", done: "task finished" };
+const TSTATE = { starting: "starting", working: "working", idle: "stopped (thread)", asking: "asks you", gone: "closed", done: "task finished" };
 const threadHref = (t) => (t.agent === "claude" ? hrefOf("job", t.id, t.node) : t.codexId ? hrefOf("cx", t.codexId, t.node) : hrefOf("tmux", t.tmux, t.node));
 // The first thing on the home page: every coordinated project in one glance — what its coordinator said last (or what
 // it needs from you), how many threads run, how many wait to be merged. A card opens the project.
@@ -977,7 +977,6 @@ function renderDash() {
     `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
     `<p class="langrow">${t("Language")}: ${LANGS.map(([k, n]) => k === getLang() ? `<b>${n}</b>` : `<a href="#" data-lang="${k}">${n}</a>`).join(" · ")}</p>`);
   const off = (fleet.nodes || []).filter((n) => !n.online).map((n) => `<div class="hint warn">⚠ ${t("{m} is offline", { m: `<b>${esc(n.label)}</b>` })}${n.lastOk ? t(" (last seen {t} ago)", { t: ago(n.lastOk) }) : ""}${t(": its sessions are shown as they were, and actions on them wait until it is back.")}${n.error ? `<br><small>${esc(n.error)}</small>` : ""}</div>`).join("") + (pj ? "" : machinesBlock());
-  const typed = $("#coordIn") ? { v: $("#coordIn").value, f: document.activeElement === $("#coordIn"), a: $("#coordIn").selectionStart } : null;
   const dt = $("#dashTop"); dt.hidden = wide(); dt.innerHTML = wide() ? "" : projHead + off + top;
   el.innerHTML = wide() ? projHead + off + hint + `<div class="cols"><div class="col">${top}</div><div class="col">${others}</div></div>` : others;
   $("#dash").scrollTop = y;
@@ -986,7 +985,6 @@ function renderDash() {
   $("#dash").querySelectorAll("[data-mark]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); setMark([{ key: b.dataset.mark, handled: b.dataset.h === "1" }]); }));
   $("#dash").querySelectorAll(".gopen").forEach((a) => a.addEventListener("click", (e) => e.stopPropagation()));
   if ($("#handleAll")) $("#handleAll").onclick = () => { const xs = [...rest, ...cx.filter((c) => cxState(c) === "done")].filter((x) => !isHandled(x)); if (confirm(t("Mark {n} finished sessions as handled?", { n: xs.length }))) setMark(xs.map((x) => ({ key: markKey(x), handled: true }))); };
-  if (typed && $("#coordIn")) { const ci = $("#coordIn"); ci.value = typed.v; if (typed.f) { ci.focus(); try { ci.setSelectionRange(typed.a, typed.a); } catch {} } }
   const rec = pj ? pjRec(pj) : null, pjOp = async (op, extra = {}) => { try { const r = await api(nb(rec.home) + "/api/project", { op, id: rec.id, ...extra }); await poll(); return r; } catch (e) { toast(e.message, 9000); return null; } };
   if ($("#pjCreate")) $("#pjCreate").onclick = () => openPjDlg(pj, null);
   if ($("#pjEdit")) $("#pjEdit").onclick = () => openPjDlg(pj, rec);
@@ -1013,11 +1011,6 @@ function renderDash() {
     if (!confirm(t("Merge the work of thread {n} into the project folder?", { n: b.dataset.land }))) return;
     b.disabled = true; const r = await pjOp("land", { thread: b.dataset.land }); if (r?.ok) toast(t("merged") + (r.out ? `: ${r.out}` : ""), 6000);
   }));
-  if ($("#coordForm")) $("#coordForm").onsubmit = async (e) => {
-    e.preventDefault(); const ci = $("#coordIn"), text = ci.value.trim(); if (!text || !rec?.coordinator) return;
-    try { const r = await api("/api/send", { target: `job:${rec.coordinator.id}`, text }); if (r.stuck) toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")); else { ci.value = ""; toast(t("sent")); } await poll(); } catch (err) { toast(err.message, 6000); }
-  };
-  if ($("#coordIn")) $("#coordIn").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && ((wide() && !e.shiftKey) || e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#coordForm").requestSubmit(); } };
   if ($("#projNew")) $("#projNew").onclick = () => { openNew(); if (pj.node && [...$("#newHost").options].some((o) => o.value === pj.node)) $("#newHost").value = pj.node; else if (!pj.node) $("#newHost").value = ""; fillNewHost(true); $("#newCwd").value = pj.cwd; renderProjects(); loadMemory(); };
   if ($("#projStop")) $("#projStop").onclick = async () => {
     const xs = [...working]; if (!confirm(t("Stop {n} sessions in this project? (The conversations are kept.)", { n: xs.length }))) return;
@@ -1515,7 +1508,7 @@ function addEvent(e) {
     // a thread's report to its coordinator: who, what happened, its last words; open the thread here or go to it
     const r = parseReport(e.text), p = pjOfCur(), x = p?.threads.find((y) => y.name === r.name);
     div.className = `ev report ${r.kind}`;
-    div.innerHTML = `<div class="rh"><span class="rarrow">↩</span>${x ? `<a class="rname" href="${threadHref(x)}">${esc(r.name)}</a>` : `<b class="rname">${esc(r.name)}</b>`}${agentTag(r.agent === "codex")}<span class="rstate">${t({ stopped: "stopped", asking: "asks you", closed: "closed" }[r.kind])}</span><span class="spacer"></span>${x ? `<button class="mini" data-peek>${t("Look inside")}</button>` : ""}</div>${r.body ? `<div class="rbody clamp">${md(r.body)}</div>` : ""}<div class="rpeek" hidden></div>`;
+    div.innerHTML = `<div class="rh"><span class="rarrow">↩</span>${x ? `<a class="rname" href="${threadHref(x)}">${esc(r.name)}</a>` : `<b class="rname">${esc(r.name)}</b>`}${agentTag(r.agent === "codex")}<span class="rstate">${t({ stopped: "stopped (thread)", asking: "asks you", closed: "closed" }[r.kind])}</span><span class="spacer"></span>${x ? `<button class="mini" data-peek>${t("Look inside")}</button>` : ""}</div>${r.body ? `<div class="rbody clamp">${md(r.body)}</div>` : ""}<div class="rpeek" hidden></div>`;
     div.querySelector(".rbody")?.addEventListener("click", (ev2) => { if (!ev2.target.closest("a")) ev2.currentTarget.classList.toggle("clamp"); });
     const pk = div.querySelector("[data-peek]");
     if (pk) pk.onclick = () => {
@@ -1988,7 +1981,7 @@ function teardown() {
   nav.max = NAV_STEP; nav.sig = ""; nav.items = []; if (nav.el) { nav.el.hidden = true; nav.tip.hidden = true; }
   peerClose(); if ($("#peer")) $("#peer").hidden = true;
   if (!cur) return;
-  cur.closing = true; clearInterval(cur.promptTimer); $("#promptCard").hidden = true; $("#promptCard").innerHTML = "";
+  cur.closing = true; $("#promptCard").hidden = true; $("#promptCard").innerHTML = "";
   cur.tailWs?.close(); cur.ptyWs?.close(); cur.ro?.disconnect(); cur.term?.dispose();
   liveStop(); cur = null; $("#events").innerHTML = ""; $("#xterm").innerHTML = ""; $("#changes").innerHTML = ""; delete $("#changes").dataset.loaded; $("#jump").hidden = true;
 }

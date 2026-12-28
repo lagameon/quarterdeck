@@ -8,7 +8,8 @@ import os from "node:os";
 // Bump when the API between hub and nodes changes; the hub flags nodes reporting a lower number (or none).
 export const PROTOCOL = 2;
 
-// Content hash of the code that is running: the same files give the same id on every machine, git or not.
+// Content hash of the code that is running: the same files give the same id on every machine, git or not. Of scripts/
+// only the two that run on every machine count; the rest is for development.
 export function buildId(root: string): string {
   const h = createHash("sha256");
   const add = (rel: string) => { try { h.update(rel + "\0"); h.update(readFileSync(join(root, rel))); h.update("\0"); } catch {} };
@@ -21,7 +22,7 @@ export function buildId(root: string): string {
     }
     return out;
   };
-  for (const f of ["server.ts", "menu.ts", "package.json", "bun.lock", ...list("lib"), ...list("public")]) add(f);
+  for (const f of ["server.ts", "menu.ts", "package.json", "bun.lock", "scripts/qd", "scripts/qd-notify", ...list("lib"), ...list("public")]) add(f);
   return h.digest("hex").slice(0, 12);
 }
 

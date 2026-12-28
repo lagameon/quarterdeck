@@ -33,7 +33,7 @@ Most remotes for coding agents wrap the agent in their own launcher and sync thr
 - **No app to install.** A web page you add to the Home Screen, with real push notifications.
 - **Several machines, one page.** A desktop, a laptop and a GPU box side by side, with disk, load, GPU, Claude Code version and login expiry for each.
 - **Several Claude accounts side by side**, each with its own login and sessions.
-- **Small enough to read.** About four thousand lines, no build step, and a [security model](#security-model) written down. Private features go in [plug-ins](#plug-ins), not forks.
+- **Small enough to read.** About six thousand lines, no build step, and a [security model](#security-model) written down. Private features go in [plug-ins](#plug-ins), not forks.
 
 What it is not: a replacement for Claude Code's own [Remote Control](https://code.claude.com/docs/en/remote-control) and [cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web) — if your work can run in the cloud, or one machine under Remote Control is enough, use those. Quarterdeck is for work that has to stay on your own machines: hardware on a desk, a GPU box, several machines and accounts on one page, every background session without connecting each one, and no vendor's or project's server holding the conversation. The full experience (buttons for questions, live typing, changes) is for Claude Code; Codex gets its conversation and a terminal, [other agents](#other-agents) the terminal and notifications. And it has no native app. A longer comparison is on the [project page](https://lagameon.github.io/quarterdeck/compare.html).
 
@@ -121,10 +121,10 @@ Browsers only allow Web Push on HTTPS. Tailscale can provide a certificate:
 | `lang` | `"en"` | Interface language: `"en"` or `"zh"` (Chinese). Also used for push texts. Each device can switch for itself at the bottom of the dashboard. Translations live in `public/i18n.js` (English text is the key; anything missing shows in English). |
 | `projectThreadModel` | — | Model of the Claude threads a [coordinator](#projects-with-a-coordinator) starts, reviewers included, e.g. `"haiku"`. Without it they use the account's default model. |
 | `plugins` | `[]` | Paths of optional plug-in modules, see [Plug-ins](#plug-ins). |
-| `dataDir` | `~/.local/share/quarterdeck` | Where the usage-stats cache is kept. |
+| `dataDir` | `~/.local/share/quarterdeck` | Where the usage-stats cache is kept, and files attached to a message when they cannot go into the project folder. |
 | `watchdogSeconds` | `45` | If the server's main thread is stuck this long, it exits so launchd / systemd starts a fresh one (`0` = off). |
 
-State lives in `~/.config/quarterdeck/` (push keys and subscriptions, mode 600) and `~/.local/share/quarterdeck/` (usage-stats cache).
+State lives in `~/.config/quarterdeck/` (push keys and subscriptions, mode 600) and `~/.local/share/quarterdeck/` (usage-stats cache, some attached files).
 
 ## Several accounts
 
@@ -161,10 +161,10 @@ Run Quarterdeck on every machine that runs Claude Code. Pick one, always-on mach
 - The hub forwards `/n/<id>/api/…` and `/n/<id>/ws/…` to that node — **only to nodes listed in its config** — and polls each node's session list every 3 s, so push notifications (sent by the hub only) cover every machine; their titles carry the machine name.
 - Each node still authorises the hub itself: the hub's request comes from the hub's own Tailscale address, so `tailscale whois` must resolve it to `owner`'s own, untagged device. Nothing else is shared between machines: no keys, no tokens.
 - A machine that is asleep or offline shows a banner; its sessions are listed as last seen, and actions on them fail until it is back. When it comes back, nothing that was already waiting is re-announced.
-- The overview's token statistics are the hub's own machine only.
+- The overview's token statistics add up all machines; one that does not answer is named as missing.
 - The dashboard shows one line per machine: free disk, load, memory (Linux), GPU (`nvidia-smi`), Claude Code version and login expiry. It warns when a node runs an older Quarterdeck than the hub expects, when disk space is low and when a Claude login is gone or expires within 7 days (the last two also as a daily push).
 
-**Updating a node:** `scripts/deploy-node.sh <ssh-host> [remote-dir] [port]` copies this checkout to the node (default `~/quarterdeck`), runs `bun install`, restarts its service (launchd `com.quarterdeck.server` or systemd `--user` unit `quarterdeck`; override with `QD_SERVICE`) and then asks the node which build it runs. It exits non-zero unless the node answers with the same build id as `bun server.ts --build-id` here.
+**Updating a node:** `scripts/deploy-node.sh <ssh-host> [remote-dir] [port]` copies this checkout to the node (default `~/quarterdeck`), runs `bun install`, restarts its service (launchd `com.quarterdeck.server` or systemd `--user` unit `quarterdeck`; override with `QD_SERVICE`) and then asks the node which build it runs. It exits non-zero unless the node answers with the same build id as `bun server.ts --build-id` here (a hash of the server, `lib/`, `public/`, `package.json`, `bun.lock` and the two scripts every machine runs, `scripts/qd` and `scripts/qd-notify`).
 
 Linux nodes: see `quarterdeck.service.example` (a systemd user service; run `loginctl enable-linger $USER` so it starts without a login). Keep its `KillMode=process`: with systemd's default, restarting or updating Quarterdeck also kills the Claude daemon it may have started, and with it every background session on that machine.
 
@@ -236,7 +236,7 @@ What Quarterdeck adds is the plumbing, not the judgement:
 - **`scripts/qd`** — the coordinator's only tool: `threads`, `start --agent claude|codex --name <n> [--on <machine>] "task"`, `send <n> "…"`, `read <n>`, `note "…"`, `rename <n>|coordinator "New name"` (what a session is called in your lists; rename a thread's session yourself and the project shows the new name too — the short name stays the coordinator's handle). It talks to the Quarterdeck on the same machine.
 - **Reports** — when a thread stops, its last message is sent into the coordinator's conversation. The coordinator sees reports, not every step.
 - **Who answers what** — a thread's menu or permission prompt goes to you as always. It comes to where you are: in any conversation of the project, the threads that wait at a question are listed above the message box with their choices as buttons, and the bar across the top puts them first with a flag. On a wide screen a tap on a thread's name in that bar shows it beside the coordinator, and a second tap folds it away. A question a thread writes as text goes to the coordinator, which answers the obvious ones and brings real decisions to you.
-- **Merging is your click.** A Claude Code thread works on a branch of its own; the project page shows what it would merge and a *Merge* button (`git merge` in the folder; on a conflict the folder is left as it was). A Codex thread writes straight into the folder.
+- **Merging is your click.** A Claude Code thread works on a branch of its own; the project page shows what it would merge and a *Merge* button (`git merge` in the folder, after a trial that touches nothing: on a conflict the folder stays as it was and you are told which files; needs git 2.38 or newer). A Codex thread writes straight into the folder.
 - **What it costs** — the project page shows the tokens the project and each thread used today and over seven days (cache reads not counted). A project can have a daily budget and, where the machine knows your account's quota (`"quotaUrl"`), a percentage at which it stops: over either it is paused and you are told; *Resume* holds for the rest of the day.
 - **A second look** — threads' unmerged work is compared file by file, and the page warns when two of them touch the same files. *Changes* opens a thread's diff under its row. *Review by Codex / Claude* (the coordinator: `review <name>`) starts a reviewer — the other agent, which did not write the work — that reads the diff against the thread's report, runs the tests in an exported copy, and reports `REVIEW of <name>: OK` or `PROBLEMS`.
 - **Long at work** — a working thread shows for how long, and "quiet for …" when its record has had nothing new for ten minutes. After 45 minutes without a report (a setting; 0 turns it off) the coordinator is told once per period, so that it can look.
