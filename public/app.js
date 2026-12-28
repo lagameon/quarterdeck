@@ -586,7 +586,7 @@ function renderThreadBar() {
 }
 // ───────────── a project's coordinator: one conversation that hands work to threads (Claude Code and Codex, on any machine) ─────────────
 const pjRec = (p) => (data.projects || []).find((x) => (x.roots[0].node || "") === (p.node || "") && x.roots[0].cwd === p.cwd);
-const TSTATE = { starting: "starting", working: "working", idle: "stopped", asking: "asks you", gone: "closed", done: "task finished" };
+const TSTATE = { starting: "starting", working: "working", idle: "stopped (thread)", asking: "asks you", gone: "closed", done: "task finished" };
 const threadHref = (t) => (t.agent === "claude" ? hrefOf("job", t.id, t.node) : t.codexId ? hrefOf("cx", t.codexId, t.node) : hrefOf("tmux", t.tmux, t.node));
 // The first thing on the home page: every coordinated project in one glance — what its coordinator said last (or what
 // it needs from you), how many threads run, how many wait to be merged. A card opens the project.
@@ -1515,7 +1515,7 @@ function addEvent(e) {
     // a thread's report to its coordinator: who, what happened, its last words; open the thread here or go to it
     const r = parseReport(e.text), p = pjOfCur(), x = p?.threads.find((y) => y.name === r.name);
     div.className = `ev report ${r.kind}`;
-    div.innerHTML = `<div class="rh"><span class="rarrow">↩</span>${x ? `<a class="rname" href="${threadHref(x)}">${esc(r.name)}</a>` : `<b class="rname">${esc(r.name)}</b>`}${agentTag(r.agent === "codex")}<span class="rstate">${t({ stopped: "stopped", asking: "asks you", closed: "closed" }[r.kind])}</span><span class="spacer"></span>${x ? `<button class="mini" data-peek>${t("Look inside")}</button>` : ""}</div>${r.body ? `<div class="rbody clamp">${md(r.body)}</div>` : ""}<div class="rpeek" hidden></div>`;
+    div.innerHTML = `<div class="rh"><span class="rarrow">↩</span>${x ? `<a class="rname" href="${threadHref(x)}">${esc(r.name)}</a>` : `<b class="rname">${esc(r.name)}</b>`}${agentTag(r.agent === "codex")}<span class="rstate">${t({ stopped: "stopped (thread)", asking: "asks you", closed: "closed" }[r.kind])}</span><span class="spacer"></span>${x ? `<button class="mini" data-peek>${t("Look inside")}</button>` : ""}</div>${r.body ? `<div class="rbody clamp">${md(r.body)}</div>` : ""}<div class="rpeek" hidden></div>`;
     div.querySelector(".rbody")?.addEventListener("click", (ev2) => { if (!ev2.target.closest("a")) ev2.currentTarget.classList.toggle("clamp"); });
     const pk = div.querySelector("[data-peek]");
     if (pk) pk.onclick = () => {
