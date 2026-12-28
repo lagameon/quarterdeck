@@ -55,12 +55,13 @@ function toast(msg, ms = 2500, opts = {}) {
 // GET answers are remembered with the server's ETag: when nothing changed the server sends an empty 304 and the last
 // copy is reused — on a slow link the polls then cost almost nothing.
 const apiCache = new Map(); // path → { etag, data }
-async function api(path, body) {
+// `opts.keepalive`: the request goes on although the page is being closed (up to 64 kB).
+async function api(path, body, opts = {}) {
   const hit = body ? null : apiCache.get(path);
-  const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : hit ? { headers: { "if-none-match": hit.etag } } : {});
+  const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), ...opts } : hit ? { headers: { "if-none-match": hit.etag } } : {});
   if (r.status === 304 && hit) return hit.data;
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || d.out || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(d.error || d.out || r.statusText), { changed: !!d.changed });
   const etag = body ? null : r.headers.get("etag");
   if (etag) { if (apiCache.size > 60) apiCache.clear(); apiCache.set(path, { etag, data: d }); }
   return d;
@@ -530,12 +531,17 @@ function threadBarTap(name) {
 // choices as buttons. A plain choice is answered right there; anything richer (several answers, steps, typing) opens the thread.
 const tAsk = { menus: new Map(), busy: false, sent: new Map() };
 const simpleMenu = (m) => !!m && !m.multiSelect && !m.hasTabs && Array.isArray(m.options) && m.options.length > 0 && m.options.every((o) => o.checked === null || o.checked === undefined);
+// What an answer is for, sent with it: the server compares it with the session's screen and record at the moment it writes, and
+// refuses (`changed`) if something else is asked by then. A machine with an older Quarterdeck does not compare (`checksShown`).
+const shownAs = (menu, act, token, input = menu?.input) => ({ menu: menuSig(menu, input ?? null), input: input ?? null, ...(act ? { act } : {}), token });
+const checksShown = (node) => ((node ? nodeOf(node)?.data?.machine : data.machine)?.quarterdeck?.protocol || 0) >= 3;
+const newToken = () => Math.random().toString(36).slice(2, 12);
 // Presses an option's number, but only if the session still shows the question the user saw: the whole menu, and nothing written
 // to its record since (two questions can read the same). `was`: { menu, act } as drawn. onSend runs just before.
 async function answerMenu(node, id, was, n, onSend) {
   const [now, job] = await Promise.all([api(nb(node) + "/api/prompt", { target: `job:${id}` }).then((d) => d.menu), api(nb(node) + "/api/sessions").then((d) => d.jobs.find((j) => j.id === id))]);
   if (!was || !job || !simpleMenu(now) || menuSig(now) !== menuSig(was.menu) || activity(job) !== was.act) return { changed: true, menu: now || null };
-  onSend(); await api(nb(node) + "/api/keys", { target: `job:${id}`, data: String(n) }); return { changed: false };
+  onSend(); try { await api(nb(node) + "/api/keys", { target: `job:${id}`, data: String(n), shown: shownAs(was.menu, was.act, newToken()) }); } catch (e) { if (e.changed) return { changed: true, menu: null }; throw e; } return { changed: false };
 }
 async function threadAsksTick() {
   const el = $("#threadAsks"); if (!el) return;
@@ -1079,13 +1085,13 @@ function wireCards(root) {
 // ───────────── the one list, and beside it whatever is selected ─────────────
 // Left: every session and project in exactly one row (home.js decides which group). Right on a wide screen, or in a
 // sheet from the bottom on a phone: the selected row, with what can be done about it. In a conversation the list stays.
-const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), open: new Set(), later: false, shown: null, undo: null, undoTimer: 0, asking: false };
+const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), going: new Set(), doubt: new Set(), open: new Set(), later: false, shown: null, undo: null, undoTimer: 0, asking: false };
 const byPj = () => store.get("listBy") === "project";
 const snoozeOf = (s) => (s ? data.marks?.later?.[markKey(s)] : null);
-function aside(key, about, s) {
+function aside(key, about, s, asks) {
   if (hn.held.has(key) || hn.sent.get(key) > Date.now() - 20_000) return "sent";       // just answered: gone at once, back if it still waits
-  const z = about === null ? null : snoozeOf(s); if (z && z.until > Date.now() && z.about === String(about).slice(0, 300)) return "later";   // a new question comes back at once
-  return s && isHandled(s) ? "handled" : "";
+  const z = about === null ? null : snoozeOf(s); if (z && z.until > Date.now() && z.about === String(about).slice(0, 300)) return z.done ? "handled" : "later";   // a new question comes back at once
+  return !asks && s && isHandled(s) ? "handled" : "";      // "handled" at some time says nothing about a question: it may have come a moment before
 }
 const listNow = (out = aside) => listRows(data, { jobs: listedJobs(), jobState, cxState, cxTmux, cxLinked, tmuxNeeds, needsText, outText, aside: out });
 const rowOf = (key, g = listNow()) => flat(g).find((r) => r.key === key);
@@ -1093,6 +1099,7 @@ const convHref = (r) => (r.who === "session" ? hrefOf("job", r.id, r.node) : r.w
 const pressable = (r) => (r.who === "session" || r.who === "coordinator" || (r.who === "thread" && r.x.agent === "claude")) && !!r.id;   // its questions can be answered from here
 const markable = (r) => (r.job ? r.job : r.cx);
 const inWords = (r) => (r.who === "coordinator" && !r.menuOnly) || !!r.asks?.length;      // asked in a message or a report, not by a menu on the screen
+const YEAR = 365 * 86400_000;
 const canHandle = (r) => r.kind !== "work" && r.kind !== "paused" && !!markable(r) && !(r.who === "coordinator" && r.kind === "rest");
 const canLater = (r) => hot(r) && !!markable(r) && r.about !== null;
 const hot = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
@@ -1150,17 +1157,42 @@ function showUndo(text, back) {
 }
 const hideUndo = () => { clearTimeout(hn.undoTimer); hn.undo = null; $("#undoBar").hidden = true; };
 function undo() { const f = hn.undo; hideUndo(); f?.(); }
-function hold(r, label, run, back) {
-  flushHeld();
-  const send = async () => { if (!hn.held.has(r.key)) return; clearTimeout(timer); hn.sent.set(r.key, Date.now()); hn.held.delete(r.key); try { if ((await run()) === false) hn.sent.delete(r.key); } catch (e) { hn.sent.delete(r.key); toast(`${rowTitle(r)}: ${e.message}`, 8000); } poll(); };
-  const timer = setTimeout(send, HOLD); hn.held.set(r.key, send);
-  showUndo(label, () => { clearTimeout(timer); hn.held.delete(r.key); back?.(); select(r.key); }); goNext(r.key);
+// One answer on its way. `path`, `body`: the request; `was`: what it answers ({ row, menu }); `refused(why, menu)`: it was not sent.
+// Normally the page compares first (askedNow) and the server again as it writes. When the page is about to go there is no time to
+// compare here: the one request goes out at once, marked to outlive the page, and the server alone compares. Where the
+// server cannot (an older one), or the text is too long for such a request, nothing is held in the first place.
+function hold(r, label, { path, body, was, done, refused, back }) {
+  flushHeld(); const e = { step: "held" }; let timer = 0;
+  const go = async (leaving) => {
+    if (e.step !== "held" && !(leaving && e.step === "checking")) return;      // on its way already
+    clearTimeout(timer); hn.sent.set(r.key, Date.now()); hn.held.delete(r.key); hn.going.add(go);
+    try {
+      if (!leaving) { e.step = "checking"; const now = await askedNow(was); if (e.step !== "checking") return; if (now.changed) return refused(CHANGED(), now.menu); }
+      e.step = "sent"; const res = await api(path, body, { keepalive: true });
+      if (res.stuck) return refused(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"), null); done();
+    } catch (err) { if (e.step !== "sent" || !leaving || document.visibilityState === "visible" || err.changed) refused(err.changed ? CHANGED() : err.message); }
+    finally { if (e.step === "sent" || !leaving) { hn.going.delete(go); poll(); } }
+  };
+  hn.held.set(r.key, go); goNext(r.key);
+  if (!checksShown(r.node) || JSON.stringify(body).length > 50_000) { go(); return; }
+  timer = setTimeout(go, HOLD); showUndo(label, () => { clearTimeout(timer); e.step = "undone"; hn.held.delete(r.key); back?.(); select(r.key); });
 }
 // Going on to something else is the end of the time to think again: what is held goes out now, and Undo goes with it.
-function flushHeld() { if (!hn.held.size) return; hideUndo(); for (const f of [...hn.held.values()]) f(); }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushHeld(); });
-addEventListener("pagehide", flushHeld); addEventListener("hashchange", flushHeld);
-const handle = (r) => { flushHeld(); const s = markable(r); if (!s || !canHandle(r)) return; (data.marks ||= {}).handled = { ...data.marks.handled, [markKey(s)]: Date.now() + 5000 }; setMark([{ key: markKey(s), handled: true }]); showUndo(t("Handled"), async () => { await setMark([{ key: markKey(s), handled: false }]); select(r.key); }); goNext(r.key); };
+function flushHeld(leaving = false) { if (hn.held.size) hideUndo(); for (const f of [...hn.held.values(), ...(leaving ? hn.going : [])]) f(leaving); }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushHeld(true); });
+addEventListener("pagehide", () => flushHeld(true)); addEventListener("hashchange", () => flushHeld());
+// "Handled" is for what the row shows. A question or a piece of work: this one and no other (a mark with `about`), so that one
+// which came a moment before the key was pressed is not swept along. A session at rest: only if it has not gone on since.
+function handle(r) {
+  flushHeld(); const s = markable(r); if (!s || !canHandle(r)) return; const key = markKey(s); let off = false; data.marks ||= {};
+  if (hot(r)) {
+    const mark = { until: Date.now() + YEAR, about: String(r.about ?? "").slice(0, 300), done: true }; data.marks.later = { ...data.marks.later, [key]: mark }; setMark([{ key, later: mark }]);
+    showUndo(t("Handled"), async () => { await setMark([{ key, later: null }]); select(r.key); }); return goNext(r.key);
+  }
+  data.marks.handled = { ...data.marks.handled, [key]: Date.now() + 5000 };
+  showUndo(t("Handled"), async () => { off = true; await setMark([{ key, handled: false }]); select(r.key); }); goNext(r.key);
+  freshRow(r).then((now) => { if (off) return; if (now && now.id === r.id && now.kind === r.kind && activity(markable(now)) === activity(s)) return setMark([{ key, handled: true }]); delete data.marks.handled?.[key]; hideUndo(); bringBack(r, t("It has gone on since — not marked")); }).catch((e) => { toast(e.message); poll(); });
+}
 const later = (r, until) => { if (!canLater(r)) return; flushHeld(); const key = markKey(markable(r)), about = String(r.about || "").slice(0, 300); (data.marks ||= {}).later = { ...data.marks.later, [key]: { until, about } }; setMark([{ key, later: { until, about } }]); showUndo(t("Back at {t}", { t: clock(until) }), async () => { await setMark([{ key, later: null }]); select(r.key); }); goNext(r.key); };
 // Before an answer goes out, the question it was given to is compared with what is asked now — all of it. `was` is what was
 // on the screen when the answer was given: { row, menu }. Returns "" or why it must not be sent, with the menu that is there.
@@ -1190,22 +1222,24 @@ function bringBack(r, why, menu) {
 }
 const CHANGED = () => t("The question changed, your answer was not sent — look again");
 function pick(r, n) {
-  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return; const was = { row: r, menu: m };
-  hold(r, `${t("Answered")}: ${o.label}`, async () => {
-    const now = await askedNow(was); if (now.changed) return bringBack(r, CHANGED(), now.menu);
-    await api(nb(r.node) + "/api/keys", { target: `job:${r.id}`, data: String(n) }); hn.menus.delete(r.key);
-  });
+  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
+  hold(r, `${t("Answered")}: ${o.label}`, { was: { row: r, menu: m }, path: nb(r.node) + "/api/keys", body: { target: `job:${r.id}`, data: String(n), shown: shownAs(m, activity(r.job), newToken()) },
+    done: () => hn.menus.delete(r.key), refused: (why, menu) => bringBack(r, why, menu) });
 }
 function reply(r, text) {
-  hn.drafts.delete(r.key);
-  hold(r, t("Reply sent"), async () => {
-    const back = (why, menu) => { hn.drafts.set(r.key, text); return bringBack(r, why, menu); };
-    try {
-      const now = await askedNow({ row: r }); if (now.changed) return back(CHANGED(), now.menu);
-      if ((await api(nb(r.node) + "/api/send", { target: `job:${r.id}`, text })).stuck) return back(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎"), null);
-    } catch (e) { return back(e.message); }
-  }, () => hn.drafts.set(r.key, text));
+  hn.drafts.delete(r.key); hn.doubt.delete(r.key); onItsWay(r.key, text); const keep = () => { onItsWay(r.key, null); hn.drafts.set(r.key, text); };
+  hold(r, t("Reply sent"), { was: { row: r }, path: nb(r.node) + "/api/send", body: { target: `job:${r.id}`, text, shown: r.kind === "ask" ? shownAs(null, activity(r.job), newToken()) : { menu: "" } },
+    done: () => onItsWay(r.key, null), refused: (why, menu) => { keep(); bringBack(r, why, menu); }, back: keep });
 }
+// A reply is kept on the device until it is known to have arrived. If the page was closed (or killed) before that, the text is
+// there again at the next start, with the remark that it may have arrived.
+function onItsWay(key, text) { let m = {}; try { m = JSON.parse(store.get("onItsWay") || "{}"); } catch {} if (text) m[key] = { text, at: Date.now() }; else delete m[key]; store.set("onItsWay", JSON.stringify(m)); }
+function lostReplies() {      // younger ones may still be on their way, from another tab: looked at again later
+  let m = {}; try { m = JSON.parse(store.get("onItsWay") || "{}"); } catch {}
+  for (const [k, v] of Object.entries(m)) { if (Date.now() - v.at < 10_000) setTimeout(lostReplies, 10_500 - (Date.now() - v.at)); else if (!hn.held.has(k) && !hn.drafts.get(k) && !hn.doubt.has(k)) { hn.drafts.set(k, v.text); hn.doubt.add(k); if (hn.sel === k) { $("#paneTop")._html = $("#sheetBody")._html = ""; renderPane(); } } }
+}
+lostReplies();
+const doubtNote = (r) => (hn.doubt.has(r.key) ? `<div class="dnote">${t("The page was closed while this was being sent. See whether it has arrived before you send it again.")}</div>` : "");
 // ── What the selected row shows ──
 // The menu on its screen (asking for it opens a terminal client on the server: only ever for the one row that is selected)
 // and its last message, read once from the conversation's stream.
@@ -1240,7 +1274,7 @@ function paneHtml(r) {
     main = r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq">${esc(r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
     if (simpleMenu(m)) main += `<div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
     // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
-    else if (pressable(r) && !r.menuOnly && (inWords(r) || (m === null && r.job?.phase !== "waiting"))) main += replyBox();
+    else if (pressable(r) && !r.menuOnly && (inWords(r) || (m === null && r.job?.phase !== "waiting"))) main += doubtNote(r) + replyBox();
     else if (m !== undefined || !pressable(r)) main += `<div class="dnote">${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
     main += unverified(r) + lastHtml(r, q); if (x?.land?.ahead > 0) acts.push(mergeButton(p, x, true), diffButton(x));
   } else if (r.kind === "paused") {
@@ -1263,7 +1297,7 @@ function paneHtml(r) {
 const unverified = (r) => { const u = (r.x && reportOf(r.x)?.unverified) || []; return u.length ? `<div class="dnote"><b>${t("Not verified")}:</b> ${esc(u.join(" · "))}</div>` : ""; };
 const replyBox = () => `<form class="dreply"><textarea rows="2" enterkeyhint="send" placeholder="${t("Reply…")}"></textarea><button class="primary">${t("Send")}</button></form>`;
 // A reply that was held back, to a session that no longer asks: the text must not vanish with the question.
-const unsent = (r) => (r.kind !== "ask" && pressable(r) && hn.drafts.get(r.key)?.trim() ? `<div class="dnote">${t("It no longer asks. Your reply was not sent:")}</div>${replyBox()}` : "");
+const unsent = (r) => (r.kind !== "ask" && pressable(r) && hn.drafts.get(r.key)?.trim() ? `${doubtNote(r) || `<div class="dnote">${t("It no longer asks. Your reply was not sent:")}</div>`}${replyBox()}` : "");
 // Nothing selected: one calm line, and each project's latest word.
 function calmHtml(g) {
   const n = g.needs.length, m = g.review.length;
@@ -1393,6 +1427,7 @@ function go() {
   else if (r.view === "shell") cur = { kind: "shell", node: r.node, id: "quarterdeck", target: "shell:", title: "shell (tmux quarterdeck)" };
   else if (r.view === "here") cur = { kind: "here", node: r.node, id: r.id, target: `here:${r.id}`, title: `claude in ${r.id.slice(r.id.indexOf(":") + 1).split("/").pop()}` };
   else { location.hash = ""; return; }
+  cur.href = location.hash;
   $("#subtitle").textContent = (multiHost() ? `[${hostLabel(cur.node)}] ` : "") + cur.title;
   const has = { chat: !!cur.sessionId, term: !!cur.target, split: !!(cur.sessionId && cur.target), changes: !!cur.sessionId && !cur.codex };
   // a coordinator on a wide screen: its conversation with one of its threads beside it
@@ -1402,6 +1437,7 @@ function go() {
   refreshMeta(); renderKeys(); renderSide();
   $("#input").placeholder = t(cur.kind === "codex" && !cur.target ? "Message → resumes this Codex session in a terminal…" : cur.kind === "transcript" ? "Message → resumes this session in the background…" : wide() ? "Message…  (Enter send · Shift+Enter newline)" : "Message…");
   syncSend();
+  restoreKept();
   const saved = store.get(`tab:${cur.kind}:${wide() ? "w" : "n"}`);
   const savedPj = has.pj ? store.get("tab:coord") : null;
   const want = wantTab; wantTab = "";                           // a link that asked for a particular view (e.g. "Changes" on the project page)
@@ -1448,13 +1484,13 @@ function refreshMeta() {
     if (!c?.tmux && cur.target) { go(); return; }                // …or that terminal has closed
     const html = `<b class="meta-name">${esc(cur.title)}</b><span class="chip agent codex">Codex</span>${c?.state === "working" ? `<span class="chip working">${t("running")}</span>` : ""}${hostChip(cur.node)}${c ? `<a class="chip proj" href="${projHref(c.cwd, c.node)}" title="${t("Open this project")}">${esc(projName(c.cwd))}</a>` : ""}<span class="meta-detail">${esc(short(c?.cwd || ""))}</span><span class="spacer"></span>${c ? `<button id="pinBtn" class="icon${isPinned(c) ? " on" : ""}" title="${t(isPinned(c) ? "Unpin" : "Pin to the top of the lists")}">📌</button>` : ""}${cur.target ? "" : `<button id="cxResume" class="primary">${t("Open in a terminal")}</button>`}`;
     if (m._sig === html) return; m._sig = html; m.innerHTML = html;
-    if ($("#cxResume")) $("#cxResume").onclick = () => codexResume("");
+    if ($("#cxResume")) $("#cxResume").onclick = () => codexResume(cur, "").catch((e) => toast(e.message, 6000));
     if ($("#pinBtn")) $("#pinBtn").onclick = () => setMark([{ key: markKey(c), pinned: !isPinned(c) }]);
   } else if (cur.kind === "transcript") {
     m._sig = "";
     const tr = data.transcripts.find((x) => x.sessionId === cur.id && (x.node || "") === (cur.node || ""));
     m.innerHTML = `<b class="meta-name">${esc(cur.title)}</b><span class="chip">${t("interactive transcript")}</span><span>${esc(short(tr?.cwd))}</span><span class="spacer"></span>${hostChip(cur.node)}${multiAccount(cur.node) ? `<select id="resumeProfile" title="${t("Account that resumes this conversation")}">${acctOptions(cur.resumeProfile || "default", cur.node)}</select>` : ""}<button id="resumeBtn">${t("Resume in background")}</button>`;
-    $("#resumeBtn").onclick = () => resume("");
+    $("#resumeBtn").onclick = () => confirm(RESUME_ASK()) && resume(cur, "", $("#resumeProfile")?.value || "default").catch((e) => toast(e.message, 6000));
     if ($("#resumeProfile")) $("#resumeProfile").onchange = (e) => { cur.resumeProfile = e.target.value; };
   } else {
     if (cur.kind === "tmux") { const c = (data.codex || []).find((x) => x.tmux === cur.id && (x.node || "") === (cur.node || "")); if (c) { location.replace(hrefOf("cx", c.id, c.node)); return; } }
@@ -2041,12 +2077,12 @@ function renderAttach() {
   el.querySelectorAll("[data-ax]").forEach((b) => (b.onclick = () => { attach.files.splice(+b.dataset.ax, 1); renderAttach(); }));
   syncSend();
 }
-async function uploadAttachments() {
-  const where = cur.kind === "transcript" ? `session=${encodeURIComponent(cur.id)}` : `target=${encodeURIComponent(cur.target)}`;
+async function uploadAttachments(ctx, files) {
+  const where = ctx.kind === "transcript" ? `session=${encodeURIComponent(ctx.id)}` : `target=${encodeURIComponent(ctx.target)}`;
   const paths = []; let asked = false;
-  for (let i = 0; i < attach.files.length; i++) {
-    const f = attach.files[i]; $("#send").textContent = `${i + 1}/${attach.files.length}…`;
-    const r = await fetch(`${nb(cur.node)}/api/upload?${where}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: f });
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i]; if (ctx === cur) $("#send").textContent = `${i + 1}/${files.length}…`;
+    const r = await fetch(`${nb(ctx.node)}/api/upload?${where}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: f });
     const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || r.statusText);
     paths.push(d.path); if (!d.inProject) asked = true;
   }
@@ -2064,46 +2100,57 @@ input.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return; // IME candidate selection
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (wide() && !e.shiftKey))) { e.preventDefault(); $("#composer").requestSubmit(); }
 });
+// A message is for the conversation it was written in, however long its files take and whatever is open by then. One that could not
+// be sent after the user had left waits, with its files, in that conversation's box.
+const RESUME_ASK = () => t("Resume this conversation as a background session? (If it is still open in a terminal, Claude starts a copy.)");
+const kept = new Map(); const ctxKey = (c) => `${c.kind}|${c.node || ""}|${c.id}`;
+function restoreKept() { const k = cur && kept.get(ctxKey(cur)); if (!k || cur.sending || input.value.trim() || attach.files.length) return; kept.delete(ctxKey(cur)); input.value = k.text; attach.files = k.files; renderAttach(); }
 $("#composer").onsubmit = async (e) => {
-  e.preventDefault();
-  let text = input.value; if (!text.trim() && !attach.files.length) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
-  const btn = $("#send"); btn.disabled = true; const label = btn.textContent; let pend = null;
+  e.preventDefault(); const ctx = cur, typed = input.value, files = [...attach.files], here = () => ctx === cur;
+  let text = typed; if (!ctx || (!text.trim() && !files.length)) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
+  if (ctx.sending) return; ctx.sending = true;
+  const btn = $("#send"); btn.disabled = true; const label = t("Send"); let pend = null;
   try {
-    if (attach.files.length) {
-      const paths = await uploadAttachments();
+    if (ctx.kind === "transcript" && !confirm(RESUME_ASK())) return;
+    const profile = $("#resumeProfile")?.value || "default";
+    if (files.length) {
+      const target = ctx.target, before = target && (await api(nb(ctx.node) + "/api/prompt", { target })).menu;
+      const paths = await uploadAttachments(ctx, files);
       text = `${text.trim()}${text.trim() ? "\n\n" : ""}${paths.length > 1 ? "Attached files:" : "Attached file:"}\n${paths.join("\n")}`;
-      attach.files = []; renderAttach();
+      // the files took their time: a question that has come up meanwhile would take the text for an answer
+      if (target) { const now = (await api(nb(ctx.node) + "/api/prompt", { target })).menu; if (now && menuSig(now) !== menuSig(before)) throw new Error(t("not sent: it has started to ask something")); }
     }
-    if (cur.kind === "transcript") await resume(text);
-    else if (cur.kind === "codex" && !cur.target) await codexResume(text);
+    if (ctx.kind === "transcript") await resume(ctx, text, profile);
+    else if (ctx.kind === "codex" && !ctx.target) await codexResume(ctx, text);
     else {   // always through the server: it checks that the Enter after the paste was taken, and repeats it if not
       // The "sending…" bubble goes up BEFORE the call: the server answers only after it has checked the terminal
       // (0.7 s and more), and by then the transcript has often delivered the message already — a bubble added
       // afterwards found nothing left to be confirmed by and stayed next to the real one.
-      const ctx = cur, bubble = (cur.kind === "job" || cur.kind === "codex") && !$("#chat").hidden && text.trim();
-      if (bubble) { pend = addPending(text); cur.workSince = cur.awaitingSince = Date.now(); cur.sawBusy = false; renderActivity(); }
-      const r = await api(nb(cur.node) + "/api/send", { target: cur.target, text });
-      if (r.stuck) { pend?.remove(); pend = null; if (ctx === cur) cur.awaitingSince = null; toast(t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")); }
+      const bubble = here() && (ctx.kind === "job" || ctx.kind === "codex") && !$("#chat").hidden && text.trim();
+      if (bubble) { pend = addPending(text); ctx.workSince = ctx.awaitingSince = Date.now(); ctx.sawBusy = false; renderActivity(); }
+      const r = await api(nb(ctx.node) + "/api/send", { target: ctx.target, text });
+      if (r.stuck) { pend?.remove(); pend = null; if (here()) ctx.awaitingSince = null; toast(`${here() ? "" : ctx.title + ": "}${t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")}`, 8000); }
+      else if (!here()) toast(t("Sent to {n}", { n: ctx.title }), 6000, { href: ctx.href, kind: "done" });
       else if (!bubble) toast(t("sent"));
       pend = null;
     }
-    input.value = ""; input.style.height = "auto"; syncSend();
-  } catch (err) { if (pend) { pend.remove(); if (cur) cur.awaitingSince = null; renderActivity(); } toast(err.message); } finally { btn.textContent = label; syncSend(); }
+    if (here()) { if (input.value === typed) { input.value = ""; input.style.height = "auto"; } attach.files = attach.files.filter((f) => !files.includes(f)); renderAttach(); }
+  } catch (err) {
+    if (pend) { pend.remove(); if (here()) { ctx.awaitingSince = null; renderActivity(); } }
+    if (here()) toast(err.message); else { kept.set(ctxKey(ctx), { text: typed, files }); restoreKept(); toast(`${ctx.title}: ${t("your message was not sent")} (${err.message})`, 15_000, { href: ctx.href }); }
+  } finally { ctx.sending = false; if (here()) btn.textContent = label; syncSend(); }
 };
 // A Codex session that is not open anywhere: `codex resume <id>` in a new tmux session on its machine.
-async function codexResume(prompt) {
-  const node = cur.node;
-  const r = await api(nb(node) + "/api/codex/start", { resume: cur.id, prompt });
-  toast(t("Codex is starting in a terminal")); await poll();
-  if (cur?.kind === "codex" && r.tmux) { go(); if (prompt && cur) { cur.workSince = cur.awaitingSince = Date.now(); renderActivity(); } }
+async function codexResume(ctx, prompt) {
+  const r = await api(nb(ctx.node) + "/api/codex/start", { resume: ctx.id, prompt });
+  toast(ctx === cur ? t("Codex is starting in a terminal") : t("Sent to {n}", { n: ctx.title }), 4000); await poll();
+  if (ctx === cur && r.tmux) { go(); if (prompt && cur) { cur.workSince = cur.awaitingSince = Date.now(); renderActivity(); } }
 }
-async function resume(prompt) {
-  if (!confirm(t("Resume this conversation as a background session? (If it is still open in a terminal, Claude starts a copy.)"))) return;
-  const node = cur.node;
-  const r = await api(nb(node) + "/api/resume", { sessionId: cur.id, prompt, profile: $("#resumeProfile")?.value || "default" });
-  toast(r.out.split("\n")[0] || t("resumed"));
+async function resume(ctx, prompt, profile) {
+  const r = await api(nb(ctx.node) + "/api/resume", { sessionId: ctx.id, prompt, profile });
+  toast(ctx === cur ? r.out.split("\n")[0] || t("resumed") : t("Sent to {n}", { n: ctx.title }), 4000);
   await poll();
-  if (r.id) location.hash = hrefOf("job", r.id, node);
+  if (r.id && ctx === cur) location.hash = hrefOf("job", r.id, ctx.node);
 }
 
 // ───────────── menus in Chat view (AskUserQuestion, permission prompts) ─────────────
@@ -2116,8 +2163,28 @@ async function pollPrompt() {
     if (ctx === cur && (d.menu || !ctx.menuPushed)) renderPrompt(d.menu);   // once the stream delivers menus, "none" comes from the stream only
   } catch {} finally { ctx.promptBusy = false; }
 }
+// How far the session's record has come: with it, a question that reads like the last one is still told apart from it.
+async function recordOf(ctx) {
+  try { const d = await api(nb(ctx.node) + "/api/sessions"); return activity(ctx.kind === "job" ? d.jobs.find((j) => j.id === ctx.id) : ctx.kind === "codex" ? (d.codex || []).find((c) => c.id === ctx.id) : null); } catch { return 0; }
+}
+// The keys of one answer on the choice card. They belong to the session and the question the card showed (`q`) when the first was
+// pressed: before each one both are looked at again. Returns false, having said so, when it had to stop.
+async function answerKeys(ctx, q, steps) {
+  let n = 0;
+  const stop = (why) => { if (ctx === cur) { ctx.promptSig = ""; q.over = true; pollPrompt(); } toast(`${ctx.title}: ${n ? t("stopped halfway — look at the question there") : t("your answer was not sent")}. ${why}`, 10_000, ctx === cur ? {} : { href: ctx.href }); return false; };
+  for (const [data, wait] of steps) {
+    if (ctx !== cur) return stop(t("You had left the conversation"));
+    const shown = shownAs(q.menu, ctx.kind === "job" ? await q.act : 0, q.token, q.input);
+    if (!checksShown(ctx.node)) { const m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu; if (!m || menuSig(m, q.input ?? null) !== shown.menu) return stop(t("The question changed")); }
+    if (ctx !== cur) return stop(t("You had left the conversation"));
+    try { await api(nb(ctx.node) + "/api/keys", { target: ctx.target, data, shown }); } catch (e) { return stop(e.changed ? t("The question changed") : e.message); }
+    n++; if (wait) await new Promise((r) => setTimeout(r, wait));
+  }
+  setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200); return true;
+}
 function renderPrompt(m) {
   const el = $("#promptCard");
+  if (m && !cur.promptWant && cur.promptQ) { cur.promptQ.act = recordOf(cur); cur.promptQ.token = newToken(); }      // it was gone and one that reads the same is there
   cur.promptWant = m || null;
   if (!m) {
     // A menu that is gone for a moment (the program repaints its screen, e.g. after a resize) must not tear the card
@@ -2133,7 +2200,7 @@ function renderPrompt(m) {
   const before = cur.promptMenu; cur.promptMenu = m;            // the handlers below always read the latest menu
   // Someone is typing in the card's text field and it is still the same question: do not rebuild the card under their
   // fingers (that drops the focus, the keyboard and an input method's half-typed word) — only update the marks.
-  if (!el.hidden && before && before.title === m.title && before.options.length === m.options.length && document.activeElement?.classList?.contains("pc-text")) {
+  if (!el.hidden && before && cur.promptQ && menuSig(before, cur.promptQ.input) === menuSig(m, cur.promptQ.input) && document.activeElement?.classList?.contains("pc-text")) {
     for (const o of m.options) {
       const row = el.querySelector(`.pc-opt[data-n="${o.n}"]`); if (!row) continue;
       row.classList.toggle("sel", !!o.selected); row.classList.toggle("on", !!o.checked);
@@ -2155,6 +2222,8 @@ function renderPrompt(m) {
   if (m.input !== null && m.input !== undefined) cur.promptInput = { title: m.title, n: m.input };
   const inputN = m.input ?? (cur.promptInput?.title === m.title ? cur.promptInput.n : null);
   if (cur.promptInput && cur.promptInput.title !== m.title) cur.promptDraft = "";
+  const ctx = cur, same = ctx.promptQ && !ctx.promptQ.over && menuSig(ctx.promptQ.menu, inputN) === menuSig(m, inputN) ? ctx.promptQ : null;
+  const q = (ctx.promptQ = { menu: m, input: inputN, act: same ? same.act : recordOf(ctx), token: same ? same.token : newToken() });      // what this card shows; redrawn (a tick) it is still the same question
   const inLabel = m.options.find((o) => o.n === inputN)?.label || "";
   const typedNow = /^Type something\b/i.test(inLabel) ? "" : inLabel;      // what the terminal already holds in that field
   const hadFocus = document.activeElement?.classList?.contains("pc-text");
@@ -2176,56 +2245,37 @@ function renderPrompt(m) {
       return `<button class="${cls}" data-n="${o.n}">${mark} ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`;
     }).join("")}</div>
     <div class="pc-foot"><button data-k="up">↑</button><button data-k="down">↓</button><button data-k="enter">${t("⏎ Enter")}</button><button data-k="esc">Esc</button></div>`;
-  const send = async (data) => {
-    try {
-      if (cur.ptyWs?.readyState === 1) sendPty({ t: "in", d: data }); else await api(nb(cur.node) + "/api/keys", { target: cur.target, data });
-      setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200);
-    } catch (e) { toast(e.message); }
-  };
-  const raw = async (data) => { if (cur.ptyWs?.readyState === 1) sendPty({ t: "in", d: data }); else await api(nb(cur.node) + "/api/keys", { target: cur.target, data }); };
-  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  const M = () => cur.promptMenu || m;
+  const M = () => (ctx === cur && ctx.promptMenu) || m;
   const selOf = () => M().options.find((o) => o.selected)?.n ?? null;
   el.querySelectorAll("button.pc-opt").forEach((b) => (b.onclick = async () => {
     b.classList.add("sending"); const n = +b.dataset.n;
     // With the cursor in the text field a digit would be typed INTO it: step out of the field first.
-    if (M().typing && inputN !== null) { try { await raw(n < inputN ? K.up : K.down); await pause(180); } catch {} }
-    send(String(n));
+    await answerKeys(ctx, q, [...(M().typing && inputN !== null ? [[n < inputN ? K.up : K.down, 180]] : []), [String(n)]]); b.classList.remove("sending");
   }));
   const box = el.querySelector(".pc-text");
   if (box) {
     box.value = cur.promptDraft || typedNow; if (hadFocus) box.focus();
-    box.oninput = () => { cur.promptDraft = box.value; };
+    box.oninput = () => { ctx.promptDraft = box.value; };
     const sendText = async () => {
       const text = box.value.trim(); if (!text) { box.focus(); return; }
       const btn = el.querySelector(".pc-send"); btn.disabled = true;
-      try {
-        const m = M(), selN = selOf();
-        if (!m.typing) {                                         // get the cursor into the field
-          const o = m.options.find((x) => x.n === inputN);
-          if (m.multiSelect && o?.checked === false) { await raw(String(inputN)); await pause(180); }   // tick it (the cursor stays where it was)
-          if (!m.multiSelect) await raw(String(inputN));                                                 // single choice: the digit moves there
-          else if (selN !== null && selN !== inputN) await raw((inputN > selN ? K.down : K.up).repeat(Math.abs(inputN - selN)));
-          else if (selN === null) await raw(K.up);                                                       // from the "Submit" row under the list
-          await pause(220);
-        }
-        await raw("\x15"); await pause(80);                      // Ctrl+U: clear what was typed there before
-        await raw(`\x1b[200~${text}\x1b[201~`); await pause(200);
-        await raw("\r");
-        cur.promptDraft = "";
-        setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200);
-      } catch (e) { toast(e.message); btn.disabled = false; }
+      const m = M(), selN = selOf(), steps = [];
+      if (!m.typing) {                                           // get the cursor into the field
+        const o = m.options.find((x) => x.n === inputN);
+        if (m.multiSelect && o?.checked === false) steps.push([String(inputN), 180]);                    // tick it (the cursor stays where it was)
+        if (!m.multiSelect) steps.push([String(inputN), 220]);                                           // single choice: the digit moves there
+        else if (selN !== null && selN !== inputN) steps.push([(inputN > selN ? K.down : K.up).repeat(Math.abs(inputN - selN)), 220]);
+        else if (selN === null) steps.push([K.up, 220]);                                                 // from the "Submit" row under the list
+      }
+      steps.push(["\x15", 80], [`\x1b[200~${text}\x1b[201~`, 200], ["\r"]);                             // Ctrl+U: clear what was typed there before
+      if (await answerKeys(ctx, q, steps)) ctx.promptDraft = ""; else btn.disabled = false;
     };
     el.querySelector(".pc-send").onclick = sendText;
     box.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendText(); } };
   }
-  el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => send(K[b.dataset.k])));
+  el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => answerKeys(ctx, q, [[K[b.dataset.k]]])));
   const sub = el.querySelector("[data-submit]");
-  if (sub) sub.onclick = async () => {
-    sub.disabled = true;
-    try { if (!M().onSubmit) { await raw(M().typing ? K.enter : K.next); await pause(250); } await raw(K.enter); setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200); }
-    catch (e) { toast(e.message); sub.disabled = false; }
-  };
+  if (sub) sub.onclick = async () => { sub.disabled = true; if (!(await answerKeys(ctx, q, [...(M().onSubmit ? [] : [[M().typing ? K.enter : K.next, 250]]), [K.enter]]))) sub.disabled = false; };
 }
 
 // ───────────── turn dots: one dot per message of yours, to jump back to where a turn began ─────────────
@@ -2299,6 +2349,7 @@ function teardown() {
   nav.max = NAV_STEP; nav.sig = ""; nav.items = []; if (nav.el) { nav.el.hidden = true; nav.tip.hidden = true; }
   peerClose(); if ($("#peer")) $("#peer").hidden = true;
   if (!cur) return;
+  if (cur.sending) { input.value = ""; input.style.height = "auto"; attach.files = []; renderAttach(); $("#send").textContent = t("Send"); }      // on its way to this conversation: not in the next one's box
   cur.closing = true; $("#promptCard").hidden = true; $("#promptCard").innerHTML = "";
   cur.tailWs?.close(); cur.ptyWs?.close(); cur.ro?.disconnect(); cur.term?.dispose();
   liveStop(); cur = null; $("#events").innerHTML = ""; $("#xterm").innerHTML = ""; $("#changes").innerHTML = ""; delete $("#changes").dataset.loaded; $("#jump").hidden = true;

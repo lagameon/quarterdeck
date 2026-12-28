@@ -13,7 +13,7 @@ def job(id, name, state, detail, cwd, mins, needs=None, output=None, phase=None,
 def transcript(id, title, prompt, cwd, mins):
     return {"kind": "transcript", "sessionId": f"{id}-0000-4000-8000-000000000000", "title": title, "cwd": cwd, "lastPrompt": prompt, "mtime": NOW - mins * 60_000, "size": 180000, "project": "p"}
 def machine(node, label, disk, load, cpus, mem=None, gpu=None, claude="2.1.358"):
-    return {"node": {"id": node, "label": label}, "codex": {"version": "0.180.0", "install": "npm", "latest": "0.180.0"}, "quarterdeck": {"version": "0.5.0", "build": "demo00000000", "protocol": 2, "startedAt": NOW - 86400_000},
+    return {"node": {"id": node, "label": label}, "codex": {"version": "0.180.0", "install": "npm", "latest": "0.180.0"}, "quarterdeck": {"version": "0.5.0", "build": "demo00000000", "protocol": 3, "startedAt": NOW - 86400_000},
             "health": {"at": NOW, "hostname": label, "platform": "x", "cpus": cpus, "load1": load, "uptimeS": 400000,
                        "disk": {"path": H, "freePct": disk, "freeGB": round(disk * 9.3, 1), "totalGB": 930, "low": disk < 10},
                        "mem": {"usedPct": mem if mem is not None else -1, "totalGB": 64}, "gpu": gpu or [], "claudeVersion": claude}}

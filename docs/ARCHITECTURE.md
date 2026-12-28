@@ -162,7 +162,7 @@ The project picker in *New session*: which folders exist, whether Claude Code tr
 
 Starting, resuming, talking to, stopping and removing a session.
 
-- **Where:** *actions*: `actNew`, `actResume`, `actRm`; `actSend` and `actKeys` stand under *attachments*, `actStop` and `actClaudeUpdate` under *usage stats*.
+- **Where:** *actions*: `actNew`, `actResume`, `actRm`; `actSend` and `actKeys` (with `elseAsked`) stand under *attachments*, `actStop` and `actClaudeUpdate` under *usage stats*.
 - **Endpoints (POST):** `/api/new`, `/api/resume`, `/api/send`, `/api/stop`, `/api/rm`, `/api/claude-update`.
 - **Sending** is a bracketed paste, then Enter, then a look at the input box: while the text is still there Enter is repeated; the answer carries `stuck` if it stays.
 - **Depends on:** the PTY hub, and `bgTrustError` (a background session needs the exact folder trusted). `trustFallback` lets a project's sessions start in the trusted folder above.
@@ -320,6 +320,9 @@ What to know before changing it:
 - `aside` in `app.js` says whether the user has put a row out of the way: `handled` and `later` are marks on the server (`lib/marks.ts`), `sent` is local, for a row just answered. A mark `later` holds for one question or one state of the branch (`about`). Where the text cannot tell two questions apart, the time of the record or the number of the report does; a row with neither cannot be put off, and one seen at work loses its mark.
 - An answer is held for `HOLD` (4 s) because a key pressed in a session cannot be taken back. `flushHeld` sends it as soon as the user moves on, opens something or leaves the page. Before it goes out, what was shown (`hn.shown`) is compared with what is asked now (`askedNow`): the whole menu (`menuSig`), the text, and whether the session has gone on since. On any difference nothing is sent and the row is shown again.
 - An action never looks at what is open. A button carries its target as it was drawn (`target`, `targetOf`): project, machine, thread, session, commit; `stillThere` refuses when that has changed, and the server merges only the commit that was shown (`head` in `op: "land"`).
+- The server compares, too, at the moment it writes into the terminal (`shown` in `/api/keys` and `/api/send`, `elseAsked`, `lib/asked.ts`): the menu, how far the session's record had come, and what has just been written by somebody else. It answers 409 with `changed`. The page's own look cannot be enough: its listing is up to a second old. The choice card in a conversation uses the same (`answerKeys`): one `token` for all a card does about one question.
+- When the page is hidden or closed, a held answer goes out as one `keepalive` request without the page's comparison; the server's is enough. A node with `PROTOCOL` below 3 does not compare, so nothing is held for it. A reply is kept in `localStorage` (`onItsWay`) until its arrival is known.
+- *Handled* on something that asks is a mark `later` with `done`, for that question only; the time in `handled` is for sessions at rest.
 - The menu on a session's screen is asked for only for the selected row: `/api/prompt` opens a terminal client on the server.
 - The conversation under the row is a `miniChat` with `unwatched`: it must not count as being read, or the phone gets no push.
 - `newHome()` is the switch back to the previous home page, kept on the device; both draw into `#dash`.

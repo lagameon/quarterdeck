@@ -11,7 +11,9 @@ import { queuedUserTexts, userText } from "./lib/usertext";
 import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
-import { applyMarks, type Marks } from "./lib/marks";
+import { applyMarks, dropLater, type Marks } from "./lib/marks";
+import { askedElse, type Last, type Shown } from "./lib/asked";
+import { activity } from "./public/home.js";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { isSelfCheck } from "./lib/selfname";
@@ -726,7 +728,7 @@ const openSockets = new Set<ServerWebSocket<WsData>>();
 const RING = 400_000;
 class Pty {
   proc: any; chunks: Uint8Array[] = []; bytes = 0; clients = new Set<ServerWebSocket<WsData>>();
-  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false; ready: Promise<void> = Promise.resolve();   // set by getPty
+  cols = 120; rows = 36; lastOut = Date.now(); lastClientAt = Date.now(); exited = false; last?: Last; ready: Promise<void> = Promise.resolve();   // set by getPty
   // Server-side mirror of the screen, so the Chat view can see menus that only exist in the TUI.
   screen = new HeadlessTerm({ cols: 120, rows: 36, allowProposedApi: true, scrollback: 0 });
   constructor(public key: string, cmd: string[], cwd: string, extraEnv: Record<string, string> = {}) {
@@ -989,6 +991,8 @@ async function actSend(body: any) {
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   agentCleared(key);
   await p.ready;
+  const no = await elseAsked(key, p, body.shown); if (no) return no;
+  wrote(p, body);
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
   let stuck = false, retries = 0;
   if (body.enter !== false) {
@@ -1018,13 +1022,25 @@ function opensOverview(key: string, p: Pty, data: string): boolean {
   const prompt = [...lines].reverse().find((l) => /^\s*[❯>]/.test(l));           // the input line: "❯" + what was typed
   return !!prompt && /^\s*[❯>]\s*$/.test(prompt);                               // empty → Left would open the overview
 }
+// An answer that says which question it is for (`shown`): is that still what the session asks? Looked at right before writing, with nothing
+// in between. A menu can be missing for a moment while the program repaints: then once more.
+async function elseAsked(key: string, p: Pty, shown: Shown | undefined) {
+  if (!shown || typeof shown !== "object") return null;
+  for (let i = 0; i < 4 && shown.menu && !parseMenu(p.lines()); i++) await Bun.sleep(150);
+  const job = key.startsWith("job:") ? listJobs().find((j) => j.id === key.slice(4)) : undefined, f = job?.sessionId ? findSessionFile(job.sessionId) : null;
+  const act = f ? statSync(f).mtimeMs : job ? activity(job) : 0, why = askedElse(shown, { menu: parseMenu(p.lines()), act, tail: () => (f ? readTail(f, 400_000) : ""), last: p.last });
+  if (!why) return null;
+  console.log(`[act] ${key}: not sent, it was meant for another question (${why})`); return json({ error: "the question has changed", changed: true }, 409);
+}
+const wrote = (p: Pty, body: any) => { p.last = { at: Date.now(), token: String(body.shown?.token || "") }; };
 async function actKeys(body: any) {
   const key = normKey(String(body.target || ""));
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);
   const data = String(body.data || "");
   await p.ready;
   if (opensOverview(key, p, data)) return json({ ok: true, blocked: "overview" });
-  p.write(data); return json({ ok: true });
+  const no = await elseAsked(key, p, body.shown); if (no) return no;
+  wrote(p, body); p.write(data); return json({ ok: true });
 }
 async function actRm(body: any) {
   // "×" in the UI: remove a background session from the list. `claude rm` keeps the transcript, so the
@@ -1451,7 +1467,15 @@ function heldDone(key: string): string {                       // "" = send it
 }
 // Marks on sessions, shared by every device: pinned, handled, later (lib/marks.ts).
 const marks: Marks = { pinned: {}, handled: {}, later: {}, ...(confRead("marks.json", {}) || {}) };
-function setMarks(b: any) { applyMarks(marks, Array.isArray(b?.items) ? b.items : [b]); confWrite("marks.json", marks); return json(marks); }
+let markedAt = 0;
+function setMarks(b: any) { markedAt = Date.now(); applyMarks(marks, Array.isArray(b?.items) ? b.items : [b]); confWrite("marks.json", marks); return json(marks); }
+// "Later" ends when the session goes on, also while no page is open to see it. Not right after a mark was set: the listings used
+// here are up to a few seconds old and may still show the session at work before it began to ask.
+setInterval(() => {
+  if (!Object.keys(marks.later).length || Date.now() - markedAt < 6000) return;
+  const busy = (node: string, jobs: any[]) => jobs.filter((j) => jobStateOf(j) === "working").map((j) => `${node}:${j.id}`);
+  if (dropLater(marks, [...busy("", listJobs()), ...FLEET.nodes.flatMap((n) => busy(n.id, nodeState.get(n.id)?.data?.jobs || []))])) confWrite("marks.json", marks);
+}, 2000);
 function setNotifyPrefs(b: any) {
   if (typeof b?.key === "string" && /^[\w-]{0,24}:[0-9a-f]{6,12}$/.test(b.key) && ["all", "needs", "mute"].includes(b.mode)) {
     if (b.mode === "all") delete notifyPrefs.sessions[b.key]; else notifyPrefs.sessions[b.key] = b.mode;

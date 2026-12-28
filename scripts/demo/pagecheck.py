@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|phone]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -17,6 +17,9 @@ failed = 0
 def ok(name, cond):
     global failed; failed += not cond; print("  ✓" if cond else "  ✗ FAILED:", name, flush=True)
 
+def sig(m, inp):
+    """menuSig of public/home.js"""
+    return json.dumps([m["title"], bool(m.get("multiSelect")), [[o["n"], None if o["n"] == inp else [o["label"], o.get("desc") or ""]] for o in m["options"]]], separators=(",", ":"), ensure_ascii=False) if m else ""
 server_marks = lambda: {"pinned": {}, "handled": {}, "later": {}}
 def open_page(b, w, h, marks=None, lang="en"):
     """A page with a small stand-in for the server: marks are kept (share `marks` between two pages = two devices)."""
@@ -29,8 +32,16 @@ def open_page(b, w, h, marks=None, lang="en"):
             if "later" in it: m["later"].pop(it["key"], None) if it["later"] is None else m["later"].__setitem__(it["key"], it["later"])
         route.fulfill(status=200, content_type="application/json", body=json.dumps(m))
     pg.route("**/api/marks", on_marks)
+    pg.refused, pg.slow = [], {}
+    def on_answer(route):                                        # as the server does: what the answer says it is for is compared with what is asked
+        path, body = route.request.url.split(str(S.PORT))[1], route.request.post_data_json; shown = body.pop("shown", None); pg.shown = shown
+        menu = st["prompts"].get(body["target"]); jb = next((j for j in d["jobs"] if body["target"] == "job:" + j["id"]), {})
+        other = shown and shown.get("act") and body["target"] in pg.last and time.time() - pg.last[body["target"]][0] < 4 and pg.last[body["target"]][1] != shown.get("token")
+        if shown and (other or sig(menu, shown.get("input")) != shown["menu"] or (menu and shown.get("act") and jb.get("activityAt") and shown["act"] != jb["activityAt"])): pg.refused.append((path, body)); return route.fulfill(status=409, content_type="application/json", body='{"error": "the question has changed", "changed": true}')
+        pg.last[body["target"]] = (time.time(), (shown or {}).get("token")); pg.posts.append((path, body)); (pg.after or (lambda b: None))(body); route.fulfill(status=200, content_type="application/json", body='{"ok": true}')
+    pg.after, pg.last = None, {}; pg.route("**/api/keys", on_answer); pg.route("**/api/send", on_answer)
     pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.yes = False; pg.on("dialog", lambda x: (pg.asked.append(x.message), x.accept() if pg.yes else x.dismiss()))
-    pg.on("request", lambda r: pg.posts.append((r.url.split(str(S.PORT))[1], r.post_data_json)) if r.method == "POST" and "prompt" not in r.url and "marks" not in r.url else None)
+    pg.on("request", lambda r: pg.posts.append((r.url.split(str(S.PORT))[1], r.post_data_json)) if r.method == "POST" and not any(x in r.url for x in ("prompt", "marks", "/api/keys", "/api/send", "/api/upload")) else None)
     pg.goto(S.BASE); return pg
 
 IMPORT, PAY, SYN, REL, STORE, API = "job:/1a9047c3", "job:/a41c07e2", "th:/5ea2c4/synonyms", "co:/5e1ec7", "co:/570123", "th:/d0c5d0/api-pages"
@@ -133,6 +144,69 @@ def reviewed(b):
     S2.wait_for_selector("#threadAsks .ta-opt", timeout=6000); S2.click("#threadAsks .ta-opt"); pause(S2, 400); ok("the strip answers its own thread", sent(S2, "/api/keys") == [{"target": "job:5f010002", "data": "1"}])
     return [A, B, C, D, E, G, H, I, L, S2]
 
+def leaving(b):
+    """An answer that is still held when the page goes, and "handled" for what was on the screen."""
+    print("leaving the page"); data = lambda pg: pg.st["api"]["/api/sessions"]; job = lambda pg, i: next(j for j in data(pg)["jobs"] if j["id"] == i)
+    A, B, C, D, E, G, H, I = (open_page(b, 1180, 820) for _ in range(8)); pause(I, 1500)
+    for pg in (A, B, C, G): row(pg, PAY).click()
+    row(D, IMPORT).click(); row(H, IMPORT).click(); pause(D, 700)
+    A.keyboard.press("2"); pause(A, 100); A.evaluate("Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange'))"); pause(A, 250)
+    ok("hidden: a held answer goes out at once, and says what it is for", sent(A, "/api/keys") == [{"target": "job:a41c07e2", "data": "2"}] and A.shown["menu"] == sig(F.MENU, 4) and A.shown["act"] == job(A, "a41c07e2")["activityAt"])
+    B.keyboard.press("2"); pause(B, 100); B.goto("about:blank"); pause(B, 300); ok("closed: it goes out, too", len(sent(B, "/api/keys")) == 1)
+    C.keyboard.press("2"); m = copy.deepcopy(F.MENU); m["options"].reverse(); C.st["prompts"]["job:a41c07e2"] = m; C.goto("about:blank"); pause(C, 300); ok("closed with another question there: the server refuses it", not sent(C, "/api/keys") and len(C.refused) == 1)
+    # closed while the page is still comparing: the comparison hangs, the answer goes out all the same, once
+    G.route("**/api/fleet", lambda r: None); G.keyboard.press("2"); G.keyboard.press("j"); pause(G, 150); ok("(still comparing)", not sent(G, "/api/keys")); G.goto("about:blank"); pause(G, 300); ok("closed while it is being checked: sent, once", len(sent(G, "/api/keys")) == 1)
+    # a reply whose arrival the page never saw is there again, marked as doubtful
+    D.route("**/api/send", lambda r: None); D.locator(".dreply textarea").fill("Leave them out"); D.click(".dreply button"); pause(D, 100); D.goto("about:blank"); D.goto(S.BASE); closed = time.time()
+    # an older server does not compare: nothing is held there
+    for x in (data(H), *[n["data"] for n in H.st["api"]["/api/fleet"]["nodes"]]): x["machine"] = {**x["machine"], "quarterdeck": {**x["machine"]["quarterdeck"], "protocol": 2}}
+    pause(H, 4300); H.locator(".dreply textarea").fill("72"); H.click(".dreply button"); pause(H, 600); ok("with an older server nothing is held: sent at once, no Undo", len(sent(H, "/api/send")) == 1 and H.is_hidden("#undoBar"))
+    print("handled is for what was shown")
+    row(E, PAY).click(); pause(E, 500); j = job(E, "a41c07e2"); j["activityAt"] += 1000; j["needs"] = "And may I delete the queue?"; E.keyboard.press("e"); pause(E, 4500); ok("a question that came just before E is still there", PAY in keys(E)[:6] and "delete the queue" in row(E, PAY).inner_text())
+    row(E, IMPORT).click(); E.keyboard.press("e"); pause(E, 4500); ok("…the one that was shown is gone", IMPORT not in keys(E)[:6] and "5 need you" in head(E))
+    K = "job:/c0ffee12"; row(I, K).click(); pause(I, 300); job(I, "c0ffee12")["activityAt"] += 60_000; I.keyboard.press("e"); pause(I, 700); ok("a session at rest that has gone on since is not marked", not sent(I, "/api/marks") and sel(I) == K and "gone on since" in I.inner_text("#toasts"))
+    pause(I, 4300); I.keyboard.press("e"); pause(I, 500); ok("…then it is", sent(I, "/api/marks")[-1]["items"] == [{"key": ":c0ffee12", "handled": True}])
+    pause(D, max(0, int((11.5 - (time.time() - closed)) * 1000))); row(D, IMPORT).click(); pause(D, 700)
+    ok("a reply that may not have arrived is in the box again, and says so", D.locator(".dreply textarea").input_value() == "Leave them out" and "See whether it has arrived" in D.inner_text("#paneTop"))
+    return [A, B, C, D, E, G, H, I]
+
+def conversation(b):
+    """The conversation page: a message and an answer belong to the conversation and the question they were started in."""
+    print("in a conversation"); W, OTHER = "#/job/a41c07e2", "#/job/7be2190d"; went = "location.hash = '%s'"
+    A, B, C, D, E, G, H, I = (open_page(b, 1180, 820) for _ in range(8))
+    for pg in (A, B, C): pg.goto(S.BASE + "/" + "#/job/1a9047c3")
+    for pg in (D, E, G, H, I): pg.goto(S.BASE + "/" + W)
+    one = {**F.MENU}; multi = {**copy.deepcopy(F.MENU), "multiSelect": True}; [o.update(checked=False) for o in multi["options"]]
+    for pg in (H, I): pg.st["prompts"]["job:a41c07e2"] = multi
+    for pg in (A, B, C, D, E, G, H, I): pg.reload(); pg.st["prompts"]["job:7be2190d"] = pg.st["prompts"].get("job:a41c07e2")     # the other conversation shows the very same question
+    pause(I, 2200)
+    # attachments
+    file = {"name": "a.txt", "mimeType": "text/plain", "buffer": b"hello"}; ups = {}
+    def upload(pg, status=200):
+        def h(route): ups.setdefault(pg, []).append(route)
+        pg.route("**/api/upload**", h); pg.set_input_files("#file", file); pg.fill("#input", "look at this"); pg.click("#send"); pause(pg, 400)
+    done = lambda pg, status=200: ups[pg][0].fulfill(status=status, content_type="application/json", body='{"path": "/x/a.txt", "inProject": true}' if status == 200 else '{"error": "disk full"}')
+    upload(A); A.evaluate(went % OTHER); pause(A, 300); ok("its text and files are not left in the next conversation's box", A.input_value("#input") == "" and A.is_hidden("#attachRow")); A.fill("#input", "something else"); done(A); pause(A, 500)
+    ok("a message with files goes where it was written", [x["target"] for x in sent(A, "/api/send")] == ["job:1a9047c3"] and "a.txt" in sent(A, "/api/send")[0]["text"]); ok("…and that is said", "Sent to customer import" in A.inner_text("#toasts")); ok("what was typed meanwhile stays", A.input_value("#input") == "something else")
+    upload(B); B.evaluate(went % OTHER); pause(B, 300); done(B, 500); pause(B, 400); ok("not sent: said, and nothing went to the other one", not sent(B, "/api/send") and "was not sent" in B.inner_text("#toasts")); B.evaluate(went % "#/job/1a9047c3"); pause(B, 400); ok("…text and files wait there", B.input_value("#input") == "look at this" and "a.txt" in B.inner_text("#attachRow"))
+    upload(C); C.st["prompts"]["job:1a9047c3"] = one; done(C); pause(C, 600); ok("a question came up during the upload: not pasted into it", not sent(C, "/api/send") and C.input_value("#input") == "look at this")
+    # the choice card's buttons
+    ok("(the cards are there)", all(pg.locator("#promptCard .pc-opt").count() == 4 for pg in (D, E, G, H, I)))
+    m = copy.deepcopy(one); m["options"][0]["label"], m["options"][1]["label"] = m["options"][1]["label"], m["options"][0]["label"]; D.st["prompts"]["job:a41c07e2"] = m; D.locator('#promptCard button.pc-opt[data-n="1"]').click(); pause(D, 400)
+    ok("a button of the card: options changed places, not sent", not sent(D, "/api/keys") and len(D.refused) == 1 and "not sent" in D.inner_text("#toasts")); pause(D, 600); ok("…the new one is shown and can be answered", "Raise to 5" in D.locator('#promptCard button.pc-opt[data-n="1"]').inner_text())
+    D.locator('#promptCard button.pc-opt[data-n="1"]').click(); pause(D, 300); ok("…is answered", sent(D, "/api/keys") == [{"target": "job:a41c07e2", "data": "1"}])
+    # a typed answer: several key presses
+    E.fill(".pc-text", "four"); E.click(".pc-send"); pause(E, 1300); ks = [x["data"] for x in sent(E, "/api/keys")]; ok(f"a typed answer: {ks}", ks == ["4", "\x15", "\x1b[200~four\x1b[201~", "\r"])
+    G.after = lambda body: setattr(G, "gone", True); G.fill(".pc-text", "four"); G.click(".pc-send"); pause(G, 120); G.evaluate(went % OTHER); pause(G, 1500)
+    ok("left halfway: it stops, and nothing goes into the other conversation", 1 <= len(sent(G, "/api/keys")) < 4 and {x["target"] for x in sent(G, "/api/keys")} == {"job:a41c07e2"}); ok("…and says so", "stopped halfway" in G.inner_text("#toasts") and "payments webhook retries" in G.inner_text("#toasts"))
+    # several answers, then Submit
+    H.after = lambda body: H.st["prompts"].__setitem__("job:a41c07e2", one); H.click("#promptCard [data-submit]"); pause(H, 900); ok("the question changes after the first key: no Enter into the next one", [x["data"] for x in sent(H, "/api/keys")] == ["\t"] and len(H.refused) == 1 and "stopped halfway" in H.inner_text("#toasts"))
+    def tick(body):                                              # as Claude Code does: a digit ticks its box
+        if body["data"].isdigit(): m2 = copy.deepcopy(I.st["prompts"]["job:a41c07e2"]); o = m2["options"][int(body["data"]) - 1]; o["checked"] = not o["checked"]; I.st["prompts"]["job:a41c07e2"] = m2
+    I.after = tick; I.locator('#promptCard .pc-opt[data-n="1"]').click(); pause(I, 700); ok("(ticked)", "☑" in I.locator('#promptCard .pc-opt[data-n="1"]').inner_text()); I.locator('#promptCard .pc-opt[data-n="3"]').click(); pause(I, 700)
+    I.click("#promptCard [data-submit]"); pause(I, 900); ok("two ticks and Submit belong together", [x["data"] for x in sent(I, "/api/keys")] == ["1", "3", "\t", "\r"] and not I.refused)
+    return [A, B, C, D, E, G, H, I]
+
 def phone(b):
     print("phone"); P = open_page(b, 390, 844); Z = open_page(b, 390, 844, lang="zh"); pause(Z, 1500)
     ok("the list over the whole width, no sheet", P.evaluate("document.querySelector('#side').offsetWidth") == 390 and P.is_hidden("#sheet") and P.is_hidden("#dash"))
@@ -143,14 +217,14 @@ def phone(b):
     shown = P.locator("#sheet .dact > *").all_inner_texts(); ok(f"to review: {shown}", shown == ["Read the review", "Merge", "Changes", "More"]); P.tap("[data-more-acts]"); ok("More", P.locator("#sheet [data-review], #sheet [data-e], #sheet [data-h]").count() == 3); P.tap("#sheetX")
     def swipe(k, dx): P.evaluate("""([k, dx]) => { const el = document.querySelector(`#sideList [data-k="${k}"]`); const f = (t, x) => { const e = new Event(t, { bubbles: true, cancelable: true }), p = [{ clientX: x, clientY: 300 }]; e.touches = t === "touchend" ? [] : p; e.changedTouches = p; el.dispatchEvent(e) }; f("touchstart", 200); f("touchmove", 200 + dx / 2); f("touchmove", 200 + dx); f("touchend", 200 + dx) }""", [k, dx]); pause(P, 300)
     n = len(sent(P, "/api/marks")); swipe(IMPORT, 40); ok("a short swipe does nothing", len(sent(P, "/api/marks")) == n)
-    swipe(RANKING, 140); ok("to the right: handled", "handled" in sent(P, "/api/marks")[-1]["items"][0] and "2 to review" in head(P)); swipe(REL, -140); ok("to the left: later", "later" in sent(P, "/api/marks")[-1]["items"][0]); ok("no sheet comes up by itself", P.is_hidden("#sheet"))
+    swipe(RANKING, 140); ok("to the right: handled", sent(P, "/api/marks")[-1]["items"][0]["later"]["done"] is True and "2 to review" in head(P)); swipe(REL, -140); ok("to the left: later", "later" in sent(P, "/api/marks")[-1]["items"][0]); ok("no sheet comes up by itself", P.is_hidden("#sheet"))
     ok("nothing sticks out sideways", P.evaluate("document.documentElement.scrollWidth <= innerWidth"))
     row(P, IMPORT).tap(); pause(P, 300); P.locator("#sheet .dsec a.btn").tap(); pause(P, 500); ok("Open closes the sheet", P.is_hidden("#sheet") and P.is_visible("#session")); P.tap("#back"); pause(P, 400); ok("…also after coming back", P.is_hidden("#sheet") and P.is_visible("#sideList"))
     P.goto(S.BASE + "/#/usage"); pause(P, 400); ok("usage, with a way back", P.is_visible("#back") and P.is_hidden("#side")); P.tap("#back"); pause(P, 300); ok("…to the list", P.is_visible("#sideList"))
     row(Z, FORM).tap(); pause(Z, 300); txt = Z.inner_text("#listHead") + Z.inner_text("#sheet"); ok("Chinese", "6 件等你" in txt and "审查有问题" in txt and "看审查" in txt and "没验证的" in txt and "Merge" not in txt)
     return [P, Z]
 
-PARTS = {"desktop": desktop, "reviewed": reviewed, "phone": phone}
+PARTS = {"desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

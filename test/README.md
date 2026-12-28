@@ -26,6 +26,7 @@ bullet blinks, a table drawn as a box. Each of those is now a test built on what
 
 | `codex-server.test.ts`, `keys-server.test.ts` | Which Codex record belongs to which terminal, notifications, `projectThreadModel`; the first keys to a terminal nobody had opened. Through a server of its own, with stand-ins for `claude`, `codex` and `tmux`. |
 | `home.test.ts` | The one list: what surfaces where, in which order, nothing twice, and how reports and reviews change it. |
+| `asked.test.ts` | An answer reaches only the question it was given to: the rule, and through a real server that writes into a terminal. |
 | `marks.test.ts` | What a page may store as pinned, handled and later. |
 | `pjcheck.test.ts` | What `scripts/pjcheck.ts` may remove when it cleans up, and above all what it must leave alone. |
 

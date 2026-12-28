@@ -20,9 +20,10 @@ export function menuQuestion(title, text) { const q = plain(question(text)).repl
 const threadTitle = (p, x) => { const s = String(x.title || ""), rest = s.toLowerCase().startsWith(p.name.toLowerCase()) ? s.slice(p.name.length).replace(/^[\s·:›–—-]+/, "") : s; return rest || x.name; };
 const RANK = { ask: 0, paused: 1, problems: 0, merge: 1 };
 
-/** Everything a menu shows that makes it this menu: its title and steps, and every option in order. Not: where the cursor
- *  is, what is ticked, or what has been typed into its text field. */
-export const menuSig = (m) => (m ? JSON.stringify([m.title, m.tabs || "", !!m.multiSelect, (m.options || []).map((o) => [o.n, o.n === m.input ? null : [o.label, o.desc || ""]])]) : "");
+/** Everything a menu shows that makes it this menu: its title and every option in order. Not: where the cursor
+ *  is, what is ticked, which steps are done, or what has been typed into its text field.
+ *  (`input`: the number of its text field, where the caller knows better than the menu itself.) */
+export const menuSig = (m, input = m?.input) => (m ? JSON.stringify([m.title, !!m.multiSelect, (m.options || []).map((o) => [o.n, o.n === input ? null : [o.label, o.desc || ""]])]) : "");
 /** A thread's latest report as the listing carries it, or null. The one place that knows the names of those fields:
  *  { n, at, result, needs: [what the user must decide], unverified: [what was not checked], review?: { of: the reviewed thread, verdict: "OK"|"PROBLEMS", first: finding } } */
 export function reportOf(x) {
@@ -43,7 +44,8 @@ const gone = (x) => x.state === "done" || x.state === "gone" || (x.state === "id
 
 /** The groups. `h` holds the page's own rules:
  *   jobs · jobState · cxState · cxTmux · tmuxNeeds · cxLinked · needsText · outText
- *   aside(key, about, session)  the user has put this row aside: "handled", "later", "sent" (just answered), or "" */
+ *   aside(key, about, session, asks)  the user has put this row aside: "handled", "later", "sent" (just answered), or "".
+ *     `asks`: it wants something from the user; then `about` says what, and only that can have been put aside */
 export function listRows(d, h) {
   const g = { needs: [], review: [], working: [], quiet: [] }, mine = new Set();
   const job = (node, id) => (d.jobs || []).find((j) => (j.node || "") === (node || "") && j.id === id);
@@ -56,19 +58,19 @@ export function listRows(d, h) {
       const s = x.agent === "codex" ? cxOf(x) : job(x.node, x.id), rep = reportOf(x), asks = x.state === "idle" ? rep?.needs || [] : [], kind = x.state === "asking" || asks.length ? "ask" : toReview(p, x), note = x.note || rep?.result || lastLine(s);
       const r = { key: `th:${home}/${p.id}/${x.name}`, who: "thread", p, x, job: x.agent === "claude" ? s : null, cx: x.agent === "codex" ? s : null, id: x.id, node: x.node || "", name: threadTitle(p, x), at: at(s?.updatedAt || s?.mtime || x.at) };
       const busy = x.state === "working" || x.state === "starting"; r.asks = asks; r.sig = asks.length ? `report ${rep.n || rep.at}|${asks.join("\n")}` : x.note || "";
-      r.about = asks.length ? r.sig : kind === "ask" ? placed(s, x.note) : `${kind} ${x.land?.head || ""} ${kind === "problems" ? lastReview(p, x).at : ""}`; r.aside = kind ? h.aside(r.key, r.about, s) : "";
+      r.about = asks.length ? r.sig : kind === "ask" ? placed(s, x.note) : `${kind} ${x.land?.head || ""} ${kind === "problems" ? lastReview(p, x).at : ""}`; r.aside = kind ? h.aside(r.key, r.about, s, true) : "";
       if (kind && !r.aside) (kind === "ask" ? g.needs : g.review).push({ ...r, kind, asks, text: asks.length ? asks[0] + (asks.length > 1 ? ` (+${asks.length - 1})` : "") : kind === "problems" ? lastReview(p, x).finding : question(note) });
       else kids.push({ ...r, kind: busy ? "work" : "rest", text: note, at: busy ? at(x.since) || r.at : r.at });
     }
     // The project's own row. While its coordinator is at work it is already dealing with an answer: an old "NEEDS YOU" no longer counts.
     const need = needsYou(c?.last), menu = c?.state === "blocked" && (!need || cj?.phase === "waiting"), asks = c && (menu || (need && c.state !== "working")), kind = asks ? "ask" : p.paused ? "paused" : "";
     const text = menu ? question(h.needsText(cj?.needs) || cj?.detail) : asks ? plain(need) : p.paused || "";
-    const r = { key: `co:${home}/${p.id}`, who: "coordinator", p, job: cj, id: c?.id, node: home, name: p.name, kids, at: at(cj?.updatedAt), menuOnly: menu, sig: menu ? text : String(c?.last || ""), about: menu ? placed(cj, text) : text }; r.aside = kind ? h.aside(r.key, text, cj) : "";
+    const r = { key: `co:${home}/${p.id}`, who: "coordinator", p, job: cj, id: c?.id, node: home, name: p.name, kids, at: at(cj?.updatedAt), menuOnly: menu, sig: menu ? text : String(c?.last || ""), about: menu ? placed(cj, text) : text }; r.aside = kind ? h.aside(r.key, r.about, cj, true) : "";
     if (kind && !r.aside) g.needs.push({ ...r, kind, text });
     else { const busy = c?.state === "working" || kids.some((k) => k.kind === "work"); g[busy ? "working" : "quiet"].push({ ...r, kind: busy ? "work" : "rest", text: plain(beforeNeed(c?.last)) }); }
   }
   const single = (key, st, s, r) => {
-    if (mine.has(key)) return; const aside = h.aside(key, st !== "blocked" ? "" : s?.phase === "idle" ? r.ask : placed(s, r.ask), s), row = { key, name: r.name, at: r.at, kids: [], sig: r.ask, about: st !== "blocked" ? "" : s?.phase === "idle" ? r.ask : placed(s, r.ask), aside, ...r.ref };
+    if (mine.has(key)) return; const aside = h.aside(key, st !== "blocked" ? "" : s?.phase === "idle" ? r.ask : placed(s, r.ask), s, st === "blocked"), row = { key, name: r.name, at: r.at, kids: [], sig: r.ask, about: st !== "blocked" ? "" : s?.phase === "idle" ? r.ask : placed(s, r.ask), aside, ...r.ref };
     if (st === "blocked" && !aside) g.needs.push({ ...row, kind: "ask", text: question(r.ask) });
     else if (st === "working" || (st === "blocked" && aside === "sent")) g.working.push({ ...row, kind: "work", text: r.text });      // just answered: it goes on
     else if (aside !== "handled" || st === "blocked") g.quiet.push({ ...row, kind: "rest", text: r.text });      // handled and at rest: it has left the list
