@@ -75,7 +75,7 @@ if (a[0] === "attach") { const id = a[1]; process.stdin.setRawMode(true); let bu
   rows.push({ ...one("c1", ["aaaa0011", ""]), roots: [{ node: "", cwd: R1 }], threads: [{ name: "x", agent: "codex", node: "", at: 1, tmux: "cx-cd34", codexId: CX1, state: "working", said: "" }] });
   put(join(conf, "projects.json"), JSON.stringify({ projects: rows }));
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
-  put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(bin, "claude"), tailscale: "/usr/bin/false", lang: "en", nodes: [{ id: "n1", label: "N1", url: "http://127.0.0.1:1" }] })); await boot();
+  put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(bin, "claude"), tailscale: "/usr/bin/false", codex: "/usr/bin/false", lang: "en", nodes: [{ id: "n1", label: "N1", url: "http://127.0.0.1:1" }] })); await boot();
 }, 20_000);
 afterAll(async () => { server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });
 
