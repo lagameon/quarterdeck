@@ -44,7 +44,7 @@ portTest("interrupted: it ends exactly what it started, and touches neither the 
   expect(w.calls(/^claude/)).toEqual([`claude stop ${ID}`, `claude rm ${ID}`]); expect(w.calls(/kill-session/)).toEqual(["tmux kill-session -t =cx-ab12"]);
   expect([join(w.slug, SID + ".jsonl"), dirname(title), theirs, ours, other].map((f) => existsSync(f))).toEqual([false, false, true, false, true]);
   // Codex does not trust the folder: its steps are left out, with what to do about it; its configuration is as it was
-  expect(out).toContain(`skipped Codex threads and a review — Codex does not trust ${w.D}. To have these steps, run once:  cd ${w.D} && codex`); expect(readFileSync(conf, "utf8")).toBe(before);
+  expect(out).toContain(`skipped two Codex threads — Codex does not trust ${w.D}. To have these steps, run once:  cd ${w.D} && codex`); expect(readFileSync(conf, "utf8")).toBe(before);
   expect(w.calls(/^(git|ps|pgrep|lsof|kill) /)).toEqual([]);
 }, 30_000);
 
@@ -74,6 +74,23 @@ portTest("the temp folder is removed only while it is the one that was made: a l
   const w = world("swapped"), mine = put(join(w.H, "mine/important.txt")); let temp = "";
   const { out } = await w.interrupted(() => { temp = w.notes().temp; renameSync(temp, temp + "-moved"); symlinkSync(dirname(mine), temp); });
   expect(existsSync(mine)).toBe(true); expect(out).toContain("left behind, remove by hand: "); expect(out).toContain(temp);
+}, 30_000);
+
+portTest("the temp folder is known by what it was, not by its path: another folder in its place is neither read nor removed", async () => {
+  const w = world("replaced"); let temp = "", moved = "";
+  const { out } = await w.interrupted(() => { temp = w.notes().temp; moved = temp + "-moved"; renameSync(temp, moved); put(join(temp, "mine.txt")); put(join(temp, "projects.json"), JSON.stringify({ projects: [{ threads: [{ name: "gamma", tmux: "cx-ffff" }] }] })); });
+  expect(existsSync(join(temp, "mine.txt"))).toBe(true); expect(existsSync(moved)).toBe(true); expect(w.calls(/cx-ffff/)).toEqual([]); expect(out).toContain("left behind, remove by hand: "); expect(out).toContain(temp);
+}, 30_000);
+
+portTest("another session under the same short id is not stopped, not removed, and nobody's conversation is deleted", async () => {
+  const w = world("reused"), theirs = SID.replace(/1$/, "9");
+  const { out } = await w.interrupted(() => put(join(w.JOBS, ID, "state.json"), JSON.stringify({ name: "mine", cwd: w.D, sessionId: theirs })));
+  expect(w.calls(/^claude (stop|rm)/)).toEqual([]); expect(existsSync(join(w.JOBS, ID))).toBe(true); expect(existsSync(join(w.slug, SID + ".jsonl"))).toBe(true); expect(out).toContain(`perhaps session ${SID}: what is under ${ID} now is not it`);
+}, 30_000);
+
+portTest("a session whose state cannot be read is not taken for removed: it is reported and its conversation stays", async () => {
+  const w = world("unreadable"); const { out } = await w.interrupted(() => put(join(w.JOBS, ID, "state.json"), "{ half"));
+  expect(w.calls(/^claude (stop|rm)/)).toEqual([]); expect(existsSync(join(w.slug, SID + ".jsonl"))).toBe(true); expect(out).toContain(`perhaps session ${SID}`); expect(out).toContain("FAILED  everything the check created is removed");
 }, 30_000);
 
 portTest("a session that stays is reported and its conversation kept; a file that turned up in the folder is reported and left alone", async () => {

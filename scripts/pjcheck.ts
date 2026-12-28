@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// Quarterdeck project check: walks "projects with a coordinator" end to end — adoption, threads, reports, limits,
-// pause, budget, rename, removal and, with Codex, a review — with a Quarterdeck of its own and throw-away sessions it removes again.
+// Quarterdeck project check: walks "projects with a coordinator" end to end — adoption, threads, reports (long, held, after background
+// work), limits, pause, budget, rename, removal and, with Codex, two Codex threads — with a Quarterdeck of its own and throw-away sessions it removes again.
 //
 //   bun scripts/pjcheck.ts [--cwd <folder>] [--no-codex] [--json]
 //
@@ -8,7 +8,7 @@
 // --cwd, the folder of "selfCheck" in config.json. Nothing is created in it.
 // The server is this checkout's, on a free port, with a temporary config and data folder; the one you use is never
 // contacted. Claude sessions run on Haiku. The Codex steps run only when Codex trusts the folder already.
-// Not covered: branches and merging (test/land*.test.ts), Codex's questions in its terminal (test/codex-server.test.ts).
+// Not covered: branches and merging (test/land*.test.ts), a review (it reads git; test/reports*.test.ts), Codex's questions in its terminal (test/codex-server.test.ts).
 // Exit code 0 = nothing failed; 1 = something failed; 2 = it could not start.
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,10 +27,10 @@ const refuse = (s: string): never => { console.error(s); process.exit(2); };
 // A session started from inside another Claude Code session must not inherit that session's variables.
 const ENV: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/^(CLAUDE|QUARTERDECK_|TMUX$|TMUX_PANE$)/.test(k))) as Record<string, string>;
 const CLAUDE = [join(HOME, ".local/bin/claude"), Bun.which("claude") || ""].find((f) => f && existsSync(f)) || "";
-async function sh(cmd: string[], cwd = HOME, secs = 60, env: Record<string, string> = {}): Promise<{ code: number; out: string }> {
-  let p; try { p = Bun.spawn(cmd, { cwd, env: { ...ENV, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: secs * 1000 }); } catch (e: any) { return { code: -1, out: String(e?.message || e) }; }
+async function sh(cmd: string[], cwd = HOME, secs = 60, env: Record<string, string> = {}): Promise<{ code: number; out: string; raw: string }> {
+  let p; try { p = Bun.spawn(cmd, { cwd, env: { ...ENV, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: secs * 1000 }); } catch (e: any) { return { code: -1, out: String(e?.message || e), raw: "" }; }
   const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  return { code: code ?? -1, out: (o + e).trim() };
+  return { code: code ?? -1, out: (o + e).trim(), raw: o };
 }
 
 // ───────────────────────────── results ─────────────────────────────
@@ -58,20 +58,27 @@ const expect = (ok: unknown, why: string) => { if (!ok) throw new Error(why); };
 // Kept small on purpose, so that the clean-up cannot harm anything:
 //   the check folder   nothing is created in it and nothing is removed from it; it is no git repository, so sessions leave no branches or worktrees
 //   the server         a child process, stopped through the handle that started it
-//   Claude sessions    `claude stop <id>` and `claude rm <id>`, with the id written down when each was created
+//   Claude sessions    `claude stop <id>` and `claude rm <id>`, with the id written down when each was created, and only while the session
+//                      under that id has the full session id written down with it
 //   Codex terminals    tmux sessions, closed by the exact name the check's own server gave them
-//   conversations      single files, at the path that follows from the session's id; never through a link
-//   the temp folder    the one mkdtemp made in this run: the only thing removed with its content
+//   conversations      single files, at the path that follows from the session's id; never through a link, and only when the session is seen to be gone
+//   the temp folder    the one mkdtemp made in this run, known by device and inode, not by its path: the only thing removed with its content
 // Codex's configuration is only read. What cannot be removed this way is named as "left behind, remove by hand", and the run fails.
 // The notes of the run are in one file in the system's temp folder. Only the run that wrote it cleans up by it. If it was killed,
 // the next run removes nothing and stops nothing: it says what may be left and how to remove it.
-type Run = { pid: number; name: string; dir: string; temp: string; port: number; server: number; starting: string[]; sessions: { id: string; sid: string }[]; tmux: string[]; codex: string[] };
-let DIR = "", TEMP = "", NOTES = "", run = null as unknown as Run;   // TEMP: set once, to what mkdtemp returned
+type Run = { pid: number; name: string; dir: string; temp: string; tempId: string; port: number; server: number; starting: string[]; sessions: { id: string; sid: string }[]; tmux: string[]; codex: string[] };
+let DIR = "", TEMP = "", TEMP_ID = "", NOTES = "", run = null as unknown as Run;   // TEMP, TEMP_ID: set once, to what mkdtemp returned and what was there then
 const keep = () => writeFileSync(NOTES, JSON.stringify(run));
 const JOBS = join(HOME, ".claude", "jobs"), UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const stat = (p: string) => { try { return lstatSync(p); } catch { return null; } };
 const inFolder = () => readdirSync(DIR).filter((n) => n !== ".DS_Store");
 const jobState = (id: string) => (/^[0-9a-f]{8}$/.test(id) ? readJson(join(JOBS, id, "state.json")) : null);
+/** What is under a session's short id now: "ours" (the full id is the one written down), "gone" (nothing is there), "other" (somebody else's session,
+ *  or a state that cannot be read: it is not ours to touch, and not known to be gone). */
+function whose(s: { id: string; sid: string }): "ours" | "gone" | "other" {
+  try { lstatSync(join(JOBS, s.id)); } catch (e: any) { return e?.code === "ENOENT" ? "gone" : "other"; }
+  return jobState(s.id)?.sessionId === s.sid ? "ours" : "other";
+}
 /** A file below the home folder that is a plain file, with no link anywhere on the way to it. */
 function plainFile(p: string): boolean {
   let at = realpathSync(HOME); const parts = p.slice(HOME.length + 1).split("/"); if (!p.startsWith(HOME + "/") || parts.includes("..")) return false;
@@ -99,24 +106,32 @@ function noteThreads(threads: any[]) {
     if (UUID.test(t.codexId || "") && !run.codex.includes(t.codexId)) { run.codex.push(t.codexId); keep(); }
   }
 }
-/** The temp folder of this run, and only while it is that: not a link, and really below the system's temp folder. */
-function removeTemp() { if (TEMP && stat(TEMP)?.isDirectory() && realpathSync(TEMP).startsWith(realpathSync(tmpdir()) + "/")) rmSync(TEMP, { recursive: true, force: true }); }
+const idOf = (p: string) => { const s = stat(p); return s?.isDirectory() ? `${s.dev}:${s.ino}` : ""; };
+/** Is the temp folder still the one this run made? Its path may meanwhile lead to another folder, or be a link. Asked before anything in it is read or removed. */
+const tempIsOurs = () => !!TEMP && !!TEMP_ID && idOf(TEMP) === TEMP_ID;
+const inTemp = (f: string) => { try { return tempIsOurs() ? readFileSync(join(TEMP, f), "utf8") : ""; } catch { return ""; } };
+function removeTemp() { if (tempIsOurs() && realpathSync(TEMP).startsWith(realpathSync(tmpdir()) + "/")) rmSync(TEMP, { recursive: true, force: true }); }
 
 async function cleanup(): Promise<string[]> {
   const left: string[] = [];
   await Promise.race([Promise.allSettled([...inflight]), sleep(20_000)]);                          // something is being started right now: let it get its id first
   if (srv) { srv.kill(); await Promise.race([srv.exited, sleep(5000)]); if (srv.exitCode === null && srv.signalCode === null) { srv.kill("SIGKILL"); await srv.exited; } }
-  noteThreads((readJson(join(TEMP, "projects.json"))?.projects || []).flatMap((p: any) => p.threads || []));
+  let kept: any = null; try { kept = JSON.parse(inTemp("projects.json")); } catch {}
+  noteThreads((kept?.projects || []).flatMap((p: any) => p.threads || []));
   for (const name of run.starting) left.push(`perhaps a session "${name}", whose id did not get known (see: claude agents, tmux ls)`);
   await Promise.all(run.tmux.map((t) => sh(["tmux", "kill-session", "-t", `=${t}`])));
   await Promise.all(run.sessions.map(async (s) => {
-    await sh([CLAUDE, "stop", s.id]); const r = await sh([CLAUDE, "rm", s.id]);
-    if (jobState(s.id)) left.push(`session ${s.id} (claude rm ${s.id} said: ${r.out.replace(/\s+/g, " ").slice(0, 200)})`);
+    let said = ""; if (whose(s) === "ours") await sh([CLAUDE, "stop", s.id]);
+    if (whose(s) === "ours") said = (await sh([CLAUDE, "rm", s.id])).out.replace(/\s+/g, " ").slice(0, 200);   // asked again: stopping takes a while
+    const now = whose(s);
+    if (now === "ours") left.push(`session ${s.id} (claude rm ${s.id} said: ${said})`);
+    else if (now === "other") left.push(`perhaps session ${s.sid}: what is under ${s.id} now is not it, or cannot be read, so it was not touched`);
   }));
   await sleep(1000);                                            // a session that was still closing may write its last lines
   for (const id of run.codex) if (!codexRecord(id).some((f) => stat(f))) left.push(`a Codex record whose name ends in ${id}.jsonl, under ~/.codex/sessions: it is not where it was expected`);
-  for (const f of [...run.sessions.filter((s) => !jobState(s.id)).map(conversation), ...run.codex.flatMap(codexRecord)]) if (plainFile(f)) unlinkSync(f);
-  for (const f of run.sessions.filter((s) => !jobState(s.id)).map(titleOf)) if (plainFile(f)) { unlinkSync(f); try { rmdirSync(dirname(f)); } catch {} }   // rmdir: only when empty
+  const over = run.sessions.filter((s) => whose(s) === "gone");
+  for (const f of [...over.map(conversation), ...run.codex.flatMap(codexRecord)]) if (plainFile(f)) unlinkSync(f);
+  for (const f of over.map(titleOf)) if (plainFile(f)) { unlinkSync(f); try { rmdirSync(dirname(f)); } catch {} }   // rmdir: only when empty
   // removed is what is not there any more, not what a command said
   const tm = run.tmux.length ? tmuxAnswer(await sh(["tmux", "list-sessions", "-F", "#{session_name}"]).then((r) => ({ ...r, err: r.out }))) : [];
   for (const t of run.tmux) if (!tm || tm.includes(t)) left.push(`tmux session ${t}`);
@@ -166,7 +181,7 @@ async function freePort(): Promise<number> {
 }
 
 async function checks() {
-  let coord = "", codex = false;
+  let coord = "", codex = false, lastBeta = "";
   if (!(await step("a Quarterdeck of its own starts", async () => {
     writeFileSync(join(TEMP, "config.json"), JSON.stringify({ owner: "alex@example.com", port: run.port, bindTailscale: false, nodeId: "pjcheck", nodeLabel: "Check", claude: CLAUDE, lang: "en", projectThreadModel: MODEL }));
     const out = Bun.file(join(TEMP, "server.log"));
@@ -175,7 +190,7 @@ async function checks() {
     const h = await until("an answer", 20, async () => { if (srv!.exitCode !== null) throw new Error("the server exited: " + readFileSync(join(TEMP, "server.log"), "utf8").trim().slice(-200)); const x = await api("/api/hello"); return x.node?.id === "pjcheck" ? x : null; });
     codex = !NO_CODEX && !!(h.codex || Bun.which("codex")) && codexTrusts(); return `port ${run.port}, ${h.quarterdeck?.version}`;
   }))) return;
-  if (!codex) skip("Codex threads and a review", NO_CODEX ? "--no-codex" : codexTrusts() ? "no codex on this machine" : `Codex does not trust ${DIR}. To have these steps, run once:  cd ${DIR} && codex   — and choose to trust the folder`);
+  if (!codex) skip("two Codex threads", NO_CODEX ? "--no-codex" : codexTrusts() ? "no codex on this machine" : `Codex does not trust ${DIR}. To have these steps, run once:  cd ${DIR} && codex   — and choose to trust the folder`);
 
   if (!(await step("a project is built around an existing session, and the coordinator acknowledges", async () => {
     const name = `${run.name} · coordinator`; starting(name);
@@ -233,9 +248,38 @@ async function checks() {
     const o = await qd("send", "beta", "Reply with exactly: BETA-TWO"); expect(/^sent to beta/.test(o), "send said: " + o); await op("pause");
     try { await until("beta's answer", 60, async () => (await qd("read", "beta")).trimEnd().endsWith("BETA-TWO")); await threadIs("beta", "idle", 30); await sleep(7000); expect(!heard("beta", "BETA-TWO"), "it was delivered during the pause"); }
     finally { await op("resume"); }
-    await report("beta", "BETA-TWO", 60);
+    await report("beta", "BETA-TWO", 60); lastBeta = (await thread("beta")).id;
   });
   await op("update", { maxThreads: 8 });
+
+  await step("a long report arrives with its end and a line about what was left out; qd report prints all of it", async () => {
+    await op("update", { reportLimit: 1000 });
+    const o = await qd("send", "beta", "Do not use any tool. Write the numbers from 1 to 500, separated by one space, on one line, nothing left out; then a new line with exactly: LONG-END-MARK"); expect(/^sent to beta/.test(o), "send said: " + o);
+    await report("beta", "LONG-END-MARK"); const s = String(evs.find((e) => e.k === "user" && String(e.text).includes("LONG-END-MARK")).text), m = /\[… (\d+) characters left out here\. To read all of it: .* report beta (\d+) …\]/.exec(s); expect(m, "no line about the cut in: " + s.slice(0, 200));
+    const f = conversation(run.sessions.find((x) => x.id === lastBeta)!), wrote = readFileSync(f, "utf8").split("\n").flatMap((l) => { try { const d = JSON.parse(l); return d.type === "assistant" ? d.message.content.filter((b: any) => b.type === "text" && b.text.trim()).map((b: any) => b.text) : []; } catch { return []; } }).pop();
+    const all = await sh([process.execPath, join(REPO, "scripts", "qd"), "--port", String(run.port), "-p", project, "report", "beta", m![2]]).then((r) => r.raw); expect(all === wrote, `qd report printed ${all.length} characters, the thread wrote ${wrote?.length}`);
+    await op("update", { reportLimit: 0 }); return `${all.length} characters, ${m![1]} of them left out`;
+  });
+  await step("a report is held while the coordinator has a question open, and does not answer it", async () => {
+    await until("the coordinator idle", 60, async () => (await jobOf(coord))?.phase === "idle");
+    await api("/api/send", { target: `job:${coord}`, text: 'Use the AskUserQuestion tool now, once: question "Which colour?", options "Red" and "Blue". When it is answered, reply with exactly: CHOSEN and the colour.' });
+    const menu = () => api("/api/prompt", { target: `job:${coord}` }).then((r) => r.menu); await until("the question", 60, menu);
+    const o = await qd("send", "alpha", "Reply with exactly: ALPHA-HELD"); expect(/^sent to alpha/.test(o), "send said: " + o);
+    await until("the report being held", 60, async () => /waiting \(a menu is open/.test(await qd("reports"))); await sleep(6000);
+    expect(await menu(), "the question is not open any more"); expect(!heard("alpha", "ALPHA-HELD"), "the report was delivered while the question was open");
+    await api("/api/keys", { target: `job:${coord}`, data: "2" }); await until("the answer Blue", 60, () => evs.some((e) => e.k === "assistant" && /CHOSEN.*Blue/i.test(String(e.text)))); await report("alpha", "ALPHA-HELD", 60);
+  });
+  await step("no report while a background command of the thread runs, one when it has ended", async () => {
+    const count = () => evs.filter((e) => e.k === "user" && String(e.text).includes("[report from thread alpha ")).length, before = count();
+    const o = await qd("send", "alpha", "With the Bash tool and run_in_background set to true, run exactly: sleep 25   Then end your turn at once with exactly: BG-STARTED   When you are told that the command has finished, reply with exactly: BG-ENDED"); expect(/^sent to alpha/.test(o), "send said: " + o);
+    await until("the turn's end", 60, async () => (await qd("read", "alpha")).trimEnd().endsWith("BG-STARTED")); await sleep(12_000);
+    expect((await thread("alpha")).state === "working", "listed as " + (await thread("alpha")).state); expect(count() === before, "it was reported while the command ran");
+    await report("alpha", "BG-ENDED", 90); await sleep(8000); expect(count() === before + 1, `${count() - before} reports instead of one`);
+  });
+  await step("reports travel as messages between sessions, and every one is marked delivered", async () => {
+    const l = await qd("reports"); expect(!/waiting|not seen yet|NOT DELIVERED/.test(l), "reports said: " + l); const v = await view(), via = new Set<string>();
+    for (let n = 1; ; n++) { const t = inTemp(join("reports", v.id, `${n}.json`)); if (!t) break; via.add(JSON.parse(t).delivery.via); } return "via " + [...via].join(", ");
+  });
 
   await step("qd rename changes the title, not the handle", async () => {
     const title = `${run.name} renamed`, o = await qd("rename", "alpha", title); expect(o.includes("is now shown as"), "rename said: " + o);
@@ -267,17 +311,12 @@ async function checks() {
 }
 
 const reported = (name: string) => JSON.stringify(evs.filter((e) => e.k === "user" && String(e.text).includes(`[report from thread ${name} `)).map((e) => String(e.text).split("\n").slice(1).join(" ").slice(0, 120)));
-/** Two Codex threads started together in one folder (their records must not be swapped), then a review of the first by the other agent. */
+/** Two Codex threads started together in one folder: their records must not be swapped. */
 async function codexSteps() {
   await step("two Codex threads started together report under their own names", () => Promise.all([["gamma", "GAMMA-ONE"], ["delta", "DELTA-ONE"]].map(async ([name, text]) => {
     const o = await qdStart(name, "start", "--agent", "codex", "--name", name, `Reply with exactly: ${text}`); expect(o.startsWith(`started ${name} [codex]`), "start said: " + o);
     await report(name, text, 240).catch((e) => { throw new Error(`${e.message}; reported under this name: ${reported(name)}`); });
   })).then(() => {}));
-  await step("qd review of a Codex thread by Claude: a verdict is reported and the reviewer leaves the list", async () => {
-    const o = await qdStart("review-gamma", "review", "gamma"); expect(o.startsWith("started review-gamma [claude]"), "review said: " + o);
-    await report("review-gamma", "REVIEW of gamma:", 240); await threadIs("review-gamma", "done", 15);
-    return reported("review-gamma").match(/REVIEW of gamma: ?\w+/)?.[0];
-  });
 }
 
 // ───────────────────────────── main ─────────────────────────────
@@ -308,8 +347,8 @@ ${o ? [o.server || o.port ? `  a Quarterdeck from an interrupted run may still b
 Then remove its notes:  rm ${NOTES}`);
   }
   if (inFolder().length) refuse(`${DIR} is not empty: ${inFolder().slice(0, 10).join(", ")}. The check starts sessions there, so give it a folder with nothing in it.`);
-  const port = await freePort(); TEMP = mkdtempSync(join(realpathSync(tmpdir()), "qd-pjcheck-"));
-  run = { pid: process.pid, name: `${SELF_NAME} ${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`, dir: DIR, temp: TEMP, port, server: 0, starting: [], sessions: [], tmux: [], codex: [] };
+  const port = await freePort(); TEMP = mkdtempSync(join(realpathSync(tmpdir()), "qd-pjcheck-")); TEMP_ID = idOf(TEMP);
+  run = { pid: process.pid, name: `${SELF_NAME} ${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`, dir: DIR, temp: TEMP, tempId: TEMP_ID, port, server: 0, starting: [], sessions: [], tmux: [], codex: [] };
   try { writeFileSync(NOTES, JSON.stringify(run), { flag: "wx" }); } catch (e: any) { removeTemp(); refuse(`Could not write ${NOTES}: ${e?.message || e}`); }
 }
 
@@ -317,7 +356,7 @@ if (import.meta.main) {
   const t0 = Date.now(); await prepare(); let ended: Promise<void> | null = null;
   const end = () => (ended ||= (async () => {
     stopping = true; try { ws?.close(); } catch {}
-    if (results.some((r) => !r.ok)) log("\n  the test server's last lines:\n" + (() => { try { return readFileSync(join(TEMP, "server.log"), "utf8").trim().split("\n").filter((l) => !l.includes("[notify]")).slice(-25).map((l) => "    " + l).join("\n"); } catch { return ""; } })() + "\n");
+    if (results.some((r) => !r.ok)) log("\n  the test server's last lines:\n" + (() => { try { return inTemp("server.log").trim().split("\n").filter((l) => !l.includes("[notify]")).slice(-25).map((l) => "    " + l).join("\n"); } catch { return ""; } })() + "\n");
     await step("everything the check created is removed", async () => { const left = await cleanup(); expect(!left.length, "left behind, remove by hand: " + left.join("; ")); return `${run.sessions.length} Claude sessions, ${run.tmux.length} Codex terminals, the server and its temp folder`; }, true);
   })());
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => { log(`\n${s}: cleaning up`); end().then(() => process.exit(130)); });
