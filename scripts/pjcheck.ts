@@ -183,10 +183,12 @@ async function removeSession(id: string): Promise<string> {
   if (s.worktreePath && !tree) return `session ${id}: its worktree ${s.worktreePath} is not one this run recorded`;
   if (tree && stat(tree)) { const g = await sh(["git", "status", "--porcelain", "--ignored", "--untracked-files=all"], tree); if (g.code || g.out) return `session ${id}: its worktree ${tree} holds something that is not committed: ${g.out.slice(0, 120)}`; }
   const head = tree && stat(tree) ? (await sh(["git", "rev-parse", "HEAD"], tree)).out : ""; if (head && head !== rec!.tip) return `session ${id}: its worktree ${tree} is at ${head.slice(0, 12)}, a commit this run did not record`;
-  const r = await sh([CLAUDE, "rm", id]); if (!sessionIs(id)) return "";
+  // "stop" answers before the session's process has ended, and until then rm keeps it: ask again, for up to 20 seconds. Its lock is never touched.
+  const rm = async (...more: string[]) => { let r = await sh([CLAUDE, "rm", id, ...more]); for (let i = 0; i < 20 && sessionIs(id) && /still running/.test(r.out); i++) { await sleep(1000); r = await sh([CLAUDE, "rm", id, ...more]); } return r; };
+  const r = await rm(); if (!sessionIs(id)) return "";
   // It keeps a session with commits that are on no remote, and names the commit and the worktree to confirm. Confirmed only for the commit that worktree is at.
   const d = /--discard-unpushed\s+(([0-9a-f]{7,40})@[^\s'"`]+)/.exec(r.out);
-  if (d && SHA.test(head) && head.startsWith(d[2])) { const r2 = await sh([CLAUDE, "rm", id, "--discard-unpushed", d[1]]); if (!sessionIs(id)) return ""; r.out += " / " + r2.out; }
+  if (d && SHA.test(head) && head.startsWith(d[2])) { const r2 = await rm("--discard-unpushed", d[1]); if (!sessionIs(id)) return ""; r.out += " / " + r2.out; }
   return `session ${id}: claude rm said: ${r.out.replace(/\s+/g, " ").slice(0, 300)}`;
 }
 
@@ -245,6 +247,8 @@ async function cleanup(m: Made): Promise<string[]> {
   if (stat(m.temp)) { if (tempIsOurs()) rmSync(m.temp, { recursive: true, force: true }); if (stat(m.temp)) left.push(m.temp); }
   unlinkSync(join(DIR, MARKER)); return left;
 }
+/** Files in the folder that are not the check's — known only once its own are gone, which is when the manifest is. */
+const others = () => (stat(join(DIR, MARKER)) ? [] : foreign());
 const leftBehind = (left: string[]) => "left behind, remove by hand: " + left.join("; ");
 
 // ───────────────────────────── the test server ─────────────────────────────
@@ -440,10 +444,10 @@ async function prepare(): Promise<Made> {
     const old: Made | null = readJson(join(dir, MARKER));
     if (!old || !old.name || !["files", "objects", "dirs", "trees", "slugs", "intents", "sessions", "sids", "tmux", "codex"].every((k) => Array.isArray((old as any)[k]))) refuse(`${join(dir, MARKER)} is not a manifest this version can read; look at it and remove it by hand.`);
     if (old!.pid && (await psOf(old!.pid)).includes("pjcheck.ts")) refuse(`Another pjcheck (process ${old!.pid}) is running in ${dir}.`);
-    log("An earlier run was cut off; removing what it left."); const left = await cleanup(old!), others = foreign(); if (left.length) refuse(leftBehind(left) + (others.length ? `; and not the check's own, left alone: ${others.slice(0, 10).join(", ")}` : "")); made = null;
+    log("An earlier run was cut off; removing what it left."); const left = await cleanup(old!), theirs = others(); if (left.length) refuse(leftBehind(left) + (theirs.length ? `; and not the check's own, left alone: ${theirs.slice(0, 10).join(", ")}` : "")); made = null;
   }
-  const others = foreign();
-  if (others.length) refuse(`${dir} is not empty. The check needs a folder with nothing of yours in it, and has left these alone: ${others.slice(0, 10).join(", ")}${others.length > 10 ? ` and ${others.length - 10} more` : ""}`);
+  const found = foreign();
+  if (found.length) refuse(`${dir} is not empty. The check needs a folder with nothing of yours in it, and has left these alone: ${found.slice(0, 10).join(", ")}${found.length > 10 ? ` and ${found.length - 10} more` : ""}`);
   const temp = mkdtempSync(join(tmpdir(), "qd-pjcheck-")), name = `${SELF_NAME} ${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
   const own = { "README.md": "A throw-away repository of Quarterdeck's project check.\n", [".git/" + TAG]: name, ".git/info/exclude": `.claude/\n.quarterdeck/\n${MARKER}\n` };
   const m: Made = { name, pid: process.pid, started: Date.now(), temp, port: await freePort(), server: null,
@@ -465,7 +469,7 @@ if (import.meta.main) {
   const end = () => (ended ||= (async () => {
     stopping = true; try { ws?.close(); } catch {}
     if (results.some((r) => !r.ok)) log("\n  the test server's last lines:\n" + (() => { try { return readFileSync(join(m.temp, "server.log"), "utf8").trim().split("\n").filter((l) => !l.includes("[notify]")).slice(-25).map((l) => "    " + l).join("\n"); } catch { return ""; } })() + "\n");
-    await step("everything the check created is removed", async () => { const left = [...await cleanup(m), ...foreign().map((f) => join(DIR, f) + " (not made by the check itself; keep it if it is yours)")]; expect(!left.length, leftBehind(left)); return `${m.sessions.length} Claude sessions, ${m.tmux.length} Codex terminals, the server and its folder`; }, true);
+    await step("everything the check created is removed", async () => { const left = [...await cleanup(m), ...others().map((f) => join(DIR, f) + " (not made by the check itself; keep it if it is yours)")]; expect(!left.length, leftBehind(left)); return `${m.sessions.length} Claude sessions, ${m.tmux.length} Codex terminals, the server and its folder`; }, true);
   })());
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => { log(`\n${s}: cleaning up`); end().then(() => process.exit(130)); });
   log(`Quarterdeck project check in ${DIR}, as "${m.name}"`);

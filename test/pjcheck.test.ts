@@ -31,7 +31,7 @@ beforeAll(() => {
 case "$1" in agents) echo "[]";;
 --bg) while [ $# -gt 0 ]; do [ "$1" = -n ] && n="$2"; shift; done; mkdir -p "${JOBS}/aaaa1111"
   printf '{"name":"%s","cwd":"%s","createdAt":"${AT}","sessionId":"${uuid(1)}"}' "$n" "$PWD" > "${JOBS}/aaaa1111/state.json"; touch "${T}/asked"; sleep 8;;
-rm) j="${JOBS}/$2"; if [ -f "$j/stuck" ]; then echo "it does not want to"; exit 1; fi
+rm) j="${JOBS}/$2"; if [ -f "$j/busy" ]; then rm "$j/busy"; echo "a lock names a process that is still running (pid 1)"; exit 1; fi; if [ -f "$j/stuck" ]; then echo "it does not want to"; exit 1; fi
   if [ -f "$j/unpushed" ]; then if [ "$3 $4" != "--discard-unpushed $(cat "$j/unpushed")" ]; then echo "has unpushed commits; to discard: claude rm $2 --discard-unpushed $(cat "$j/unpushed")"; exit 1; fi; rm -r "$(cat "$j/tree")"; fi
   rm -r "$j";; esac\n`);
   tool(join(bin, "tmux"), `echo "$*" >> "${T}/calls-tmux"
@@ -83,9 +83,9 @@ test("a session, a process, a terminal and a record count only while they are th
 });
 
 test("what was recorded is removed; what cannot be is reported, and the manifest stays for the next run", async () => {
-  const D = folders[3], rec = record(uuid(9), "hello"); job("ffff1111", "a", D); job("ffff2222", "b", D); put(join(JOBS, "ffff2222/stuck"), "");
-  manifest(D, { sessions: ["ffff1111", "ffff2222"].map((id) => ({ id, created: AT })), tmux: [{ name: "cx-aaaa", id: "$1", created: "100", record: uuid(9) }], codex: [{ id: uuid(9), path: rec }] });
-  const err = await recover(D); expect(err).toContain("session ffff2222: claude rm said: it does not want to"); expect(err).not.toContain("ffff1111"); expect(existsSync(join(JOBS, "ffff1111"))).toBe(false);
+  const D = folders[3], rec = record(uuid(9), "hello"); job("ffff1111", "a", D); job("ffff2222", "b", D); put(join(JOBS, "ffff2222/stuck"), ""); put(join(JOBS, "ffff1111/busy"), ""); put(join(D, "README.md"), "ours");   // the first one is still ending when it is asked
+  manifest(D, { files: [{ path: "README.md", text: "ours" }], sessions: ["ffff1111", "ffff2222"].map((id) => ({ id, created: AT })), tmux: [{ name: "cx-aaaa", id: "$1", created: "100", record: uuid(9) }], codex: [{ id: uuid(9), path: rec }] });
+  const err = await recover(D); expect(err).toContain("session ffff2222: claude rm said: it does not want to"); expect(err).not.toContain("ffff1111"); expect(err).not.toContain("README.md"); expect(calls("claude").filter((c) => c.includes("ffff1111"))).toEqual(["rm ffff1111", "rm ffff1111"]); expect(existsSync(join(JOBS, "ffff1111"))).toBe(false);
   expect(existsSync(rec)).toBe(false); expect(calls("tmux").filter((c) => c.startsWith("kill"))).toEqual(["kill-session -t $1"]); expect(existsSync(join(D, ".qd-pjcheck.json"))).toBe(true);
 });
 
