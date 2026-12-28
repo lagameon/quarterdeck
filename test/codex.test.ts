@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState } from "../lib/codex";
+import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState, tmuxAnswer } from "../lib/codex";
 
 const lines = readFileSync(join(import.meta.dir, "fixtures", "codex-rollout.jsonl"), "utf8").split("\n").filter(Boolean);
 const evs = lines.flatMap(codexEvents);
@@ -94,4 +94,24 @@ test("only the first message of a record counts, read whole and without Codex's 
   const own = [...notes, line("user", "hello"), line("assistant", "hi"), line("user", "do it")].join("\n");
   expect(claimCodex([{ tmux: "cx-a", cwd: "/p", at: 1, prompt: "do it" }], [{ id: "r", cwd: "/p", at: 2, first: codexFirst(own) }])).toEqual([]);
   expect(codexFirst(lines.join("\n"))).not.toBe("");
+});
+
+test("a terminal is gone only after two answers of tmux without it; a failed query says nothing; one that turns up again is back", () => {
+  const T = new Terminals(), k = ["cx-a"]; T.saw("cx-a", 1000);
+  T.read([], 900, k); T.read([], 5000, k); expect(T.gone("cx-a")).toBeUndefined();              // a list from before its start does not count, nor does one reading
+  T.read(null, 9000, k); T.read([], 5500, k); expect(T.gone("cx-a")).toBeUndefined();           // no answer; two readings of the same moment
+  T.read(["cx-a"], 6000, k); T.read([], 8000, k); expect(T.gone("cx-a")).toBeUndefined();        // it was there in between: counted afresh
+  T.read([], 10_000, k); expect(T.gone("cx-a")).toBe(8000);
+  T.read(null, 11_000, k); expect(T.gone("cx-a")).toBe(8000);
+  T.read(["cx-a"], 12_000, k); expect(T.gone("cx-a")).toBeUndefined();
+  // …and is matched again
+  const s = { tmux: "cx-a", cwd: "/p", at: 1000, prompt: "do it", gone: T.gone("cx-a") };
+  expect(claimCodex([s], [{ id: "r", cwd: "/p", at: 9000, first: "do it" }])).toEqual([{ id: "r", tmux: "cx-a" }]);
+});
+test("what tmux answers, and what is no answer", () => {
+  expect(tmuxAnswer({ code: 0, out: "a\t1\nb\t1\n", err: "" })).toEqual(["a\t1", "b\t1"]);
+  expect(tmuxAnswer({ code: 1, out: "", err: "no server running on /tmp/tmux-501/default" })).toEqual([]);
+  expect(tmuxAnswer({ code: 1, out: "", err: "error connecting to /tmp/tmux-501/default (No such file or directory)" })).toEqual([]);
+  expect(tmuxAnswer({ code: 1, out: "", err: "error connecting to /tmp/tmux-501/default (Permission denied)" })).toBeNull();
+  expect(tmuxAnswer({ code: -1, out: "", err: "" })).toBeNull();                                  // killed after the timeout, or not started
 });

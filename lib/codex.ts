@@ -49,6 +49,27 @@ export function claimCodex(starts: CodexStart[], records: CodexRecord[]): { id: 
   });
 }
 
+/** Which terminals are gone. One is only when two answers of tmux, asked at least two seconds apart and after it was last seen, do not
+ *  name it; a query that failed says nothing, and one that turns up again is back. Times are when tmux was asked, not when it answered. */
+export class Terminals {
+  private seen = new Map<string, number>(); private missing = new Map<string, { since: number; sure: boolean }>();
+  saw(name: string, at: number) { if (at >= (this.seen.get(name) || 0)) { this.seen.set(name, at); this.missing.delete(name); } }
+  /** One reading: `names` = what tmux listed, null = it could not be asked. `known`: the terminals that matter. */
+  read(names: string[] | null, asked: number, known: string[]) {
+    if (names) for (const n of known) {
+      if (names.includes(n)) { this.saw(n, asked); continue; }
+      const m = this.missing.get(n); if (asked <= (this.seen.get(n) || 0)) continue;                  // asked before it was there
+      if (!m) this.missing.set(n, { since: asked, sure: false }); else if (asked - m.since >= 2000) m.sure = true;
+    }
+    for (const x of [this.seen, this.missing]) for (const n of x.keys()) if (!known.includes(n)) x.delete(n);
+  }
+  /** When it was first missed, once that is certain; undefined = there, or not known to be gone. */
+  gone(name: string): number | undefined { const m = this.missing.get(name); return m?.sure ? m.since : undefined; }
+}
+/** What `tmux list-sessions` said: its lines, or null when that is no answer (killed, not started, an error). No server running = no sessions. */
+export const tmuxAnswer = (r: { code: number; out: string; err: string }): string[] | null =>
+  r.code === 0 ? r.out.split("\n").filter(Boolean) : r.code > 0 && /no server running|No such file or directory|no sessions/i.test(r.err) ? [] : null;
+
 type Ev = { k: string; id: string; ts: string; [x: string]: unknown };
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…" : s);
 const textOf = (content: unknown) => (Array.isArray(content) ? content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("\n") : typeof content === "string" ? content : "");

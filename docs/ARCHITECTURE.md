@@ -112,7 +112,7 @@ Your Codex sessions as conversations, started and resumed in tmux; the installed
 - **Endpoints:** `POST /api/codex/start` (`cwd`, `prompt`, or `resume`; `quiet` = no notify hook, `noAsk` = never stop to ask), `POST /api/codex/update`.
 - **State:** `codexSeen` / `codexById` (first line of each file), `codex_tmux.json`, and `codexPending`: a session started
   here gets the record whose first message is the one it was started with (`claimCodex`). Records are written by a process all Codex terminals share, so a process id
-  does not help. Two terminals with the same message, or none, in one folder at the same time stay unlinked rather than being guessed.
+  does not help. Two terminals with the same message, or none, in one folder at the same time stay unlinked rather than being guessed. A terminal counts as closed only after two answers of tmux without it (`Terminals`); a failed query (`tmuxAnswer`) changes nothing.
 - **Depends on:** `~/.codex/sessions`, tmux (names begin with `cx-`), npm or Homebrew for updates.
 
 ### Transcript parsing and the tail stream

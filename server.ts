@@ -12,7 +12,7 @@ import { inputBox, notesOf } from "./lib/notes";
 import { pendingQuestion, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reportText, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
-import { claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState, type CodexMeta, type CodexStart } from "./lib/codex";
+import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { mergeBranch } from "./lib/land";
@@ -440,13 +440,16 @@ async function cxAskTick(names: string[]) {
   await Promise.all(names.filter((n) => /^cx-/.test(n)).map(async (n) => { try { const r = await run(["tmux", "capture-pane", "-p", "-t", n], { timeoutMs: 3000 }); if (r.code === 0 && codexAsks(r.out)) s.add(n); } catch {} }));
   cxAsking = s;
 }
-async function listTmux(): Promise<TmuxS[]> {
-  const r = await run(["tmux", "list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{pane_current_path}\t#{pane_current_command}"], { timeoutMs: 3000 });
-  if (r.code !== 0) return [];
-  return r.out.trim().split("\n").filter(Boolean).map((l) => {
+// `asked`: when tmux was asked. A query that failed keeps the last list and has asked = 0: it is no evidence that a session is gone.
+let tmuxLast: TmuxS[] = [];
+async function listTmux(): Promise<{ list: TmuxS[]; asked: number }> {
+  const asked = Date.now(), r = await run(["tmux", "list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{pane_current_path}\t#{pane_current_command}"], { timeoutMs: 3000 });
+  const lines = tmuxAnswer(r); if (!lines) return { list: tmuxLast, asked: 0 };
+  tmuxLast = lines.map((l) => {
     const [name, w, a, act, path, command] = l.split("\t");
     return { kind: "tmux", name, windows: +w, attached: +a, activity: +act * 1000, path, command } as TmuxS;
   });
+  return { list: tmuxLast, asked };
 }
 
 // ───────────────────────────── transcript parsing ─────────────────────────────
@@ -587,13 +590,15 @@ function codexTitle(cf: CodexFile): string {
   if (title) cf.title = title;                                               // a session without a message yet is asked again next time
   return title || `Codex ${cf.meta.id.slice(0, 8)}`;
 }
-function listCodex(tmuxNames: string[]) {
+const codexTerms = new Terminals(), codexGone = new Map<string, string>();   // terminal → the session it ran, should it turn up again
+function listCodex(tmux: { list: TmuxS[]; asked: number }) {
   codexScan();
   const mine = [...codexById.values()].filter((c) => c.meta.mine);
   // Sessions started from here get the record that begins with the message they were started with (claimCodex). One whose
   // terminal was closed stays for a while as a rival: a record it may have left must not go to another.
   codexPending = codexPending.filter((p) => Date.now() - p.at < 30 * 60_000);
-  for (const p of codexPending) if (!p.gone && !tmuxNames.includes(p.tmux)) p.gone = Date.now();
+  codexTerms.read(tmux.asked ? tmux.list.map((x) => x.name) : null, tmux.asked, [...codexPending.map((p) => p.tmux), ...Object.values(codexTmux), ...codexGone.keys()]);
+  for (const p of codexPending) p.gone = codexTerms.gone(p.tmux);
   if (codexPending.some((p) => !p.gone)) {
     const since = Math.min(...codexPending.map((p) => p.at));
     const recs = mine.filter((c) => !codexTmux[c.meta.id] && Date.parse(c.meta.at) >= since && codexPending.some((p) => p.cwd === c.meta.cwd))
@@ -602,8 +607,10 @@ function listCodex(tmuxNames: string[]) {
     for (const g of got) codexTmux[g.id] = g.tmux;
     if (got.length) { codexPending = codexPending.filter((p) => !got.some((g) => g.tmux === p.tmux)); confWrite("codex_tmux.json", codexTmux); }
   }
-  let dropped = false; for (const [id, name] of Object.entries(codexTmux)) if (!tmuxNames.includes(name)) { delete codexTmux[id]; dropped = true; }
-  if (dropped) confWrite("codex_tmux.json", codexTmux);
+  let changed = false;
+  for (const [id, name] of Object.entries(codexTmux)) if (codexTerms.gone(name)) { delete codexTmux[id]; codexGone.set(name, id); changed = true; }
+  for (const [name, id] of codexGone) if (!codexTerms.gone(name)) { codexGone.delete(name); if (!codexTmux[id]) { codexTmux[id] = name; changed = true; } }
+  if (changed) confWrite("codex_tmux.json", codexTmux);
   const out: any[] = [];
   for (const c of mine) {
     let mtime = 0; try { mtime = statSync(c.path).mtimeMs; } catch { continue; }
@@ -699,6 +706,7 @@ async function actCodexStart(body: any) {
   if (prompt) cmd.push("--", prompt);                                         // "--": a message that starts with "-" is not an option
   const at = Date.now(), r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
   if (r.code !== 0) { console.warn(`[codex] start failed: ${(r.err || r.out).trim().slice(0, 200)}`); return json({ error: (r.err || r.out || "tmux failed").trim().slice(0, 300) }, 500); }
+  codexTerms.saw(name, Date.now());                                            // a list asked for before this moment says nothing about it
   if (resume) { codexTmux[resume] = name; confWrite("codex_tmux.json", codexTmux); } else codexPending.push({ tmux: name, cwd, at, prompt });
   console.log(`[codex] ${resume ? "resume " + resume.slice(0, 8) : "new"} in tmux ${name}`);
   return json({ ok: true, tmux: name });
@@ -1657,7 +1665,7 @@ async function pjTick() {
   try { pjNodeWatch(); } catch {}
   if (pjBusy || !pj.projects.length) return; pjBusy = true;
   try {
-    if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { const names = (await listTmux()).map((x) => x.name); await cxAskTick(names); pjCodexLocal = listCodex(names); } catch {} }
+    if (pj.projects.some((p) => p.threads.some((t) => t.agent === "codex" && t.node === ""))) { try { const tm = await listTmux(); await cxAskTick(tm.list.map((x) => x.name)); pjCodexLocal = listCodex(tm); } catch {} }
     const snap = pjSnapshot(); let dirty = false; await pjQuotaTick();
     for (const p of pj.projects) {
       const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
@@ -1993,10 +2001,10 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const jobs = listJobs();
       const jobSids = new Set(jobs.map((j) => j.sessionId));
       const transcripts = listTranscripts(Number(url.searchParams.get("limit") || 40), jobSids);
-      const tmux0 = await listTmux(); await cxAskTick(tmux0.map((x) => x.name));
+      const tm = await listTmux(), tmux0 = tm.list; await cxAskTick(tmux0.map((x) => x.name));
       const tmux = tmux0.map((x) => ({ ...x, agent: agentOf(x.name), ...(cxAsking.has(x.name) ? { ask: true } : {}) }));
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
-      let codex: any[] = []; try { codex = listCodex(tmux.map((x) => x.name)).map((c: any) => (c.tmux && cxAsking.has(c.tmux) ? { ...c, asking: true } : c)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
+      let codex: any[] = []; try { codex = listCodex(tm).map((c: any) => (c.tmux && cxAsking.has(c.tmux) ? { ...c, asking: true } : c)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
       pjCodexLocal = codex;
       return json({ jobs, transcripts, tmux, codex, cwds, marks, projects: pjView(), handoffs: Object.fromEntries(handoffs), ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }
