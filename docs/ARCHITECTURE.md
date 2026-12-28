@@ -219,7 +219,7 @@ One page for several machines.
 - **Where:** `scripts/pjcheck.ts`, run by hand (`bun run pjcheck --cwd <folder>`), never by the server or the GitHub workflow: it needs a Claude login.
 - It starts this checkout's server on a free port with a temporary config, builds a project around a throw-away Haiku session and walks
   through threads, reports, limits, pause, budget, rename, review and removal; with Codex installed, one Codex thread and one Codex review too.
-- **What it created** is listed in `.qd-pjcheck.json` in the folder while it runs; the repository's data is in the check's temp folder. `cleanup` removes exactly what is listed, file by file, never a file it did not make, — also after a failure, after
+- **What it created** is listed in `.qd-pjcheck.json` in the folder while it runs, and `.git` carries the run's name. `cleanup` removes exactly what is listed, file by file, never a file it did not make, — also after a failure, after
   Ctrl-C, and, for a run that was killed, at the start of the next one. The folder must be empty and trusted by Claude Code.
 - **Names:** every session of both checks is called `qd self-check` or `qd self-check …` (`lib/selfname.ts`); `watchJobs` and the page's `notifyTransitions` keep those out of pushes, toasts and sounds.
 

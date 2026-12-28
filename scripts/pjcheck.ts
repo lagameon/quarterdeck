@@ -9,9 +9,10 @@
 // The server is this checkout's, on a free port, with a temporary config and data folder; the one you use is never
 // contacted. Claude sessions run on Haiku. With Codex installed, one Codex thread and one Codex review run as well.
 // Exit code 0 = nothing failed; 1 = something failed; 2 = it could not start.
-import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
+import { codexFirst, tmuxAnswer } from "../lib/codex";
 import { SELF_NAME, isSelfCheck } from "../lib/selfname";
 
 const HOME = homedir(), REPO = dirname(import.meta.dir), MODEL = "haiku", LIVE_PORT = 7690;
@@ -55,8 +56,8 @@ const expect = (ok: unknown, why: string) => { if (!ok) throw new Error(why); };
 // ───────────────────────────── what this run created ─────────────────────────────
 // The manifest: every file, session and terminal of the check, written down before or as it is made, in the folder itself
 // (.qd-pjcheck.json), so that the next run can clean up after one that was killed. Only what it names is removed, file by
-// file; anything else in the folder is somebody's and stays. The repository's data lives in the temp folder, so that the
-// folder holds nothing but small files that can be recognised by their content, and what git and Claude Code put under .claude/worktrees.
+// file; anything else in the folder is somebody's and stays. (.git has to be a real one: with its data elsewhere Claude Code
+// takes the folder for a worktree and gives threads none of their own.)
 type Made = { files: { path: string; text: string }[]; trees: string[]; pid: number; name: string; dir: string; temp: string; server: number; port: number; ids: string[]; sids: string[]; tmux: string[]; codex: string[]; codexTrusted: boolean; slugs: string[]; started: number };
 const markerOf = (dir: string) => join(dir, ".qd-pjcheck.json");
 let made: Made | null = null;
@@ -84,11 +85,11 @@ function collect(m: Made) {
     if (m.ids.includes(id)) { if (String(s.worktreePath || "").startsWith(join(m.dir, ".claude", "worktrees") + "/")) note(m.trees, String(s.worktreePath)); note(m.sids, s.sessionId); note(m.sids, s.resumeSessionId); }
   }
 }
-function codexRecords(m: Made): string[] {                      // by id, or — one that never got listed — by the run's name in its first message
+function codexRecords(m: Made): string[] {                      // by id, or — one that never got listed — by the run's name in the first message, which is the thread's brief
   const out: string[] = []; const root = join(HOME, ".codex", "sessions");
   const walk = (d: string, depth: number) => { for (const n of ls(d)) { const p = join(d, n);
     if (depth < 3) walk(p, depth + 1);
-    else if (n.endsWith(".jsonl")) try { if (m.codex.some((c) => n.includes(c)) || (statSync(p).mtimeMs > m.started && readFileSync(p, "utf8").includes(`in the project "${m.name}"`))) out.push(p); } catch {} } };
+    else if (n.endsWith(".jsonl")) try { if (m.codex.some((c) => n.endsWith(`-${c}.jsonl`)) || (statSync(p).mtimeMs > m.started && codexFirst(readFileSync(p, "utf8")).includes(`in the project "${m.name}"`))) out.push(p); } catch {} } };
   walk(root, 0); return out;
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -96,9 +97,32 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 const ours = async (m: Made) => alive(m.server) && (await sh(["ps", "-o", "command=", "-p", String(m.server)])).out.includes("server.ts") &&
   (await fetch(`http://127.0.0.1:${m.port}/api/hello`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json(), () => null) as any)?.node?.id === "pjcheck";
 
-/** Remove everything `m` names, and nothing else. Returns what of it is still there. */
+const transcriptsOf = (m: Made) => slugsOf(m.dir).flatMap((slug) => m.sids.flatMap((sid) => [join(TRANSCRIPTS, slug, `${sid}.jsonl`), join(TRANSCRIPTS, slug, sid)])).filter((f) => existsSync(f));
+/** The repository: only one that carries this run's name, and in it only what git itself keeps there. A hook, or any other file, was put there by somebody. */
+const TAG = "qd-pjcheck", GIT_FILES = ["HEAD", "config", "index", "packed-refs", "COMMIT_EDITMSG", "ORIG_HEAD", "FETCH_HEAD", "gc.log", "info/exclude", "info/refs"], GIT_DATA = ["objects", "refs", "logs", "worktrees"];
+function removeRepo(m: Made) {
+  const g = join(m.dir, ".git"); try { if (readFileSync(join(g, TAG), "utf8") !== m.name) return; } catch { return; }
+  for (const f of GIT_FILES) rmSync(join(g, f), { force: true });
+  for (const d of GIT_DATA) rmSync(join(g, d), { recursive: true, force: true });
+  try { rmdirSync(join(g, "info")); } catch {} unlinkSync(join(g, TAG)); try { rmdirSync(g); } catch {}
+}
+/** What `m` names, or carries the run's name, and is there now. This is what "removed" is judged by, not what the removing commands said. */
+async function remaining(m: Made): Promise<string[]> {
+  collect(m); const out: string[] = [];
+  if (srv?.pid === m.server ? srv.exitCode === null && srv.signalCode === null : m.server && (await ours(m))) out.push(`the test server (pid ${m.server})`);
+  for (const id of m.ids) if (existsSync(join(JOBS, id, "state.json"))) out.push(`session ${id}`);
+  out.push(...transcriptsOf(m), ...codexRecords(m), ...m.trees.filter((t) => existsSync(t)));
+  if (m.tmux.length) {
+    const r = await sh(["tmux", "list-sessions", "-F", "#{session_name}"]), names = tmuxAnswer({ code: r.code, out: r.out, err: r.out });
+    if (!names) out.push(`perhaps the tmux sessions ${m.tmux.join(", ")}: tmux did not answer (${r.out.slice(0, 80)})`); else out.push(...m.tmux.filter((t) => names.includes(t)).map((t) => `tmux session ${t}`));
+  }
+  if (!m.codexTrusted && codexTrusts(m.dir)) out.push(`the entry for ${m.dir} in ${CODEX_CONF}`);
+  return out;
+}
+
+/** Remove everything `m` names, and nothing else; then look again. Returns what of it is still there. */
 async function cleanup(m: Made): Promise<string[]> {
-  const left: string[] = [];
+  const why: string[] = [];
   collect(m);
   if (m.server && alive(m.server)) {                            // only if it is still our server, not a later process with its number
     if (srv?.pid === m.server || (await ours(m))) {
@@ -106,7 +130,6 @@ async function cleanup(m: Made): Promise<string[]> {
       for (let i = 0; i < 20 && alive(m.server); i++) await sleep(250);
       if (alive(m.server)) { try { process.kill(m.server, "SIGKILL"); } catch {} await sleep(300); }
     }
-    if (alive(m.server) && srv?.pid === m.server) left.push(`the test server (pid ${m.server})`);
   }
   collect(m);                                                   // a thread that was being started when the server stopped
   await Promise.all(m.tmux.map((t) => sh(["tmux", "kill-session", "-t", "=" + t])));
@@ -117,28 +140,25 @@ async function cleanup(m: Made): Promise<string[]> {
   }
   const rm = async (id: string) => { if (!existsSync(join(JOBS, id, "state.json"))) return ""; await sh([CLAUDE, "stop", id]); const r = await sh([CLAUDE, "rm", id]); return existsSync(join(JOBS, id, "state.json")) ? r.out : ""; };
   await Promise.all(m.ids.map(rm)); collect(m);
-  for (const id of m.ids) { const why = await rm(id); if (why) left.push(`session ${id} (${why.slice(0, 160)})`); }
-  for (const slug of slugsOf(m.dir)) {
-    const d = join(TRANSCRIPTS, slug);
-    for (const sid of m.sids) { rmSync(join(d, `${sid}.jsonl`), { force: true }); rmSync(join(d, sid), { recursive: true, force: true }); }
-    if (!m.slugs.includes(slug)) { try { rmdirSync(join(d, "memory")); } catch {} try { rmdirSync(d); } catch {} }   // rmdir: only when empty
-  }
-  for (const f of codexRecords(m)) { try { unlinkSync(f); } catch { left.push(f); } }
+  for (const id of m.ids) { const said = await rm(id); if (said) why.push(`claude rm ${id}: ${said.slice(0, 160)}`); }
+  const records = () => { for (const f of transcriptsOf(m)) rmSync(f, { recursive: true, force: true }); for (const f of codexRecords(m)) { try { unlinkSync(f); } catch {} } };
+  records(); await sleep(1000); records();                      // twice: an agent that was still closing may write its record once more
+  for (const slug of slugsOf(m.dir)) if (!m.slugs.includes(slug)) { const d = join(TRANSCRIPTS, slug); try { rmdirSync(join(d, "memory")); } catch {} try { rmdirSync(d); } catch {} }   // rmdir: only when empty
   if (!m.codexTrusted && codexTrusts(m.dir)) {                   // Codex remembered the folder because we answered its question: forget it again
     const lines = readFileSync(CODEX_CONF, "utf8").split("\n"), a = lines.indexOf(`[projects.${JSON.stringify(m.dir)}]`);
     let b = a + 1; while (b < lines.length && !lines[b].startsWith("[")) b++;
     lines.splice(a, b - a); writeFileSync(CODEX_CONF, lines.join("\n"));
   }
-  const tm = (await sh(["tmux", "list-sessions", "-F", "#{session_name}"])).out.split("\n"); for (const t of m.tmux) if (tm.includes(t)) left.push(`tmux session ${t}`);
   // `claude rm` takes a worktree away with its session. One that is left: git removes it, but not when it holds something git does not know.
-  for (const t of m.trees) if (existsSync(t)) { await sh(["git", "worktree", "remove", t], m.dir); if (existsSync(t)) left.push(`${t} (git would not remove it: it holds changes or files that are not committed)`); }
+  for (const t of m.trees) if (existsSync(t)) { await sh(["git", "worktree", "remove", t], m.dir); if (existsSync(t)) why.push(`${t}: git would not remove it, it holds changes or files that are not committed`); }
   // While something of ours is still there, the manifest and the repository stay, for the next run to finish.
-  if (left.length) return left;
+  const left = await remaining(m); if (left.length) return [...left, ...why];
+  removeRepo(m);
   for (const f of m.files) { try { if (readFileSync(f.path, "utf8") === f.text) unlinkSync(f.path); } catch {} }
   for (const d of [join(m.dir, ".claude", "worktrees"), join(m.dir, ".claude")]) { try { rmdirSync(d); } catch {} }   // rmdir: only when empty
   if (basename(m.temp).startsWith("qd-pjcheck-") && dirname(m.temp) === tmpdir()) rmSync(m.temp, { recursive: true, force: true });   // made by this check with mkdtemp, outside the folder
-  rmSync(markerOf(m.dir), { force: true });
-  return left;
+  if (existsSync(m.temp)) return [m.temp];
+  rmSync(markerOf(m.dir), { force: true }); return [];
 }
 
 // ───────────────────────────── the test server ─────────────────────────────
@@ -326,11 +346,12 @@ async function prepare(): Promise<Made> {
   }
   const others = foreign(dir);
   if (others.length) refuse(`${dir} is not empty. The check needs a folder with nothing of yours in it, and has left these alone: ${others.slice(0, 10).join(", ")}${others.length > 10 ? ` and ${others.length - 10} more` : ""}`);
-  const temp = mkdtempSync(join(tmpdir(), "qd-pjcheck-")), repo = join(temp, "repo.git"), readme = "A throw-away repository of Quarterdeck's project check.\n";
-  const m: Made = { files: [{ path: join(dir, ".git"), text: `gitdir: ${repo}\n` }, { path: join(dir, "README.md"), text: readme }], trees: [], pid: process.pid, name: `${SELF_NAME} ${Math.random().toString(16).slice(2, 6)}`, dir, temp, server: 0, port: await freePort(), ids: [], sids: [], tmux: [], codex: [], codexTrusted: codexTrusts(dir), slugs: slugsOf(dir), started: Date.now() };
+  const temp = mkdtempSync(join(tmpdir(), "qd-pjcheck-")), readme = "A throw-away repository of Quarterdeck's project check.\n";
+  const m: Made = { files: [{ path: join(dir, "README.md"), text: readme }], trees: [], pid: process.pid, name: `${SELF_NAME} ${Math.random().toString(16).slice(2, 6)}`, dir, temp, server: 0, port: await freePort(), ids: [], sids: [], tmux: [], codex: [], codexTrusted: codexTrusts(dir), slugs: slugsOf(dir), started: Date.now() };
   writeFileSync(markerOf(dir), JSON.stringify(m), { flag: "wx" }); made = m;
-  for (const c of [["init", "-q", "-b", "main", `--separate-git-dir=${repo}`], ["config", "user.name", "Alex"], ["config", "user.email", "alex@example.com"], ["config", "commit.gpgsign", "false"]]) await sh(["git", ...c], dir);
-  writeFileSync(join(dir, "README.md"), readme, { flag: "wx" }); appendFileSync(join(repo, "info", "exclude"), ".claude/\n.quarterdeck/\n.qd-pjcheck.json\n");
+  mkdirSync(join(dir, ".git")); writeFileSync(join(dir, ".git", TAG), m.name);
+  for (const c of [["init", "-q", "-b", "main", "--template="], ["config", "user.name", "Alex"], ["config", "user.email", "alex@example.com"], ["config", "commit.gpgsign", "false"]]) await sh(["git", ...c], dir);
+  writeFileSync(join(dir, "README.md"), readme, { flag: "wx" }); mkdirSync(join(dir, ".git", "info"), { recursive: true }); appendFileSync(join(dir, ".git", "info", "exclude"), ".claude/\n.quarterdeck/\n.qd-pjcheck.json\n");
   await sh(["git", "add", "README.md"], dir); const c = await sh(["git", "commit", "-q", "-m", "Start"], dir); if (c.code) { await cleanup(m); refuse("git commit failed: " + c.out); }
   return m;
 }
