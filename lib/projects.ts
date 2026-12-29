@@ -17,7 +17,7 @@ export type Thread = {
   state?: ThreadState; landed?: string;                                      // last state reported · branch head that was merged
   since?: number; nudged?: number;                                           // working since · when the coordinator was last told it is still at it
   said?: string;                                                             // the mark of the last message reported (msgMark); "" = it had none when it was started, absent = not looked at yet
-  key?: string;                                                               // this one thread, whatever others are called: what it wrote into the project memory belongs to it. A session that takes over from it (handoff) is the same thread
+  key?: string;                                                               // of this one start: part of the qd command it is given, and what it wrote into the project memory belongs to it. A session that takes over from it (handoff) goes on with it
   noted?: number[];                                                           // the entries it has added to the project memory since its last report
   user?: string[];                                                           // what the user wrote to it directly since its last report
   done?: number;                                                             // when it was marked finished: out of the way and not counted, until it is given work again

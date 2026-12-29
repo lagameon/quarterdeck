@@ -1688,8 +1688,7 @@ const pj: { projects: Project[]; kept?: Record<string, Memory>; heard?: Record<s
 for (const p of pj.projects) memoryOf(p);                                   // notes from before there was a memory become entries of it
 // With a full disk the old record stays, and what was to be saved is reported as not saved.
 function pjSave() {
-  let f = join(CONF_DIR, "projects.json"); try { f = realpathSync(f); } catch {}                                          // it may be a link into the user's own collection of settings
-  replaceFile(f, JSON.stringify(pj, null, 2));
+  replaceFile(join(CONF_DIR, "projects.json"), JSON.stringify(pj, null, 2));                                             // it may be a link into the user's own collection of settings
 }
 // The hourly limit is a guard against a project that spins (coordinator and thread answering each other without end), not a
 // budget for honest work: four busy threads reach 40 reports and instructions in an hour easily. So it grows with the number
@@ -1985,24 +1984,25 @@ const qdPrefix = (id: string) => `${QD} -p ${id}`;
 
 // ── project memory (lib/pjmemory.ts): the coordinator writes with the prefix above, a thread with this one
 const BOX = process.env.QUARTERDECK_BOX || boxPath(PORT); let boxOn = existsSync(BOX);   // for a sandboxed thread (lib/qdbox.ts); made when the first Codex session starts
-/** The command of a thread, for the machine it runs on. "" = the Quarterdeck there is too old to have one, or was never reached. */
+/** The command of a thread, for the machine it runs on. It carries the key of this one start (`--as name.key`): a name can be given again, also after a start that was reported as failed and was none. "" = the Quarterdeck there is too old to have one, or was never reached. */
 function qdOfThread(p: Project, t: Thread): string {
-  const cmd = t.node ? nodeState.get(t.node)?.data?.machine?.qd : `${QD} --box "${BOX}"`; return typeof cmd === "string" && cmd ? `${cmd} -p ${p.id} --as ${t.name}` : "";
+  if (!t.key) { t.key = crypto.randomUUID().replace(/-/g, "").slice(0, 16); if (p.threads.includes(t)) pjSave(); }      // it must still be known after a restart
+  const cmd = t.node ? nodeState.get(t.node)?.data?.machine?.qd : `${QD} --box "${BOX}"`; return typeof cmd === "string" && cmd ? `${cmd} -p ${p.id} --as ${t.name}.${t.key}` : "";
 }
 const pjStarting = new Map<string, Thread>();                  // "<project>/<name>": being started, so that it can write before its start is confirmed
 /** Change the memory and save it. All in one go, nothing is awaited: two that write at the same moment come one after the other. `t`: the thread that
  *  speaks, null = the coordinator or the user. `heard`: the key of a request from another machine, saved in the same moment as what it did. */
 function pjMemory(p: Project, t: Thread | null, argv: string[], heard = ""): string {
-  const before = structuredClone(memoryOf(p)), noted = t?.noted, r = memoryCommand(p.memory!, t && { name: t.name, id: (t.key ||= crypto.randomUUID()) }, argv);
-  if (!r.changed && (!heard || argv[0] === "notes")) return r.text;          // a refusal is kept too: later it might not be one any more
+  const before = structuredClone(memoryOf(p)), noted = t?.noted, r = memoryCommand(p.memory!, t && { name: t.name, id: t.key! }, argv); if (!r.changed) return r.text;
   if (t && r.added) t.noted = [...(t.noted || []), r.added]; if (heard) (pj.heard ||= {})[heard] = r.text;
   try { pjSave(); } catch (e: any) { p.memory = before; if (t) t.noted = noted; if (heard) delete pj.heard![heard]; console.warn(`[project] ${p.name}: the project memory could not be saved: ${e?.message || e}`); return `NOT saved: the project memory could not be written to disk (${e?.message || e}). Nothing was changed.`; }
   console.log(`[project] ${p.name}: memory: ${t?.name || "coordinator"}: ${argv[0]} #${r.added ?? argv[1]}`); return r.text;
 }
 /** A thread speaks: `from` is the machine it was heard on. It may use the memory and nothing else. */
 function pjThreadSays(p: Project, as: string, argv: string[], from: string, heard = ""): string {
-  const t = p.threads.find((x) => x.name === as) || pjStarting.get(`${p.id}/${as}`);
-  if (!t || t.node !== from) return `Nothing was done: there is no thread ${as} on this machine in the project ${p.name}`;
+  const [name, key] = as.split("."), t = p.threads.find((x) => x.name === name) || pjStarting.get(`${p.id}/${name}`);
+  if (!t || t.node !== from) return `Nothing was done: there is no thread ${name} on this machine in the project ${p.name}`;
+  if (!key || key !== t.key) return `Nothing was done: this is not the command that the thread ${name} was given. Put what later threads need to know into your final message instead, under the heading PROJECT MEMORY.`;
   if (!THREAD_COMMANDS.includes(argv[0])) return `Nothing was done: a thread can only use ${THREAD_COMMANDS.join(", ")}`;
   return pjMemory(p, t, argv, heard);
 }
@@ -2032,7 +2032,12 @@ async function relayOnce(node: string, asks: any[]) {
   const open = new Set(asks.map((a) => `${node}/${a?.id}`)); for (const k of Object.keys(pj.heard || {})) if (k.startsWith(node + "/") && !open.has(k)) delete pj.heard![k];   // it has its answer, or has given up
   for (const a of asks) {
     const key = `${node}/${a?.id}`, ask = parseAsk(JSON.stringify(a)); if (!ask || typeof a.id !== "string") continue;
-    const p = pj.projects.find((x) => x.id === ask.project), text = pj.heard?.[key] ?? (p ? pjThreadSays(p, ask.as, ask.argv, node, key) : "unknown project");
+    const p = pj.projects.find((x) => x.id === ask.project); let text = pj.heard?.[key];
+    if (text === undefined) {
+      text = p ? pjThreadSays(p, ask.as, ask.argv, node, key) : "unknown project";
+      // a refusal is remembered, too: later it might not be one any more. What cannot be remembered is not answered, but looked at again with the next listing.
+      if (ask.argv[0] !== "notes" && pj.heard?.[key] === undefined) { (pj.heard ||= {})[key] = text; try { pjSave(); } catch { delete pj.heard[key]; continue; } }
+    }
     await machine(node, "/api/pj-answer", { id: a.id, text }).catch(() => {});                       // it is still in the next listing then
   }
 }
@@ -2165,14 +2170,25 @@ function pjBudget(p: Project, snap: { jobs: any[] }): boolean {
   return true;
 }
 const pjMode = (m: unknown) => (m === "bypassPermissions" ? "bypassPermissions" : "auto");
+/** Take a project out of the record; its memory waits for the next one in the same folder. */
+function pjRemove(p: Project) {
+  if (!pj.projects.includes(p)) return; if (memoryOf(p).list.length) (pj.kept ||= {})[p.roots[0].cwd] = p.memory!;
+  pj.projects = pj.projects.filter((x) => x !== p); pjSave();
+}
+const folderOf = (d: string) => { try { return realpathSync(d); } catch { return d; } }, pjCreating = new Set<string>();     // folders for which a project is being created
 // The page's part: create, change, pause, resume, remove a project; merge a thread's branch.
 async function pjAct(b: any) {
+  if (b.op !== "create") return pjDo(b);
+  const d = folderOf(String(b.cwd || "")); if (pjCreating.has(d)) return json({ error: "this folder has a coordinator already" }, 409);
+  pjCreating.add(d); try { return await pjDo(b); } finally { pjCreating.delete(d); }
+}
+async function pjDo(b: any) {
   const p = pj.projects.find((x) => x.id === String(b.id || ""));
   const cleanRoots = (v: any): { node: string; cwd: string }[] => (Array.isArray(v) ? v : []).map((r: any) => ({ node: String(r?.node || ""), cwd: String(r?.cwd || "").replace(/\/+$/, "") })).filter((r) => r.cwd.startsWith("/") && (r.node === "" || FLEET.nodes.some((n) => n.id === r.node))).slice(0, 6);
   const cleanLimit = (v: unknown) => { const n = Math.round(Number(v) || 0); return n > 0 ? Math.max(1000, Math.min(200_000, n)) : undefined; };   // 0 = the default
   if (b.op === "create") {
     const cwd = String(b.cwd || "").replace(/\/+$/, ""); if (!cwd || !existsSync(cwd)) return json({ error: `folder not found on ${FLEET.self.label}: ${cwd}` }, 400);
-    if (pj.projects.some((x) => x.roots[0].node === "" && x.roots[0].cwd === cwd)) return json({ error: "this folder has a coordinator already" }, 409);
+    if (pj.projects.some((x) => x.roots[0].node === "" && folderOf(x.roots[0].cwd) === folderOf(cwd))) return json({ error: "this folder has a coordinator already" }, 409);
     const np: Project = { id: Math.random().toString(16).slice(2, 8), name: String(b.name || basename(cwd)).slice(0, 60), instructions: String(b.instructions || "").slice(0, 16000), roots: [{ node: "", cwd }, ...cleanRoots(b.roots).filter((r) => r.node !== "")],
       maxThreads: Math.max(1, Math.min(12, Number(b.maxThreads) || MAX_THREADS_DEFAULT)), mode: pjMode(b.mode), ...(b.reportLimit !== undefined ? { reportLimit: cleanLimit(b.reportLimit) } : {}), dailyTokens: Math.max(0, Math.min(5e9, Math.round(Number(b.dailyTokens) || 0))), quotaStop: Math.max(0, Math.min(100, Math.round(Number(b.quotaStop) || 0))), ...(b.checkMinutes !== undefined ? { checkMinutes: Math.max(0, Math.min(1440, Math.round(Number(b.checkMinutes) || 0))) } : {}), coordinator: null, threads: [], memory: structuredClone(pj.kept?.[cwd]) || { top: 0, rev: 0, list: [] }, notes: [], created: Date.now() };
     // Sessions that exist already can be taken in: one becomes the coordinator, others its threads. They keep running as
@@ -2186,10 +2202,11 @@ async function pjAct(b: any) {
     if (adoptId) {
       if (!jobsNow.some((j) => j.id === adoptId)) return json({ error: "that session is not on this machine any more" }, 404);
       if (pj.projects.some((x) => x.coordinator?.id === adoptId)) return json({ error: "that session is a coordinator already" }, 409);
-      np.coordinator = { id: adoptId, at: Date.now() }; pj.projects.push(np); pjSave();
+      np.coordinator = { id: adoptId, at: Date.now() }; pj.projects.push(np); delete pj.kept?.[cwd]; pjSave();             // from here on the project has the memory, and whoever removes it keeps it
       try { const s = await machine("", "/api/send", { target: `job:${adoptId}`, text: adoptPrompt(np, qdPrefix(np.id), nodeLabel) }); if (s.stuck) throw new Error("the instructions stayed in its input box"); }
-      catch (e: any) { pj.projects = pj.projects.filter((x) => x !== np); pjSave(); return json({ error: `the coordinator could not be told: ${e?.message || e}` }, 502); }
-      delete pj.kept?.[cwd]; pjSave(); console.log(`[project] created ${np.name} (${np.id}) around session ${adoptId} with ${np.threads.length} threads`);
+      catch (e: any) { pjRemove(np); return json({ error: `the coordinator could not be told: ${e?.message || e}` }, 502); }
+      if (!pj.projects.includes(np)) return json({ error: "the project was removed while its coordinator was being told" }, 409);
+      console.log(`[project] created ${np.name} (${np.id}) around session ${adoptId} with ${np.threads.length} threads`);
       return json({ ok: true, id: np.id, coordinator: adoptId, adopted: np.threads.map((t) => t.name) });
     }
     let r: any; try { r = await machine("", "/api/new", { cwd, name: `${np.name} · coordinator`, permissionMode: np.mode, trustFallback: true, ...(b.model ? { model: String(b.model) } : {}), prompt: coordinatorPrompt(np, qdPrefix(np.id), nodeLabel) }); } catch (e: any) { return json({ error: e?.message || String(e) }, 400); }
@@ -2220,7 +2237,7 @@ async function pjAct(b: any) {
     if (p.coordinator && !listJobs().some((j) => j.id === p.coordinator!.id)) return json({ error: "the coordinator's session is gone — remove the project and create it again" }, 409);
     return json({ ok: true });
   }
-  if (b.op === "remove") { if (memoryOf(p).list.length) (pj.kept ||= {})[p.roots[0].cwd] = p.memory!; pj.projects = pj.projects.filter((x) => x !== p); pjSave(); return json({ ok: true }); }   // the sessions stay; they are ordinary sessions
+  if (b.op === "remove") { pjRemove(p); return json({ ok: true }); }   // the sessions stay; they are ordinary sessions
   if (b.op === "land") {
     const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t || t.agent !== "claude" || !t.id) return json({ error: "no such Claude thread" }, 404);
     let r: any; try { r = await machine(t.node, "/api/land", { id: t.id, head: b.head }); } catch (e: any) { return json({ error: e?.message || String(e) }, 409); }

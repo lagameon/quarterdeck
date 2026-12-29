@@ -3,7 +3,7 @@
 // It only passes its arguments to the Quarterdeck on this machine and prints the answer.
 //   qd --port 7690 -p <project> threads | start --agent claude|codex --name <n> [--on <machine>] "task" | send <n> "msg" | read <n> | report <n> [number] | reports | rename <n>|coordinator "New name" | done <n> | review <n>
 //                               | note 'text' | notes | replace <number> 'text' | forget <number> | pin <number> | unpin <number>
-//   --as <thread>   a thread speaks, not the coordinator: only note, notes, replace and forget
+//   --as <thread>.<key>   a thread speaks, not the coordinator: only note, notes, replace and forget
 //   --box <folder>  where to leave the request when the server cannot be reached over the network, as in Codex's sandbox (lib/qdbox.ts)
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
