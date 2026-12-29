@@ -685,7 +685,7 @@ a.btnlink { display: inline-block; padding: 4px 12px; border-radius: 8px; font-s
 .ta-opt.sending, .ta-opt:disabled { opacity: .5; }
 #threadBar .tb.asking { border-color: var(--warn); }
 #threadBar .tb.sel.folded { border-style: dashed; }
-#session.pjmode #threadAsks { width: var(--coordw, 100%); }
+#session.pjmode :is(#threadAsks, #voiceBar) { width: var(--coordw, 100%); }
 
 .pjmodehint { font-size: 12px; margin: -4px 0 8px; }
 
@@ -705,6 +705,17 @@ details.tgrp.done > summary { cursor: pointer; list-style: none; } details.tgrp.
 .trow .tquiet { color: var(--warn); font-size: 12.5px; }
 
 #speak.on, #soundBtn.on { color: var(--accent2); }
+
+/* voice mode: one quiet bar above the message box, only while it is on */
+#voiceBar { flex: none; border-top: 1px solid var(--line); background: var(--panel); padding: 6px 8px 0; font-size: 13px; color: var(--dim); }
+#voiceBar :is(.vb-row, .vb-line) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+#voiceBar .vb-line { flex-wrap: nowrap; margin-top: 4px; }
+#voiceBar :is(.vb-status, .vb-line span) { flex: 1; min-width: 0; }
+#voiceBar :is(.vb-count, .vb-refused) { color: var(--text); }
+#voiceBar .vb-count { font-size: 15px; font-variant-numeric: tabular-nums; }
+#voiceBar button { flex: none; font-size: 13px; padding: 5px 10px; }
+#voiceBar .vb-x { border: 0; background: none; color: var(--dim); min-width: 32px; }
+@media (pointer: coarse) { #voiceBar button { min-height: 40px; } #voiceBar .vb-x { min-width: 40px; } }
 
 /* ───────── one list, and what is selected beside it (body.onelist) ─────────
    One colour, one meaning: amber = needs you, green = to review, red = problems, dim = quiet. Only "working" moves. */

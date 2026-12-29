@@ -24,6 +24,8 @@ Changes since 0.4.0, up to 2026-12-28.
 
 - A message with files goes to the conversation it was written in, also when another one is open by the time the files are there; the page then says so. One that could not be sent waits there with its files. A half-written message stays with its conversation when you look at another one.
 - The choice card's buttons, typed answers and *Submit* stop, and say so, when the question changes or you leave the conversation halfway.
+- *Voice mode*, off by default, under `⋯` of a session (in a Codex or earlier conversation: in its header), kept on the device: new messages of the open conversation, and a question with its options, are read aloud as they arrive. Writing, *Stop reading*, another conversation or a hidden page end it at once. Of several messages that arrive during one, only the newest is read; the bar above the message box says how many were skipped. Code is not read. If the browser does not let the page speak, the bar says so, with a button to start it.
+- In voice mode a line names the device's own dictation key, until you dismiss it. *Send after a pause*, off by default: a dictated message goes out 2.5 s after the last word and a 3 s countdown; any key, any tap or *Cancel* stops it. Typed or pasted text and answers to a question are never sent that way.
 - Threads view: a project without an open thread shows its conversation over the full width, and the bar above says *no open threads* with the number of finished ones. The pane comes back with the next thread.
 
 ### Sessions

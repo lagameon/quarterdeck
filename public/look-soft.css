@@ -89,6 +89,8 @@
 [data-look="soft"] .look-dot.asked { background: var(--warn); }
 [data-look="soft"] .ev.assistant p.needsyou { border: 1px solid #5a4a22; border-radius: 14px; background: #241f12; padding: 8px 14px; }
 
+[data-look="soft"] #voiceBar button:not(.vb-x) { border-radius: 999px; padding: 5px 12px; }
+
 /* ── the activity map: a day can be chosen ── */
 [data-look="soft"] #dash .actm-row[data-day] { cursor: pointer; border-radius: 5px; }
 [data-look="soft"] #dash .actm-row[data-day]:focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }

@@ -6,6 +6,7 @@ import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
+import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
 import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
@@ -270,21 +271,21 @@ refreshSoundBtn(); if (soft()) drawSwitch($("#notif"), "bell", false);          
 // Reading aloud: the latest reply of the conversation on screen, with the device's own voice. Code, tables and
 // tool output are left out — they are not meant for the ear. A second tap stops it.
 const canSpeak = () => "speechSynthesis" in window && typeof SpeechSynthesisUtterance === "function";
-function speakableText(el) {
+function speakableText(el, left = () => t("(code left out)")) {
   const c = el.cloneNode(true);
-  c.querySelectorAll("pre, table, details, .tool, .subrow, button, .st").forEach((x) => x.replaceWith(document.createTextNode(x.tagName === "PRE" || x.tagName === "TABLE" ? ` ${t("(code left out)")} ` : " ")));
+  c.querySelectorAll("pre, table, details, .tool, .subrow, button, .st").forEach((x) => x.replaceWith(document.createTextNode(x.tagName === "PRE" || x.tagName === "TABLE" ? ` ${left(x.tagName)} ` : " ")));
   return c.innerText.replace(/https?:\/\/\S+/g, " ").replace(/[*_`#>|]+/g, " ").replace(/\s+/g, " ").trim();
 }
 function speakLatest() {
   if (!canSpeak()) return;
+  if (voiceOn() && say.state.reading) return say.stop();
   const btn = $("#speak"); if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); btn.classList.remove("on"); btn.textContent = "🔊"; return; }
   const all = [...document.querySelectorAll("#events .ev.assistant:not(.live)")]; const last = all[all.length - 1]; if (!last) return toast(t("nothing to read yet"));
+  if (voiceOn()) return say.retry(voiceText(last));            // so that typing, leaving and hiding the page stop it, too
   const text = speakableText(last); if (!text) return toast(t("nothing to read yet"));
-  const zh = (text.match(/[\u4e00-\u9fff]/g) || []).length > text.length * 0.15;
-  // in pieces: one very long utterance is cut off by some browsers
-  const parts = text.match(/[^。！？.!?\n]{1,220}[。！？.!?]?/g) || [text];
+  const zh = isZh(text), parts = pieces(text);
   btn.classList.add("on"); btn.textContent = "■";
-  parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p.trim()); u.lang = zh ? "zh-CN" : "en-US"; u.rate = 1.05; if (i === parts.length - 1) u.onend = u.onerror = () => { btn.classList.remove("on"); btn.textContent = "🔊"; }; speechSynthesis.speak(u); });
+  parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p); u.lang = zh ? "zh-CN" : "en-US"; u.rate = 1.05; if (i === parts.length - 1) u.onend = u.onerror = () => { btn.classList.remove("on"); btn.textContent = "🔊"; }; speechSynthesis.speak(u); });
 }
 $("#speak")?.addEventListener("click", speakLatest);
 if ($("#speak")) $("#speak").hidden = !canSpeak();
@@ -1565,7 +1566,7 @@ function refreshMeta() {
     const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b><span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}<a class="chip proj" href="${projHref(j.cwd, j.node)}" title="${t("Open this project")}">${esc(projName(j.cwd))}</a>${acctBadge(j.profile, j.node)}${ctxChip(j, true)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span><button id="pinBtn" class="icon${isPinned(j) ? " on" : ""}" title="${t(isPinned(j) ? "Unpin" : "Pin to the top of the lists")}">📌</button>
       ${extra.map((b, i) => `<button data-pb="${i}" title="${esc(b.title || "")}">${esc(b.label)}</button>`).join("")}${canStop ? `<button id="stopBtn" class="danger">${t("Stop")}</button>` : ""}<button id="moreBtn" class="icon" title="${t("Details and actions")}" aria-expanded="${!!cur.metaOpen}">⋯</button></div>
       ${nt && nt !== j.detail ? `<div class="needs">⚑ ${esc(nt)}</div>` : ""}
-      <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span>${(() => { const h = (nodeOf(j.node)?.data?.handoffs || (j.node ? {} : data.handoffs) || {})[j.id]; return h && (h.state === "asking" || h.state === "starting") ? `<span class="chip working">${t(h.state === "asking" ? "writing its handoff note…" : "starting the new session…")}</span>` : h?.state === "failed" ? `<span class="chip blocked" title="${esc(h.error || "")}">${t("handover failed")}: ${esc((h.error || "").slice(0, 60))}</span><button id="hoBtn">${t("Try again")}</button>` : h?.state === "done" ? `<a class="chip live" href="${hrefOf("job", h.newId, j.node)}">${t("continued in a new session")} →</a>` : `<button id="hoBtn" title="${t("Ask it for a handoff note and start a new session from that")}">${t("Continue in a fresh session")}</button>`; })()}<button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
+      <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div>${voiceRow()}<div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span>${(() => { const h = (nodeOf(j.node)?.data?.handoffs || (j.node ? {} : data.handoffs) || {})[j.id]; return h && (h.state === "asking" || h.state === "starting") ? `<span class="chip working">${t(h.state === "asking" ? "writing its handoff note…" : "starting the new session…")}</span>` : h?.state === "failed" ? `<span class="chip blocked" title="${esc(h.error || "")}">${t("handover failed")}: ${esc((h.error || "").slice(0, 60))}</span><button id="hoBtn">${t("Try again")}</button>` : h?.state === "done" ? `<a class="chip live" href="${hrefOf("job", h.newId, j.node)}">${t("continued in a new session")} →</a>` : `<button id="hoBtn" title="${t("Ask it for a handoff note and start a new session from that")}">${t("Continue in a fresh session")}</button>`; })()}<button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
     if (m._sig === html) return; m._sig = html; m.innerHTML = html; // unchanged → keep the DOM (no flicker, no lost taps)
     const toggle = () => { cur.metaOpen = !cur.metaOpen; m._sig = ""; refreshMeta(); };
     $("#moreBtn").onclick = toggle; m.querySelector(".meta-detail").onclick = toggle;
@@ -1584,14 +1585,14 @@ function refreshMeta() {
     const c = (data.codex || []).find((x) => x.id === cur.id && (x.node || "") === (cur.node || ""));
     if (c?.tmux && !cur.target) { go(); return; }                // it has been opened in a terminal meanwhile: show that too
     if (!c?.tmux && cur.target) { go(); return; }                // …or that terminal has closed
-    const html = `<b class="meta-name">${esc(cur.title)}</b><span class="chip agent codex">Codex</span>${c?.state === "working" ? `<span class="chip working">${t("running")}</span>` : ""}${hostChip(cur.node)}${c ? `<a class="chip proj" href="${projHref(c.cwd, c.node)}" title="${t("Open this project")}">${esc(projName(c.cwd))}</a>` : ""}<span class="meta-detail">${esc(short(c?.cwd || ""))}</span><span class="spacer"></span>${c ? `<button id="pinBtn" class="icon${isPinned(c) ? " on" : ""}" title="${t(isPinned(c) ? "Unpin" : "Pin to the top of the lists")}">📌</button>` : ""}${cur.target ? "" : `<button id="cxResume" class="primary">${t("Open in a terminal")}</button>`}`;
+    const html = `<b class="meta-name">${esc(cur.title)}</b><span class="chip agent codex">Codex</span>${c?.state === "working" ? `<span class="chip working">${t("running")}</span>` : ""}${hostChip(cur.node)}${c ? `<a class="chip proj" href="${projHref(c.cwd, c.node)}" title="${t("Open this project")}">${esc(projName(c.cwd))}</a>` : ""}<span class="meta-detail">${esc(short(c?.cwd || ""))}</span><span class="spacer"></span>${voiceBtn()}${c ? `<button id="pinBtn" class="icon${isPinned(c) ? " on" : ""}" title="${t(isPinned(c) ? "Unpin" : "Pin to the top of the lists")}">📌</button>` : ""}${cur.target ? "" : `<button id="cxResume" class="primary">${t("Open in a terminal")}</button>`}`;
     if (m._sig === html) return; m._sig = html; m.innerHTML = html;
     if ($("#cxResume")) $("#cxResume").onclick = () => codexResume(cur, "").catch((e) => toast(e.message, 6000));
     if ($("#pinBtn")) $("#pinBtn").onclick = () => setMark([{ key: markKey(c), pinned: !isPinned(c) }]);
   } else if (cur.kind === "transcript") {
     m._sig = "";
     const tr = data.transcripts.find((x) => x.sessionId === cur.id && (x.node || "") === (cur.node || ""));
-    m.innerHTML = `<b class="meta-name">${esc(cur.title)}</b><span class="chip">${t("interactive transcript")}</span><span>${esc(short(tr?.cwd))}</span><span class="spacer"></span>${hostChip(cur.node)}${multiAccount(cur.node) ? `<select id="resumeProfile" title="${t("Account that resumes this conversation")}">${acctOptions(cur.resumeProfile || "default", cur.node)}</select>` : ""}<button id="resumeBtn">${t("Resume in background")}</button>`;
+    m.innerHTML = `<b class="meta-name">${esc(cur.title)}</b><span class="chip">${t("interactive transcript")}</span><span>${esc(short(tr?.cwd))}</span><span class="spacer"></span>${hostChip(cur.node)}${multiAccount(cur.node) ? `<select id="resumeProfile" title="${t("Account that resumes this conversation")}">${acctOptions(cur.resumeProfile || "default", cur.node)}</select>` : ""}${voiceBtn()}<button id="resumeBtn">${t("Resume in background")}</button>`;
     $("#resumeBtn").onclick = () => confirm(RESUME_ASK()) && resume(cur, "", $("#resumeProfile")?.value || "default").catch((e) => toast(e.message, 6000));
     if ($("#resumeProfile")) $("#resumeProfile").onchange = (e) => { cur.resumeProfile = e.target.value; };
   } else {
@@ -1616,6 +1617,7 @@ function setTab(tab, byUser) {
   $("#keys").hidden = !cur.target || tab === "changes" || tab === "chat" || tab === "pj";
   if (cur.kind === "job") $("#input").placeholder = tab === "pj" ? t("Message to {n}…", { n: cur.title }) : t(wide() ? "Message…  (Enter send · Shift+Enter newline)" : "Message…");
   $("#composer").hidden = tab === "changes";
+  if (!showChat) say.stop(); drawVoice();
   if (showChat && !cur.tailWs) openChat();
   setTimeout(navBuild, 0);
   if (showChat && cur.target && !cur.codex) pollPrompt();   // once, now; changes then arrive over the chat stream (Claude Code only: Codex's questions are answered in the terminal)
@@ -1652,7 +1654,7 @@ function openChat(opt = {}) {
       ctx.initialLoad = true;
     }
     for (const e of d.evs) addEvent(e);
-    ctx.initialLoad = false;
+    ctx.initialLoad = false; voiceEvents(ctx, d);
     renderActivity();
     if (d.initial) {
       const anchor = opt.anchor && ev.querySelector(`[data-id="${CSS.escape(opt.anchor)}"]`);
@@ -2169,7 +2171,7 @@ function renderKeys() {
 // ───────────── composer ─────────────
 const input = $("#input");
 const sendingTo = new Set();                                       // conversations (ctxKey) with a message on its way
-const syncSend = () => { $("#send").disabled = (!input.value.trim() && !attach.files.length) || (!!cur && sendingTo.has(ctxKey(cur))); };
+const syncSend = () => { $("#send").disabled = (!input.value.trim() && !attach.files.length) || (!!cur && sendingTo.has(ctxKey(cur))); if (!input.value) pauser.reset(false); say.pump(); };
 
 // ───────────── attachments: pictures and files sent with a message ─────────────
 // The file is uploaded to the session's machine (into its project folder, see the server) and the message names the
@@ -2232,7 +2234,7 @@ const RESUME_ASK = () => t("Resume this conversation as a background session? (I
 const ctxKey = (c) => `${c.kind}|${c.node || ""}|${c.id}`;
 // The box belongs to the conversation that is open. What is in it is put away when another one is opened, and is there again on coming back.
 const drafts = new Map();
-const setBox = (text, files) => { input.value = text; attach.files = files; input.style.height = "auto"; if (text) input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + "px"; renderAttach(); };
+const setBox = (text, files) => { input.value = text; pauser.reset(!!text); attach.files = files; input.style.height = "auto"; if (text) input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + "px"; renderAttach(); };
 const putAway = () => { drafts.set(ctxKey(cur), { text: input.value, files: attach.files }); setBox("", []); };
 const openDraft = () => { const d = drafts.get(ctxKey(cur)); setBox(d?.text || "", d?.files || []); $("#send").textContent = t("Send"); };
 /** A message that was not sent goes back into its own conversation's box, before what has been written there since. */
@@ -2272,6 +2274,89 @@ $("#composer").onsubmit = async (e) => {
     toast(here() ? why : `${ctx.title}: ${t("your message was not sent")} (${why})`, here() ? 8000 : 15_000, here() ? {} : { href: ctx.href });
   } finally { sendingTo.delete(key); if (here()) $("#send").textContent = t("Send"); syncSend(); }
 };
+
+// ───────────── voice mode (per device, off by default) ─────────────
+// Finished messages of the conversation in front are read as they arrive, and so is a question. What is read when, and when a dictated
+// message goes out, is decided in voice.js; here are the device's voice, the events and the bar above the message box.
+function voiceOn() { return store.get("voice") === "1" && canSpeak(); }
+const voiceHere = () => voiceOn() && !!cur?.has?.chat;
+const chatInFront = () => !!cur && !$("#chat").hidden && document.visibilityState === "visible";
+function voiceText(el) { return spoken(speakableText(el, (tag) => (tag === "PRE" ? CODE : TABLE)), getLang() === "zh"); }
+let spokenParts = [];                                              // kept: a browser may drop an utterance nobody holds, and its "end" with it
+const say = reader({
+  speak(text, on) {
+    const zh = isZh(text, getLang() === "zh"), parts = pieces(text); let last;
+    spokenParts = parts.map((p) => { const u = (last = new SpeechSynthesisUtterance(p)); u.lang = zh ? "zh-CN" : "en-US"; u.rate = 1.05; u.onstart = on.start; u.onerror = (e) => (/^(interrupted|canceled)$/.test(e.error) ? u === last && on.end() : on.fail(e.error)); return u; });
+    last.onend = on.end; spokenParts.forEach((u) => speechSynthesis.speak(u));
+  },
+  cancel: () => speechSynthesis.cancel(),
+  idle: () => !speechSynthesis.speaking && !speechSynthesis.pending,
+  hold: () => document.activeElement === input && !!input.value.trim(),
+  changed: () => drawVoice(),
+});
+const pauser = pauseSend({
+  active: () => voiceHere() && store.get("voiceSend") === "1" && !$("#composer").hidden,
+  blocked: () => !!cur?.promptWant || !$("#promptCard").hidden,      // an answer to a question is never sent by itself
+  busy: () => $("#send").disabled,
+  fire: () => $("#send").click(),
+  changed: () => drawVoice(),
+});
+/** The messages of a batch that are new and in front of the user. Those that came while the page was hidden are not read afterwards. */
+function voiceEvents(ctx, d) {
+  const fresh = !d.initial ? d.evs : ctx.voiceAway ? [] : newSince(d.evs, ctx.voiceLast), known = d.evs.findLast((e) => e.id); if (known) ctx.voiceLast = known.id;
+  if (document.visibilityState === "visible") ctx.voiceAway = false;
+  if (!voiceHere() || !chatInFront()) return;
+  for (const e of fresh) if (e.k === "assistant") { const el = document.createElement("div"); el.innerHTML = md(e.text); say.add(voiceText(el)); }
+}
+/** The question on the choice card, or that there is none. */
+function voiceAsk() {
+  const q = !$("#promptCard").hidden && cur?.promptWant && cur.promptQ; if (!voiceHere() || !chatInFront()) return;
+  say.ask(q ? menuSig(q.menu, q.input) : "", q ? askText(q.menu, q.input, getLang() === "zh") : "");
+}
+function setVoice(on) {
+  store.set("voice", on ? "1" : "0"); say.stop(); say.ask(""); pauser.clear();
+  if (on) {                                                         // said within the tap: from then on an iPhone lets the page speak
+    if (speechSynthesis.speaking) speechSynthesis.cancel();        // the button's reading
+    say.retry(t("Voice mode is on")); voiceAsk(); if (dictationOf(navigator) === "ios") toast(t("If you hear nothing, check silent mode and the volume"), 6000);
+  }
+  refreshMeta(); drawVoice();
+}
+const voiceRow = () => (canSpeak() ? `<div class="mm-row mm-notify"><span>${t("Voice mode")}:</span>${[["1", t("on")], ["0", t("off")]].map(([k, l]) => `<button data-voice="${k}" class="${voiceOn() === (k === "1") ? "on" : ""}">${l}</button>`).join("")}</div>` : "");
+const voiceBtn = () => (canSpeak() && !voiceOn() ? `<button data-voice="1">${t("Voice mode")}</button>` : "");
+$("#meta").addEventListener("click", (e) => { const b = e.target.closest("[data-voice]"); if (b && voiceOn() !== (b.dataset.voice === "1")) setVoice(b.dataset.voice === "1"); });
+const DICTATE = () => ({ mac: t("To dictate: press Fn (🌐) twice, or the microphone key"), ios: t("To dictate: tap the microphone on the keyboard"), windows: t("To dictate: press Win + H"), android: t("To dictate: tap the microphone on the keyboard") }[dictationOf(navigator)] || "");
+function drawVoice() {
+  const el = $("#voiceBar"), s = say.state, on = voiceHere() && cur.tab !== "changes"; el.hidden = !on;
+  { const b = $("#speak"), r = voiceOn() && s.reading; if (r !== !!b._voice) { b._voice = r; b.classList.toggle("on", r); b.textContent = r ? "■" : "🔊"; } }
+  if (!on) { el._html = el.innerHTML = ""; return; }
+  const status = [s.heard ? t("Reading…") : s.waiting ? t("Reads on when you have finished writing") : t("Voice mode is on"), s.skipped ? t("{n} earlier skipped", { n: s.skipped }) : ""].filter(Boolean).join(" · ");
+  const hint = store.get("voiceHint") === "0" ? "" : DICTATE(), auto = store.get("voiceSend") === "1";
+  const html = `<div class="vb-row">${pauser.left ? `<b class="vb-status vb-count" role="alert">${t("Sending in {n}…", { n: pauser.left })}</b><button type="button" data-vb="cancel">${t("Cancel")}</button>`
+    : `<span class="vb-status" role="status">${status}</span>${s.reading ? `<button type="button" data-vb="stop">${t("Stop reading")}</button>` : ""}<button type="button" data-vb="auto" aria-pressed="${auto}">${auto ? "☑" : "☐"} ${t("Send after a pause")}</button>`}<button type="button" class="vb-x" data-vb="off" aria-label="${t("Turn voice mode off")}" title="${t("Turn voice mode off")}">×</button></div>
+    ${s.refused ? `<div class="vb-line vb-refused" role="alert"><span>${s.refused === "silent" || s.refused === "not-allowed" ? t("The browser did not let the page speak. It has to be started by a tap:") : t("The device's voice did not work ({why}).", { why: esc(s.refused) })}</span><button type="button" data-vb="read">${t("Read it now")}</button></div>` : ""}
+    ${hint ? `<div class="vb-line vb-hint"><span>${hint}</span><button type="button" class="vb-x" data-vb="hint" aria-label="${t("Do not show this again")}" title="${t("Do not show this again")}">×</button></div>` : ""}`;
+  if (el._html !== html) { el._html = html; el.innerHTML = html; }
+}
+$("#voiceBar").addEventListener("mousedown", (e) => e.preventDefault());       // the message box keeps the focus, and a phone its keyboard
+$("#voiceBar").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-vb]")?.dataset.vb;
+  if (b === "stop") say.stop(); else if (b === "read") say.retry(); else if (b === "off") setVoice(false); else if (b === "cancel") pauser.cancel();
+  else if (b === "auto") { store.set("voiceSend", store.get("voiceSend") === "1" ? "0" : "1"); pauser.clear(); } else if (b === "hint") store.set("voiceHint", "0");
+  drawVoice();
+});
+const isModifier = (e) => /^(Shift|Control|Alt|Meta|Fn|FnLock|CapsLock)$/.test(e.key);
+document.addEventListener("keydown", (e) => { pauser.cancel(isModifier(e)); if (!isModifier(e) && !e.metaKey && !e.ctrlKey && e.target.matches?.("input, textarea")) say.typing(); }, true);
+document.addEventListener("pointerdown", () => pauser.cancel(), true);
+document.addEventListener("input", (e) => {                        // before the box's own listeners
+  if (e.target === input) pauser.input(e.inputType, input.value, voiceOn() && (say.state.reading || Date.now() - say.state.endedAt < 1000));
+  say.typing();
+}, true);
+input.addEventListener("keydown", (e) => pauser.keydown(isModifier(e))); input.addEventListener("keyup", () => pauser.keyup());
+input.addEventListener("compositionstart", () => pauser.composing(true)); input.addEventListener("compositionend", () => pauser.composing(false));
+input.addEventListener("blur", () => setTimeout(() => say.pump()));
+const voiceHide = () => { if (cur) cur.voiceAway = true; say.stop(); pauser.cancel(); };
+document.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? voiceHide() : voiceAsk())); addEventListener("pagehide", voiceHide);
+
 // A Codex session that is not open anywhere: `codex resume <id>` in a new tmux session on its machine.
 async function codexResume(ctx, prompt) {
   const r = await api(nb(ctx.node) + "/api/codex/start", { resume: ctx.id, prompt });
@@ -2323,7 +2408,7 @@ function renderPrompt(m) {
     // down: wait, and take it away only if it is still gone.
     if (el.hidden) { cur.promptSig = ""; return; }
     const ctx = cur; clearTimeout(ctx.promptGone);
-    ctx.promptGone = setTimeout(() => { if (ctx === cur && !ctx.promptWant) { ctx.promptSig = ""; ctx.promptMenu = null; el.hidden = true; el.innerHTML = ""; fitTerm(); } }, 900);
+    ctx.promptGone = setTimeout(() => { if (ctx === cur && !ctx.promptWant) { ctx.promptSig = ""; ctx.promptMenu = null; el.hidden = true; el.innerHTML = ""; voiceAsk(); fitTerm(); } }, 900);
     return;
   }
   clearTimeout(cur.promptGone);
@@ -2356,6 +2441,7 @@ function renderPrompt(m) {
   if (cur.promptInput && cur.promptInput.title !== m.title) cur.promptDraft = "";
   const ctx = cur, same = ctx.promptQ && !ctx.promptQ.over && menuSig(ctx.promptQ.menu, inputN) === menuSig(m, inputN) ? ctx.promptQ : null;
   const q = (ctx.promptQ = { menu: m, input: inputN, act: same ? same.act : recordOf(ctx), token: same ? same.token : newToken() });      // what this card shows; redrawn (a tick) it is still the same question
+  voiceAsk();
   const inLabel = m.options.find((o) => o.n === inputN)?.label || "";
   const typedNow = /^Type something\b/i.test(inLabel) ? "" : inLabel;      // what the terminal already holds in that field
   const hadFocus = document.activeElement?.classList?.contains("pc-text");
@@ -2483,7 +2569,7 @@ function teardown() {
   nav.max = NAV_STEP; nav.sig = ""; nav.items = []; if (nav.el) { nav.el.hidden = true; nav.tip.hidden = true; }
   peerClose(); if ($("#peer")) $("#peer").hidden = true;
   if (!cur) return;
-  putAway();
+  say.stop(); say.ask(""); putAway();
   cur.closing = true; $("#promptCard").hidden = true; $("#promptCard").innerHTML = "";
   cur.tailWs?.close(); cur.ptyWs?.close(); cur.ro?.disconnect(); cur.term?.dispose();
   liveStop(); cur = null; $("#events").innerHTML = ""; $("#xterm").innerHTML = ""; $("#changes").innerHTML = ""; delete $("#changes").dataset.loaded; $("#jump").hidden = true;

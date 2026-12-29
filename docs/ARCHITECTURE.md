@@ -39,7 +39,7 @@ Five ideas explain most of the code:
 | `menu.ts` | `parseMenu`: a numbered menu on a terminal screen → an object |
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
-| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `look-soft.css` (the second look: the classic colours in rounder shapes, every rule under `<html data-look="soft">`; the choice is kept on the device as `look`, set before the first paint in `index.html`, offered by `lookLinks` in `app.js`), `i18n.js`, `home.js` (what is in the list, and where), `activity.js` (activity map, quota, ranking), `pjtext.js` (reads a coordinator's messages; what a thread needs), `sw.js` |
+| `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `look-soft.css` (the second look: the classic colours in rounder shapes, every rule under `<html data-look="soft">`; the choice is kept on the device as `look`, set before the first paint in `index.html`, offered by `lookLinks` in `app.js`), `i18n.js`, `home.js` (what is in the list, and where), `activity.js` (activity map, quota, ranking), `pjtext.js` (reads a coordinator's messages; what a thread needs), `voice.js` (voice mode: what is read, when a dictated message goes out), `sw.js` |
 | `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
@@ -343,6 +343,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Changes | `loadChanges`, `diffHtml` | |
 | New session | `openNew`, `loadProjects`, `loadMemory` | |
 | Push, sounds | `ensurePush`, `pushOff`, `chime`, `speakLatest`, `notifyTransitions` | |
+| Voice mode | `setVoice`, `voiceEvents`, `voiceAsk`, `drawVoice`; the rules in `voice.js` | `#voiceBar`; per device: `voice`, `voiceSend`, `voiceHint`; see below |
 
 **The one list.** `public/home.js` has no DOM and no network: `listRows` puts every session and project into one of four groups,
 exactly once; `byProject` regroups the same rows; `lastReview` and `reportOf` read what the project listing says about reports.
@@ -371,6 +372,14 @@ What to know before changing it:
 **The message box** belongs to the open conversation: text and files are put away (`putAway`) and brought back (`openDraft`) per `ctxKey`.
 A message leaves the box when Send is pressed; one that was not sent goes back into its own conversation's (`putBack`). `/api/send` presses
 no Enter while a question is on the screen: it looks before the text goes in and again before the Enter.
+
+**Voice mode** (off by default, switched on under `⋯` of a session, in the header of a Codex or earlier conversation). `voice.js` has the rules, without DOM and speech; `app.js` brings events and the device's voice.
+
+- `reader` reads one text at a time and keeps only the newest message that arrives meanwhile; a question waits its turn and is read once (told apart by `menuSig`). `hold`: nothing starts while the box has the focus and text in it. What stops it: `say.stop()` in `teardown`, `setTab`, `voiceHide`; `say.typing()`.
+- What is new: every event after the first batch; when the stream starts anew, what follows the last known id (`newSince`). What came while the page was hidden is not read afterwards, but a question that still waits is.
+- A refusal shows as an error (`not-allowed`) or as no `start` within 4 s; the text is kept for *Read it now*. The page cannot see an iPhone's silent mode, so it only mentions it.
+- `pauseSend` sends a text only when every input event of it came without a key press, and by pressing the Send button. Pasted, brought back (`setBox`), typed or unknown text never goes, nor text that came while the page was speaking or up to 1 s after: it may be the page's own voice. An unknown case must stay on the side of not sending.
+- Tests: `test/voice.test.ts`, `pagecheck.py voice` and `dictate`, with a stand-in for `speechSynthesis`. Not covered: which events a real device's dictation sends, and whether it lets the page speak.
 
 **Coordinated projects on the page:**
 
