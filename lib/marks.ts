@@ -3,15 +3,18 @@
 //   handled  dealt with: out of the way until the session does something again (the time it was marked)
 //   later    out of the way until a time, or until it asks something else (`about` is what it was put off for);
 //            `done`: not put off but dealt with — this question, or this state of a branch, and no other
-export type Marks = { pinned: Record<string, number>; handled: Record<string, number>; later: Record<string, { until: number; about: string; done?: true }> };
+//   replaced continued in a new session on the same machine: that one's id, and when. No page sets it: a handover does (server.ts)
+// The page's server keeps them for the sessions of all machines (marks.json). A machine keeps marks of its own only for pages opened on it directly.
+export type Marks = { pinned: Record<string, number>; handled: Record<string, number>; later: Record<string, { until: number; about: string; done?: true }>; replaced: Record<string, { by: string; at: number }> };
 export const ABOUT_MAX = 300, LATER_MAX_MS = 366 * 86400_000;
 
-/** Applies what a page sent. Anything malformed is left out; what is over is dropped; each kind keeps its newest 2000. */
-export function applyMarks(marks: Marks, items: any[], now = Date.now()): Marks {
+/** Applies what a page sent. Anything malformed is left out; what is over is dropped; each kind keeps its newest 2000.
+ *  `seen`: when a session last did something, by its own machine's clock. "Handled" is compared with that, so where that clock is ahead, the mark is as late. */
+export function applyMarks(marks: Marks, items: any[], now = Date.now(), seen: (key: string) => number = () => 0): Marks {
   for (const it of items.slice(0, 500)) {
     const key = String(it?.key || ""); if (!/^[\w.-]*:(cx:)?[0-9a-f-]{6,40}$/.test(key)) continue;
     if (typeof it.pinned === "boolean") { if (it.pinned) marks.pinned[key] = now; else delete marks.pinned[key]; }
-    if (typeof it.handled === "boolean") { if (it.handled) marks.handled[key] = now; else delete marks.handled[key]; }
+    if (typeof it.handled === "boolean") { if (it.handled) marks.handled[key] = Math.max(now, seen(key) || 0); else delete marks.handled[key]; }
     if (it.later === null) delete marks.later[key];
     else if (it.later && typeof it.later.until === "number" && it.later.until < now + LATER_MAX_MS) marks.later[key] = { until: Math.round(it.later.until), about: String(it.later.about ?? "").slice(0, ABOUT_MAX), ...(it.later.done === true ? { done: true as const } : {}) };
   }
@@ -22,3 +25,17 @@ export function applyMarks(marks: Marks, items: any[], now = Date.now()): Marks 
 }
 /** A session seen at work has moved on from what it was put off for; asking the same again is a new question. True if anything was dropped. */
 export function dropLater(marks: Marks, working: Iterable<string>): boolean { let any = false; for (const k of working) if (marks.later[k]) { delete marks.later[k]; any = true; } return any; }
+/** A session has been continued in a new one: it is handled (the user can take that back), its pin goes to its successor. */
+export function replaceMark(marks: Marks, node: string, id: string, by: string, at: number) {
+  const old = `${node}:${id}`, next = `${node}:${by}`; marks.replaced[old] = { by, at }; marks.handled[old] = at + 5000;
+  if (marks.pinned[old]) { marks.pinned[next] = at; delete marks.pinned[old]; }
+}
+/** Handovers on another machine, from that machine's own marks: each is taken over once, so that "not handled after all" stays. True if there was a new one. */
+export function takeReplaced(marks: Marks, node: string, theirs: any): boolean {
+  let any = false; const id = /^[0-9a-f]{6,40}$/;
+  for (const [key, v] of Object.entries<any>(theirs?.replaced || {})) {
+    const own = key.startsWith(":") ? key.slice(1) : ""; if (!id.test(own) || !id.test(v?.by) || typeof v.at !== "number" || marks.replaced[`${node}:${own}`]?.at === v.at) continue;
+    replaceMark(marks, node, own, v.by, v.at); any = true;
+  }
+  return any;
+}

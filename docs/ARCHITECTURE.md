@@ -53,8 +53,8 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | `config.json` | you | Settings. Most are read once at startup; `projectRoots`, `baseUrl`, `telegram`, `notifyDone` and `hideBody` are read again when used |
 | `vapid.json`, `subscriptions.json`, `push_state.json` | push | Push keys · subscribed devices · since when no device is reachable |
 | `notify_prefs.json` | push | Per-session setting and quiet hours |
-| `marks.json` | `setMarks`, `lib/marks.ts` | Pinned and handled sessions, and what is put off until later (with the time and what it was about) |
-| `projects.json` | coordinated projects | Projects, their threads, notes, limits |
+| `marks.json` | `setMarks`, `lib/marks.ts` | Pinned and handled sessions, what is put off until later (with the time and what it was about), and which session was continued in which (`replaced`) |
+| `projects.json` | coordinated projects | Projects, their threads (with the last refused merge, `refused`), notes, limits |
 | `codex_tmux.json` | Codex | Codex session id → the tmux session it runs in |
 | `selfcheck.json` | self-check | The last result |
 | data: `stats_cache.json` | `lib/stats.ts` | Token counts per day, hour and session, read offset per transcript; `v` is raised when its form changes, and it is then rebuilt from the transcripts |
@@ -195,6 +195,7 @@ Tokens and activity per day, for the overview and for project budgets.
 - **Endpoints:** `GET /api/push/key`; `POST /api/push/subscribe`, `/unsubscribe`, `/test`; `POST /api/notify-prefs`; `POST /api/marks`.
 - **State:** the files above; in memory the last state of each session and the time of its last "finished" push.
 - **Only the server the devices subscribed to sends**, normally the hub. Marks and preferences are kept there too, with keys `<node>:<id>`.
+  A node has a `marks.json` of its own, for pages opened on it directly; the hub reads only `replaced` from it (`takeReplaced`, each handover once). *Handled* is compared with the session's own times, so for a node's session it is never set earlier than that node's clock says (`nodeStamp`).
 
 ### Fleet
 
@@ -239,6 +240,7 @@ Anything in tmux can report "needs you" or "finished" through its own hook.
 - **Where:** *handing a session over*: `actHandoff` asks for a note, `handoffTick` (every 3 s) waits for it and starts the new session; texts in `lib/context.ts`.
 - **Endpoint:** `POST /api/handoff`. **State:** `handoffs`, in memory: a restart in between forgets the request.
 - In a coordinated project the new session replaces the old one in the project's record.
+- The old session is left as it is; `replaceMark` (`lib/marks.ts`) marks it handled and notes its successor in `replaced`. On the page such a session, while handled, does not count as waiting although `state.json` still has its old question (`listState`, `stillHandled` in `home.js`: only a new message ends that), and `replacedTag` leads to the successor. The server's `jobStateOf` does not look at marks.
 
 ### Coordinated projects
 
@@ -301,7 +303,8 @@ asked (`lstat`), so its own rules for case and Unicode apply. This also refuses 
 and a tracked file that becomes a folder or the other way round: those are merged by hand. Only then, and only if the
 folder's branch and HEAD are still what was checked, does the real merge run, with autostash off and `branch.<name>.mergeoptions` emptied.
 **Success is read from the folder, not from the exit code**: same branch as before, no open merge, the thread's commit contained in HEAD. Only
-then does `pjAct` mark the thread as merged and tell the coordinator. Otherwise the folder stays as git left it and the error says what was found.
+then does `pjAct` mark the thread as merged and tell the coordinator. Otherwise the folder stays as git left it and the error says what was found,
+and `pjAct` keeps it as `refused` (time, reason, the branch's head) with the thread, until a merge succeeds, the branch moves or its commits are in the folder (`refusalOver`, asked when `pjTick` reads the merge information). Not kept: "nothing to merge", and a machine that did not answer, as nobody knows then whether it merged.
 **Nothing here ever aborts or resets in the user's folder**: whose merge state it is cannot be told afterwards. One gap is accepted: a file that
 appears in the folder in the instant between the last check and git's own merge. `pjNodeWatch` sends the push for projects that live on other machines.
 
@@ -380,7 +383,7 @@ no Enter while a question is on the screen: it looks before the text goes in and
 - *Waiting questions*: `threadAsksTick` (every 3 s) lists asking threads above the message box; it answers only if the question is still the same.
 - *Reports and commands*: `pjtext.js` recognises `[report from thread …]` with its number, `[from Quarterdeck] …` and `qd` calls in shell commands. Its patterns must match the texts in `lib/projects.ts` and `reportText`. `fillReport` completes a card from `/api/report`: opening lines, whole text, files, pictures.
 
-**An offline machine.** `offlineWhy` (`home.js`) turns the raw error of the hub's fetch (`pollNode`) into a sentence; the raw text is only the `title`. A new kind of failure gets a line there.
+**An offline machine.** `offlineWhy` (`home.js`) turns the raw error of the hub's fetch (`pollNode`) into a sentence; the raw text is only the `title`. A new kind of failure gets a line there. An action on a machine that does not answer (`proxyToNode`: `unreachable`) is worded by the same function, in `api`.
 
 **i18n.** The English text is the key: `t("…")` in `app.js`, `data-i18n` in `index.html`, translations in `zh` in
 `i18n.js`. Where one English word needs two translations, the second use has its own key, and `en` holds the English to show for it. Texts the server writes itself use `tr()` and the `ZH` table in `server.ts`; `test/i18n.test.ts` fails on a key written twice and on a `tr()` text without Chinese.

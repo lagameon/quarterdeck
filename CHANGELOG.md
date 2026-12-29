@@ -28,7 +28,10 @@ Changes since 0.4.0, up to 2026-12-28.
 
 ### Sessions
 
-- A machine that is offline says why in a plain sentence, in English or Chinese; the technical text is in the tooltip.
+- A machine that is offline says why in a plain sentence, in English or Chinese; the technical text is in the tooltip. An action on a machine that does not answer says it the same way.
+- A session that was continued in a new one no longer stays under *Needs you* with its old question: it is marked handled, which can be undone, and carries the tag *replaced*, which leads to the new session. Also when it runs on another machine.
+- *Handled* on a session of another machine also holds when that machine's clock is ahead.
+- A merge that was refused stays visible, with the time and the reason, on the project page, at the thread and in `qd threads`, until it succeeds or the branch moves. In the Soft look it counts as a problem.
 - Each project (a folder on a machine) has a page of its own: its sessions by state, the memory a session there loads, *New session here* and a button to stop the running ones.
 - Mark a finished session as *handled*: it leaves the pile to look at until it does something again.
 - Pin a session to the top of the lists. Marks are kept on the server, the same on every device.

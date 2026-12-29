@@ -11,7 +11,7 @@ const env: Record<string, string> = { PATH: process.env.PATH || "", HOME: H, TMU
 const g = (...a: string[]) => { const p = Bun.spawnSync(["git", "-C", P, ...a], { env, stdout: "pipe", stderr: "pipe" }); return p.stdout.toString().trim(); };
 const put = (f: string, s: string) => writeFileSync(f, s);
 let port = 0, server: ReturnType<typeof Bun.spawn>;
-const landed = () => JSON.parse(readFileSync(join(conf, "projects.json"), "utf8")).projects[0].threads[0].landed;
+const landed = () => JSON.parse(readFileSync(join(conf, "projects.json"), "utf8")).projects[0].threads[1].landed;
 const told = () => readFileSync(join(T, "log"), "utf8").split("local /api/send job:aaaa1111").length - 1;
 const until = async (what: () => unknown, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await what()) return true; return false; };
 const press = async (more: object = {}) => { const r = await fetch(`http://127.0.0.1:${port}/api/project`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "land", id: "abc123", thread: "ready", ...more }) }); return { status: r.status, d: (await r.json()) as any }; };
@@ -28,9 +28,9 @@ beforeAll(async () => {
   job("aaaa1111"); job("cccc3333", { worktreePath: P, worktreeBranch: "thread-b" });
   const rule = "─".repeat(30);                                                       // attach: a screen with an empty input box
   put(join(T, "claude"), `#!/bin/sh\ncase "$1" in agents) echo "[]";; attach) printf '%s\\r\\n❯ \\r\\n%s\\r\\n' ${rule} ${rule}; exec cat >/dev/null;; -p) exit 1;; esac\n`); chmodSync(join(T, "claude"), 0o755);
-  put(join(conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "demo", instructions: "", roots: [{ node: "", cwd: P }], maxThreads: 4, mode: "auto", coordinator: { id: "aaaa1111", at: 1 }, notes: [], created: 1, threads: [{ name: "ready", agent: "claude", node: "", at: 1, id: "cccc3333", state: "idle" }] }] }));
+  put(join(conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "demo", instructions: "", roots: [{ node: "", cwd: P }], maxThreads: 4, mode: "auto", coordinator: { id: "aaaa1111", at: 1 }, notes: [], created: 1, threads: [{ name: "far", agent: "claude", node: "away", at: 1, id: "dddd4444", state: "idle" }, { name: "ready", agent: "claude", node: "", at: 1, id: "cccc3333", state: "idle" }] }] }));
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
-  put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(T, "claude") }));
+  put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(T, "claude"), nodes: [{ id: "away", label: "Away", url: "http://127.0.0.1:9" }] }));
   const log = Bun.file(join(T, "log"));
   server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { ...env, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_TEST_SPEED: "4" }, stdout: log, stderr: log });
   if (!(await until(() => fetch(`http://127.0.0.1:${port}/api/hello`).then((r) => r.ok, () => false)))) throw new Error("the test server did not start:\n" + readFileSync(join(T, "log"), "utf8"));
@@ -54,3 +54,19 @@ portTest("not merged, not marked, nobody told — then merged, marked and told o
   expect(g("rev-parse", "HEAD^2")).toBe(tip); expect(existsSync(join(P, ".git/MERGE_HEAD"))).toBe(false); expect(landed()).toBe(d.head);
   expect(await until(() => told() === 1, 10_000)).toBe(true); await Bun.sleep(1000); expect(told()).toBe(1);
 }, 30_000);
+
+portTest("a refused merge is kept with the thread until the branch moves or a merge succeeds; what was not refused is not", async () => {
+  const kept = () => JSON.parse(readFileSync(join(conf, "projects.json"), "utf8")).projects[0].threads[1].refused, seen = async () => ((await (await fetch(`http://127.0.0.1:${port}/api/sessions`)).json()) as any).projects[0].threads[1];
+  const qd = async () => ((await (await fetch(`http://127.0.0.1:${port}/api/pj`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: "abc123", argv: ["threads"] }) })).json()) as any).text as string;
+  // the index and the files stay alone here: the server looks at them at the same time
+  const commit = () => g("update-ref", "refs/heads/thread-b", g("commit-tree", "refs/heads/thread-b^{tree}", "-p", "refs/heads/thread-b", "-m", "more")), detach = () => g("update-ref", "--no-deref", "HEAD", g("rev-parse", "HEAD")), attach = () => g("symbolic-ref", "HEAD", "refs/heads/main");
+  expect((await press()).d.error).toContain("nothing to merge"); expect(kept()).toBeUndefined();                                                  // there is nothing to do about that
+  const far = await press({ thread: "far" }); expect(far.status).toBe(409); expect(readFileSync(join(conf, "projects.json"), "utf8")).not.toContain("refused");      // no answer: nobody knows whether it merged
+  commit(); detach(); const t0 = Date.now(), { d } = await press(); expect(d.error).toContain("detached HEAD");
+  const r = kept(); expect(r.why).toBe(d.error); expect(r.time).toBeGreaterThanOrEqual(t0); expect(g("rev-parse", "refs/heads/thread-b").startsWith(r.head)).toBe(true);
+  expect((await seen()).refused).toEqual(r); expect(await qd()).toContain("merge REFUSED"); expect(await qd()).toContain(d.error);
+  await Bun.sleep(6500); expect(kept()).toEqual(r);                                                                                                // looked at again meanwhile (every 5 s here): the branch is where it was
+  put(join(H, ".claude/jobs/cccc3333/state.json"), JSON.stringify({ sessionId: "", name: "cccc3333", state: "working", tempo: "active", cwd: P, originCwd: P, worktreePath: P, worktreeBranch: "thread-b" })); expect(await until(async () => (await seen()).state === "working", 6000)).toBe(true);      // also while the thread is at work on it
+  commit(); expect(await until(() => !kept(), 12_000)).toBe(true); expect((await seen()).refused).toBeNull(); expect(await qd()).not.toContain("REFUSED");
+  await press(); expect(kept()).toBeDefined(); attach(); const ok = await press(); expect(ok.d.ok).toBe(true); expect(kept()).toBeUndefined();
+}, 40_000);

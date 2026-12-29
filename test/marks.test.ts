@@ -1,11 +1,11 @@
 // Pinned, handled, later (lib/marks.ts): kept on the server, so what a page sends is checked here.
 import { expect, test } from "bun:test";
-import { ABOUT_MAX, applyMarks, type Marks } from "../lib/marks";
-const NOW = 1_800_000_000_000, KEY = ":a41c07e2", fresh = (): Marks => ({ pinned: {}, handled: {}, later: {} }), put = (m: Marks, ...items: any[]) => applyMarks(m, items, NOW);
+import { ABOUT_MAX, applyMarks, takeReplaced, type Marks } from "../lib/marks";
+const NOW = 1_800_000_000_000, KEY = ":a41c07e2", fresh = (): Marks => ({ pinned: {}, handled: {}, later: {}, replaced: {} }), put = (m: Marks, ...items: any[]) => applyMarks(m, items, NOW);
 
 test("each mark is set and taken away by itself", () => {
   const m = fresh(); put(m, { key: KEY, pinned: true }, { key: KEY, handled: true }, { key: KEY, later: { until: NOW + 5000, about: "Which colour?" } });
-  expect(m).toEqual({ pinned: { [KEY]: NOW }, handled: { [KEY]: NOW }, later: { [KEY]: { until: NOW + 5000, about: "Which colour?" } } });
+  expect(m).toEqual({ pinned: { [KEY]: NOW }, handled: { [KEY]: NOW }, later: { [KEY]: { until: NOW + 5000, about: "Which colour?" } }, replaced: {} });
   put(m, { key: KEY, handled: false }); expect(m.handled).toEqual({}); expect(m.later[KEY]).toBeDefined(); expect(m.pinned[KEY]).toBe(NOW);
   put(m, { key: KEY, later: null }); expect(m.later).toEqual({}); expect(m.pinned[KEY]).toBe(NOW);
 });
@@ -25,3 +25,10 @@ test("each kind keeps its newest 2000", () => {
   const m = fresh(); for (let i = 0; i < 2001; i++) m.later[`:${(0xa00000 + i).toString(16)}`] = { until: NOW + 1000 + i, about: "" }; put(m, {});
   expect(Object.keys(m.later).length).toBe(2000); expect(m.later[":a00000"]).toBeUndefined();
 });
+test("handovers of another machine: its own sessions only, each once; anything malformed is left out", () => {
+  const m = fresh(), v = { by: "dddd0001", at: NOW }, theirs = { replaced: { ":cccc0001": v, "far:cccc0002": v, ":../x": v, ":cccc0003": { by: "<b>", at: NOW }, ":cccc0004": { by: "dddd0001", at: "x" }, ":cccc0005": null } };
+  expect(takeReplaced(m, "box", theirs)).toBe(true); expect(Object.keys(m.replaced)).toEqual(["box:cccc0001"]); expect(m.handled).toEqual({ "box:cccc0001": NOW + 5000 });
+  put(m, { key: "box:cccc0001", handled: false }); expect(takeReplaced(m, "box", theirs)).toBe(false); expect(m.handled).toEqual({});      // taken back by the user
+  for (const none of [undefined, null, {}, { replaced: null }]) expect(takeReplaced(m, "box", none)).toBe(false);
+});
+test("a page cannot say that a session was replaced", () => { expect(put(fresh(), { key: KEY, replaced: { by: "dddd0001", at: NOW } }).replaced).toEqual({}); });

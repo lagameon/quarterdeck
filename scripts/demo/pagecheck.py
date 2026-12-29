@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -436,7 +436,46 @@ def look(b):
     W.evaluate("document.querySelector('[data-setlook=classic]').click()"); W.wait_for_load_state(); pause(W, 1500); ok("back to classic: as recorded again", W.evaluate(LOOK_READ, [LOOK_KEYS["home"].split(";"), LOOK_PROPS]) == was["home"])
     return [*V.values(), *A.values(), T, Zp, C0, M1, M2, SW, SN, SZ, TS, TC, PS, PN, PC, BL]
 
-PARTS = {"dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
+def traces(b):
+    """What stays visible: a session that was continued in a new one, a refused merge, a machine that does not answer. Both looks, both languages, both home pages."""
+    WHY = "/Users/alex/code/search has changes that are not committed: src/query/score.ts. Nothing was merged."; PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
+    def at(look_="classic", lang="en", w=1180, h=820, hash_="", home="old"):
+        st = S.home_state(); d = copy.deepcopy(F.HOME); fl = copy.deepcopy(F.HOME_FLEET); st["api"].update({"/api/sessions": d, "/api/fleet": fl, "/api/ui": {"lang": lang}}); st.pop("chats")
+        old = lambda: F.job("0a1d0001", "Shop release · coordinator", "blocked", "waits for your word", f"{F.H}/code/search", 3, needs="Keep 72 hours?", tempo="blocked", phase="idle"); new = lambda: F.job("0b2e0002", "Shop release · coordinator", "done", "carries on from the note", f"{F.H}/code/search", 1)
+        d["jobs"] += [old(), new()]; fl["nodes"][0]["data"]["jobs"] += [old(), new()]; m = d["marks"]; m["replaced"] = {k + "0a1d0001": {"by": "0b2e0002", "at": F.NOW} for k in (":", "laptop:")}; m["handled"].update({k: F.NOW + 5000 for k in m["replaced"]})
+        d["jobs"].append(F.job("0c3f0003", "price list", "blocked", "waits", f"{F.H}/code/search", 4, needs="Net or gross?", tempo="blocked", phase="idle")); m["handled"][":0c3f0003"] = F.NOW + 5000      # handled, but not replaced: its question stands
+        next(x for x in d["projects"][1]["threads"] if x["name"] == "ranking")["refused"] = {"time": F.NOW, "why": WHY, "head": "77ab10c"}
+        ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script(f"localStorage.setItem('home', '{home}'); localStorage.setItem('look', '{look_}'); localStorage.setItem('grp:handled', '1')")
+        pg.errs, pg.d, pg.fl = [], d, fl; pg.on("pageerror", lambda e: pg.errs.append(str(e)))
+        def on_marks(route):
+            for it in route.request.post_data_json["items"]: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], int(time.time() * 1000) + 5000)
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(m))
+        pg.route("**/api/marks", on_marks); pg.route("**/n/laptop/api/stop", lambda r: r.fulfill(status=502, content_type="application/json", body=json.dumps({"error": "Laptop is unreachable (The operation timed out.)", "unreachable": {"label": "Laptop", "raw": "The operation timed out."}})))
+        pg.goto(S.BASE + "/" + hash_); return pg
+    C, SO, Z, PR, PS, PH, LI, OF, OZ = at(), at("soft"), at("soft", "zh"), at(hash_=PROJ, h=2000), at("soft", hash_=PROJ, h=2000), at("soft", "zh", 390, 844, hash_=PROJ), at(home="new"), at(hash_="#/job/0a1d0001/laptop"), at("soft", "zh", hash_="#/job/0a1d0001/laptop"); pause(OZ, 2500)
+    groups = lambda pg: pg.evaluate("""() => { const out = {}; let g = ''; for (const e of document.querySelectorAll('#sideList .sg, #sideList .si, #sideList summary')) { if (e.matches('.sg')) g = e.firstChild.data; else if (e.matches('summary')) { if (e.parentElement.dataset.g === 'handled') g = 'Handled'; } else (out[g] ||= []).push(e.querySelector('b').textContent + (e.querySelector('.replaced') ? ' [' + e.querySelector('.replaced').textContent + ']' : '')) } return out }""")
+    print("continued in a new session"); OLD, NAME = "Shop release · coordinator [replaced]", "Shop release · coordinator"
+    for n, pg in (("classic", C), ("soft", SO)): g = groups(pg); ok(f"{n}: both old ones, here and on the laptop, are among the handled, with the tag", g["Handled"].count(OLD) == 2 and OLD not in g.get("Needs you", [])); ok(f"{n}: the new ones carry none; another handled session's question still stands", sum(x == NAME for xs in g.values() for x in xs) == 2 and "price list" in g["Needs you"])
+    ok("Chinese", "Shop release · coordinator [已被接替]" in groups(Z)["Handled"]); C.locator("#sideList [data-successor$='/laptop']").first.tap(); pause(C, 400); ok("the tag leads to the successor, on its own machine", C.url.endswith("#/job/0b2e0002/laptop")); OF.locator("#meta [data-successor]").tap(); pause(OF, 300); ok("…also from the old conversation", OF.url.endswith("#/job/0b2e0002/laptop")); OF.go_back(); pause(OF, 500)
+    C.keyboard.press("Control+k"); C.fill("#findInput", "shop release"); C.locator("#findList [data-successor$='0002']").first.tap(); pause(C, 300); ok("…and from the switcher, which closes", C.url.endswith("#/job/0b2e0002") and not C.evaluate("document.querySelector('#findDlg').open"))
+    card = lambda pg: pg.locator("#dash .card", has=pg.locator(".replaced")).first; PR.locator("#dash [data-mark=':0a1d0001']").tap(); pause(PR, 500); ok("the project page: ↩ brings it back to “Needs you”, with the tag", "Needs you" in card(PR).evaluate("e => e.parentElement.querySelector('h2')?.textContent || ''") and "Keep 72 hours?" in card(PR).inner_text() and groups(PR)["Needs you"].count(OLD) == 1)
+    pause(PR, 4300); ok("…without a notice: a mark is no news", PR.locator("#toasts .toast").count() == 0)
+    PR.locator("#dash [data-mark=':0a1d0001']").tap(); pause(PR, 500); ok("…and ✓ takes it away again", OLD not in groups(PR)["Needs you"])
+    ok("the one list: neither is there", not LI.locator("#sideList .lr", has_text="Shop release").locator(".replaced").count()); LI.fill("#sideFilter", "shop release"); pause(LI, 300); ok("…but searching finds them, with the tag", LI.locator("#sideList .lr .replaced").count() == 2); LI.fill("#sideFilter", "")
+    print("a refused merge"); row = lambda pg: pg.locator(".trow", has_text="ranking").first
+    for n, pg in (("classic", PR), ("soft", PS)): ok(f"{n}: the project page has the time and the reason, and still the button", "Merge refused at" in row(pg).inner_text() and WHY in row(pg).inner_text() and row(pg).locator("[data-land]").count() == 1); ok(f"{n}: the session's card, too", WHY in pg.locator("#dash .card", has_text="Search rewrite · ranking").inner_text())
+    ok("Chinese, on a phone, nothing sticks out", "合并被拒绝：" in row(PH).inner_text() and PH.evaluate("document.querySelector('#dash').scrollWidth <= document.querySelector('#dash').clientWidth"))
+    si = lambda pg: pg.locator("#sideList .si[href='#/job/5e010001']"); ok("classic sidebar: in words, no colour", "Merge refused at" in si(C).inner_text() and si(C).get_attribute("data-tone") is None); ok("soft: a red card with its words", si(SO).get_attribute("data-tone") == "problem" and "✕ merge refused" in si(SO).inner_text() and WHY in si(SO).inner_text()); ok("soft: the project's card says it", SO.locator(".pjcard-th[data-tone=problem]", has_text="ranking").count() == 1)
+    ok("the one list: a red row with the reason", "bad" in row_(LI).get_attribute("class") and "Merge refused at" in row_(LI).inner_text()); row_(LI).click(); pause(LI, 400); ok("…and beside it", WHY in LI.inner_text("#paneTop"))
+    for pg in (PR, SO): next(x for x in pg.d["projects"][1]["threads"] if x["name"] == "ranking")["refused"] = None
+    pause(SO, 4600); ok("gone when the server no longer has it", "merge refused" not in PR.inner_text("body").lower() and "merge refused" not in SO.inner_text("body").lower() and si(SO).get_attribute("data-tone") == "ready")
+    print("a machine that does not answer")
+    for pg, says in ((OF, "Laptop cannot be reached. It did not answer in time."), (OZ, "连不上 Laptop。它没有及时回应。")):
+        pg.on("dialog", lambda x: x.accept()); j = next(j for j in pg.fl["nodes"][0]["data"]["jobs"] if j["id"] == "0a1d0001"); j.update({"phase": "working"}); pause(pg, 4300); pg.click("#stopBtn"); pause(pg, 500); x = pg.locator(".toast.raw"); ok(f"{says}", x.count() == 1 and x.inner_text().strip() == says and x.get_attribute("title") == "The operation timed out.")
+    return [C, SO, Z, PR, PS, PH, LI, OF, OZ]
+row_ = lambda pg: row(pg, RANKING)
+
+PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

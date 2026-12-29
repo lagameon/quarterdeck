@@ -3,7 +3,7 @@ import { afterAll, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeBranch as merge } from "../lib/land";
+import { mergeBranch as merge, refusalOver } from "../lib/land";
 
 const made: string[] = []; afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 const env: Record<string, string> = { PATH: process.env.PATH || "", HOME: tmpdir(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_EDITOR: "true", GIT_AUTHOR_NAME: "Alex", GIT_AUTHOR_EMAIL: "alex@example.com", GIT_COMMITTER_NAME: "Alex", GIT_COMMITTER_EMAIL: "alex@example.com" };
@@ -155,4 +155,9 @@ test("git too old for the trial, and a branch that does not exist: refused, unto
   const old = await mergeBranch(async (c) => (c[3] === "merge-tree" ? { code: 129, out: "", err: "usage: git merge-tree <base-tree> <branch1> <branch2>" } : c[3] === "--version" ? { code: 0, out: "git version 2.34.1\n", err: "" } : run(c)), r.d, "clean");
   expect(old.ok).toBe(false); expect(old.out).toContain("needs git 2.38 or newer on that machine (git version 2.34.1)");
   const none = await mergeBranch(run, r.d, "nope"); expect(none.ok).toBe(false); expect(none.out).toContain("could not merge nope"); expect(r.all()).toBe(was);
+});
+test("a refusal is over when the branch has moved or its commits are in the folder, and not when nothing is known", () => {
+  const over = (head: string, land: any) => refusalOver({ head }, land);
+  expect([over("abc1234", { ahead: 1, head: "def5678" }), over("abc1234", { ahead: 0, head: "abc1234" })]).toEqual([true, true]);
+  expect([over("abc1234", { ahead: 2, head: "abc1234" }), over("abc1234", { ahead: 2, head: "abc12345" }), over("abc1234", null), over("abc1234", { ahead: 1 }), over("", { ahead: 1, head: "abc1234" })]).toEqual([false, false, false, false, false]);
 });

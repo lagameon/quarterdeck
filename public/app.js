@@ -6,7 +6,7 @@ import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
-import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, threadTone } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, successorOf, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -47,8 +47,8 @@ function ago(t) {
 // Session events are clickable (open that session) and dismissable; plain notices never block taps.
 function toast(msg, ms = 2500, opts = {}) {
   const box = $("#toasts"); if (!box) return;
-  const el = document.createElement("div");
-  el.className = `toast${opts.href ? " link" : ""}${opts.kind ? " " + opts.kind : ""}`;
+  const el = document.createElement("div"), raw = [...rawOf].find(([said]) => String(msg).includes(said))?.[1]; if (raw) el.title = raw;
+  el.className = `toast${opts.href ? " link" : ""}${raw ? " raw" : ""}${opts.kind ? " " + opts.kind : ""}`;
   el.innerHTML = `<span class="tmsg"></span>${opts.href ? `<button class="tx" aria-label="Dismiss">×</button>` : ""}`;
   el.querySelector(".tmsg").textContent = msg;
   const close = () => { el.classList.remove("on"); setTimeout(() => el.remove(), 200); };
@@ -59,6 +59,8 @@ function toast(msg, ms = 2500, opts = {}) {
 }
 // GET answers are remembered with the server's ETag: when nothing changed the server sends an empty 304 and the last
 // copy is reused — on a slow link the polls then cost almost nothing.
+const rawOf = new Map(); // what the page says about a machine that did not answer → the technical text, for the tooltip of the notice (see toast)
+function unreachable({ label, raw }) { const said = t("{m} cannot be reached. {why}", { m: label, why: t(offlineWhy(raw)) }); if (rawOf.size > 30) rawOf.clear(); rawOf.set(said, raw); return said; }
 const apiCache = new Map(); // path → { etag, data }
 // `opts.keepalive`: the request goes on although the page is being closed (up to 64 kB).
 async function api(path, body, opts = {}) {
@@ -66,7 +68,7 @@ async function api(path, body, opts = {}) {
   const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), ...opts } : hit ? { headers: { "if-none-match": hit.etag } } : {});
   if (r.status === 304 && hit) return hit.data;
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(d.error || d.out || r.statusText), { changed: !!d.changed });
+  if (!r.ok) throw Object.assign(new Error((d.unreachable && unreachable(d.unreachable)) || d.error || d.out || r.statusText), { changed: !!d.changed });
   const etag = body ? null : r.headers.get("etag");
   if (etag) { if (apiCache.size > 60) apiCache.clear(); apiCache.set(path, { etag, data: d }); }
   return d;
@@ -98,8 +100,9 @@ function acctOptions(selected, node = "") {
 const staleBlocked = (j) => j.tempo === "blocked" || j.state === "blocked" || (j.needs && j.state !== "done");
 // A resumed/attached session keeps state "done" while it generates; only tempo turns "active".
 // Prefer the transcript-derived phase (server) over the lagging state.json fields.
-const jobState = (j) => (j.phase === "working" ? "working" : j.phase === "waiting" ? "blocked"
+const ownState = (j) => (j.phase === "working" ? "working" : j.phase === "waiting" ? "blocked"
   : staleBlocked(j) ? "blocked" : j.phase === "idle" && j.state === "working" ? "done" : j.tempo === "active" ? "working" : j.state);
+const jobState = (j) => { const k = markKey(j); return listState(ownState(j), j, data.marks?.handled?.[k], !!data.marks?.replaced?.[k]); };
 // "Needs you" = the same answer jobState gives: a session state.json still calls blocked while Claude is already
 // answering (transcript says working) is not waiting for you.
 const isBlocked = (j) => jobState(j) === "blocked";
@@ -290,7 +293,7 @@ $("#speak")?.addEventListener("click", speakLatest);
 if ($("#speak")) $("#speak").hidden = !canSpeak();
 const ofSelfCheck = (name) => /^qd self-check( |$)/.test(name || "");   // the checks' throw-away sessions and projects (lib/selfname.ts): no toast, no vibration, no sound
 function notifyTransitions() {
-  const now = new Map(data.jobs.map((j) => [`${j.node}:${j.id}`, jobState(j)]));
+  const now = new Map(data.jobs.map((j) => [`${j.node}:${j.id}`, ownState(j)]));      // its own state: a mark that is set or taken back is no news
   if (prevJobState) for (const [id, st] of now) {
     const was = prevJobState.get(id);
     if (was && was !== st && (st === "blocked" || st === "done")) {
@@ -370,7 +373,7 @@ function allItems() {
   const order = { blocked: 0, working: 1 };
   const jobs = [...listedJobs()].sort((a, b) => (order[jobState(a)] ?? 2) - (order[jobState(b)] ?? 2));
   const flat = [
-    ...jobs.map((j) => ({ sign: sessionSign(j), agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: isPinned(j) ? "Pinned" : jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : isHandled(j) ? "Handled" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
+    ...jobs.map((j) => ({ sign: sessionSign(j), tag: replacedTag(j), agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, group: isPinned(j) ? "Pinned" : jobState(j) === "blocked" ? "Needs you" : jobState(j) === "working" ? "Running" : isHandled(j) ? "Handled" : "Finished", cls: jobState(j), name: j.name, sub: isBlocked(j) ? needsText(j.needs) || j.detail : j.detail, age: j.updatedAt, key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
     ...(data.codex || []).map((c) => { const st = cxState(c); return { sign: sessionSign(c, true), agent: "codex", href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, group: isPinned(c) ? "Pinned" : st === "blocked" ? "Needs you" : st === "working" ? "Running" : isHandled(c) ? "Handled" : "Finished", cls: st === "done" ? "" : st, name: c.title, sub: (st === "blocked" && cxTmux(c)?.agent?.message) || short(c.cwd), age: cxStamp(c), key: `codex ${c.title} ${c.cwd} ${hostLabel(c.node)}` }; }),
     ...data.transcripts.map((t) => ({ href: hrefOf("t", t.sessionId, t.node), node: t.node, group: "Interactive", cls: "", name: t.title, sub: t.lastPrompt, age: t.mtime, key: `${t.title} ${t.lastPrompt} ${t.cwd} ${hostLabel(t.node)}` })),
     ...data.tmux.filter((s) => !cxLinked(s)).map((s) => ({ sign: soft() && tmuxNeeds(s) ? sessionTone("blocked") : null, href: hrefOf("tmux", s.name, s.node), node: s.node, group: tmuxNeeds(s) ? "Needs you" : "tmux", cls: tmuxNeeds(s) ? "blocked" : "", name: `${s.agent ? s.agent.name + " · " : "tmux: "}${s.name}`, sub: s.agent?.message || `${s.command} · ${short(s.path)}`, age: s.agent?.at || s.activity, key: `tmux ${s.name} ${s.path} ${s.agent?.name || ""}` })),
@@ -381,7 +384,7 @@ function allItems() {
   return flat.map((x, i) => [x, i]).sort((a, b) => (rank[a[0].group] ?? 2) - (rank[b[0].group] ?? 2) || a[1] - b[1]).map((x) => x[0]);
 }
 function itemHtml(it, extra = "") {
-  return `<a class="si ${it.cls} ${extra}"${toneAttr(it.sign)} href="${it.href}"><div class="n">${toneDot(it.sign)}<b>${esc(it.name)}</b>${toneMark(it.sign)}${it.agent && multiAgent() ? `<span class="hn ag ${it.agent}">${it.agent === "codex" ? "Codex" : "Claude"}</span>` : ""}${multiHost() && it.node !== undefined ? `<span class="hn">${esc(hostLabel(it.node))}</span>` : ""}<i>${ago(it.age)}</i></div><div class="d">${toneWord(it.sign)}${esc(it.sign?.more || it.sub)}</div></a>`;
+  return `<a class="si ${it.cls} ${extra}"${toneAttr(it.sign)} href="${it.href}"><div class="n">${toneDot(it.sign)}<b>${esc(it.name)}</b>${it.tag || ""}${toneMark(it.sign)}${it.agent && multiAgent() ? `<span class="hn ag ${it.agent}">${it.agent === "codex" ? "Codex" : "Claude"}</span>` : ""}${multiHost() && it.node !== undefined ? `<span class="hn">${esc(hostLabel(it.node))}</span>` : ""}<i>${ago(it.age)}</i></div><div class="d">${toneWord(it.sign)}${esc(it.sign?.more || it.sub)}</div></a>`;
 }
 function match(it, q) { return !q || q.toLowerCase().split(/\s+/).every((w) => it.key.toLowerCase().includes(w) || it.name.toLowerCase().includes(w)); }
 
@@ -412,10 +415,16 @@ async function handoff(j) {
 }
 // ───────────── marks: pinned, handled — kept on the server, the same on every device ─────────────
 const markKey = (x) => `${x.node || ""}:${x.kind === "codex" ? "cx:" : ""}${x.id}`;
-const stampOf = (x) => (x.kind === "codex" ? x.mtime : Math.max(Date.parse(x.updatedAt) || 0, x.activityAt || 0)) || 0;
 const isPinned = (x) => !!data.marks?.pinned?.[markKey(x)];
 // Handled holds until the session does something again: then it is back in the pile to look at.
-const isHandled = (x) => (data.marks?.handled?.[markKey(x)] || 0) >= stampOf(x) - 2000;
+const isHandled = (x) => { const k = markKey(x); return stillHandled(x, data.marks?.handled?.[k], !!data.marks?.replaced?.[k]); };
+// A session that was continued in a new one says so wherever it is listed; the tag leads there. (Rows and cards are links themselves, so it is not one.)
+function replacedTag(j) {
+  if (!data.marks?.replaced?.[markKey(j)]) return ""; const by = successorOf(data.marks.replaced, j.node, j.id, (id) => !!findJob(id, j.node));
+  return `<small class="chip replaced"${by ? ` role="link" tabindex="0" data-successor="${hrefOf("job", by, j.node)}"` : ""} title="${t(by ? "Continued in a new session — tap to open that one" : "Continued in a new session, which has been closed")}">${t("replaced")}</small>`;
+}
+{ const open = (e) => { const x = e.target.closest?.("[data-successor]"); if (!x || (e.type === "keydown" && e.key !== "Enter")) return; e.preventDefault(); e.stopPropagation(); if ($("#findDlg").open) $("#findDlg").close(); location.hash = x.dataset.successor; };
+  for (const ev of ["click", "keydown"]) document.addEventListener(ev, open, true); }
 async function setMark(items) { try { data.marks = await api("/api/marks", { items }); pollPaint(); } catch (e) { toast(e.message); } }
 // ───────────── a project = a folder on a machine; its page is the dashboard narrowed to that folder ─────────────
 const projHref = (cwd, node) => `#/proj/${encodeURIComponent(cwd || "")}${node ? "/" + node : ""}`;
@@ -678,12 +687,15 @@ function fitCards(el) {
 function bigCard(r, { live, cls, href, said, marks, need, sign }) {
   const home = r.roots[0].node || "", done = r.threads.filter((x) => x.state === "done").length, rest = !cls && !live.some((x) => threadGroup(x) !== "rest");
   const dot = (x) => { const g = threadGroup(x), m = threadSign(r, x), state = m?.tone === "problem" ? m.word : g === "merge" ? "Ready to merge" : TSTATE[x.state] || x.state;
-    return `<a class="pjcard-th ${g}"${toneAttr(m)} href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${m ? `<span class="look-mark">${m.mark}</span>` : ""}${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
+    return `<a class="pjcard-th ${g}"${toneAttr(m)} href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), refusedText(x), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${m ? `<span class="look-mark">${m.mark}</span>` : ""}${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
   const foot = [r.use ? t("today {d}", { d: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : ""].filter(Boolean).join(" · ") || "&nbsp;";
   return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"${toneAttr(sign)}><div class="pjcard-top">${toneDot(sign)}<a class="pjcard-name" href="${href}">${esc(r.name)}</a>${toneMark(sign)}${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}<a class="pjcard-more" href="${href}" hidden></a></div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
 const landText = (land) => `${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}`;
+// The last merge of a thread that was refused, until it succeeds or the branch moves (kept by the server).
+const refusedText = (x) => (x?.refused ? t("Merge refused at {t}: {why}", { t: clock(x.refused.time), why: x.refused.why }) : ""), refusedHtml = (x) => (x?.refused ? `<div class="trefused">✕ ${esc(refusedText(x))}</div>` : "");
+const threadOf = (j) => { for (const p of data.projects || []) { const x = p.threads.find((y) => y.agent === "claude" && y.id === j.id && (y.node || "") === (j.node || "")); if (x) return x; } return null; };
 // A button carries what it acts on, as it was when it was drawn: project and machine, thread, session, the branch's commit.
 // Nothing here may look at which project or row is open when it is pressed.
 const target = (p, x) => ` data-pj="${esc(p.id)}" data-home="${esc(p.home || "")}"${x ? ` data-th="${esc(x.name)}" data-sid="${esc(x.id || x.codexId || x.tmux || "")}" data-head="${esc(x.land?.head || "")}"` : ""}`;
@@ -707,7 +719,7 @@ function coordBlock(pj) {
     const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
     return `<div class="trow ${x.state}">${toneDot(threadSign(r, x))}<a class="tname" href="${threadHref(x)}"${x.title ? ` title="${esc(x.name)}"` : ""}>${esc(x.title || x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}${x.state === "working" && x.since ? ` ${ago(x.since)}` : ""}</span>${x.state === "working" && x.quiet !== null && x.quiet >= 600 ? `<span class="tquiet" title="${t("Nothing new in its record for that long: a long command, or it hangs")}">${t("quiet for {d}", { d: ago(Date.now() - x.quiet * 1000) })}</span>` : ""}${x.use && x.use.w ? `<span class="tuse" title="${t("today")} · ${t("7 days")}">${fmtTok(x.use.d)} · ${fmtTok(x.use.w)}</span>` : ""}` +
       `<span class="tnote">${stuck ? `<a href="${hrefOf("tmux", x.tmux, x.node)}">${t("may be waiting in its terminal (a folder Codex has not seen asks to be trusted)")}</a>` : esc(x.note || "")}</span>` +
-      (land && land.ahead > 0 ? `<span class="tland">${landText(land)}</span>${workButtons(r, x)}${overlapHtml(x)}` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") +
+      (land && land.ahead > 0 ? `<span class="tland">${landText(land)}</span>${workButtons(r, x)}${overlapHtml(x)}` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") + refusedHtml(x) +
       (x.state === "done" ? `<button class="mini" data-reopen${target(r, x)}>${t("Open again")}</button>` : x.state === "idle" || x.state === "gone" ? `<button class="mini" data-done${target(r, x)} title="${t("Out of the way and not counted; its session is kept")}">✓ ${t("Mark finished")}</button>` : "") + `</div>`;
   };
   // by what a thread needs from you: a question first, then work to merge, then what runs, what rests, what is finished
@@ -781,7 +793,7 @@ function renderSide() {
   const pjHtml = () => pjs.map((r) => {
     const c = r.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), live = r.threads.filter((x) => x.state !== "gone" && x.state !== "done"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length;
     const rows = [c ? { sign: soft() ? coordinatorTone(r) : null, href: hrefOf("job", c.id, r.home), name: "◆ " + (findJob(c.id, r.home)?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
-      ...live.map((x) => ({ sign: threadSign(r, x), href: threadHref(x), name: x.title || x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
+      ...live.map((x) => ({ sign: threadSign(r, x), href: threadHref(x), name: x.title || x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: refusedText(x) || x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
       .filter((x) => !q || `${r.name} ${x.name} ${x.sub}`.toLowerCase().includes(q.toLowerCase()));
     if (!rows.length) return "";
     const k = `pj:${r.id}`, open = q || store.get(`grp:${k}`) !== "0" || rows.some((x) => x.href === here);
@@ -831,8 +843,8 @@ function jobCard(j, opt = {}) {
   const chip = opt.stateChip && st !== "done" ? `<span class="chip ${st}">${esc(stLabel(st))}</span>` : "";
   const sign = sessionSign(j);
   return `<a class="card ${st}"${toneAttr(sign)} href="${hrefOf("job", j.id, j.node)}">
-    <div class="l1">${toneDot(sign)}<span class="name">${isPinned(j) ? "📌 " : ""}${esc(j.name)}</span>${toneMark(sign)}<span class="age">${ago(j.updatedAt)}</span>${markBtn(j, st, opt)}<button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
-    ${detail}${needs}${res}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${ctxChip(j, false)}${acctBadge(j.profile, j.node)}${(nt && sign?.word === "needs you" ? "" : toneChip(sign)) || chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
+    <div class="l1">${toneDot(sign)}<span class="name">${isPinned(j) ? "📌 " : ""}${esc(j.name)}</span>${replacedTag(j)}${toneMark(sign)}<span class="age">${ago(j.updatedAt)}</span>${markBtn(j, st, opt)}<button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
+    ${detail}${needs}${res}${refusedHtml(threadOf(j))}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${ctxChip(j, false)}${acctBadge(j.profile, j.node)}${(nt && sign?.word === "needs you" ? "" : toneChip(sign)) || chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
 }
 // Which agent a session belongs to — shown like the machine chip, and only when there is more than one kind to tell apart.
 const multiAgent = () => (data.codex || []).length > 0;
@@ -849,7 +861,7 @@ const codexCard = (c, opt = {}) => { const st = cxState(c), s = cxTmux(c), sign 
 const anyCard = (x, opt) => (x.kind === "codex" ? codexCard(x, opt) : jobCard(x, opt));
 // ✓ on a finished session: handled, out of the pile to look at. ↩ in the handled list brings it back.
 function markBtn(x, st, opt = {}) {
-  if (st === "working" || st === "blocked") return "";
+  if (st === "working" || (st === "blocked" && !data.marks?.replaced?.[markKey(x)])) return "";      // one that was continued elsewhere can be handled although its old question stands
   return opt.handled ? `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="0" title="${t("Back to the sessions to look at")}" aria-label="${t("Back to the sessions to look at")}">↩</button>`
     : `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="1" title="${t("Handled — take it out of this list")}" aria-label="${t("Handled")}">✓</button>`;
 }
@@ -1163,7 +1175,7 @@ function wireWork(root) {
   }));
   root.querySelectorAll("[data-land]").forEach((b) => (b.onclick = async () => {
     const tg = targetOf(b), p = stillThere(tg); if (!p || !confirm(t("Merge the work of thread {n} into the project folder?", { n: `${p.name} › ${tg.thread}` })) || !stillThere(tg)) return;
-    b.disabled = true; const r = await projectOp(tg, "land", { thread: tg.thread, session: tg.session, head: tg.head }); if (r?.ok) toast(t("merged") + (r.out ? `: ${r.out}` : ""), 6000);
+    b.disabled = true; const r = await projectOp(tg, "land", { thread: tg.thread, session: tg.session, head: tg.head }); if (r?.ok) toast(t("merged") + (r.out ? `: ${r.out}` : ""), 6000); else poll();      // the refusal is kept: shown at once
   }));
 }
 // The small buttons and links on cards and in the page's footer.
@@ -1202,14 +1214,14 @@ const YEAR = 365 * 86400_000;
 const canHandle = (r) => r.kind !== "work" && r.kind !== "paused" && !!markable(r) && !(r.who === "coordinator" && r.kind === "rest");
 const canLater = (r) => hot(r) && !!markable(r) && r.about !== null;
 const hot = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
-const lookOf = (r) => ({ ask: "needs", paused: "needs", problems: "bad", merge: "review", work: "working", rest: "quiet" })[r.kind];
+const lookOf = (r) => ({ ask: "needs", paused: "needs", problems: "bad", merge: r.x?.refused ? "bad" : "review", work: "working", rest: "quiet" })[r.kind];
 const rowTitle = (r, inPj) => (r.who === "thread" ? (inPj || !hot(r) ? r.name : `${r.p.name} › ${r.name}`) : r.who === "coordinator" && inPj ? t("Coordinator") : r.name);
-const rowText = (r) => (r.aside === "sent" && (hn.held.has(r.key) || hn.going.has(r.key)) ? t("sending your answer…") : r.aside === "later" ? t("back at {t}", { t: clock(snoozeOf(markable(r))?.until) }) : r.kind === "paused" ? `${t("Paused")}: ${t(r.text)}` : r.kind === "problems" ? [t("review: problems"), r.text].filter(Boolean).join(" — ") : r.kind === "merge" && lastReview(r.p, r.x)?.verdict === "OK" ? [t("review: OK"), r.text].filter(Boolean).join(" — ") : r.text || (r.kind === "work" ? t("working") : r.kind === "rest" ? t("stopped (thread)") : r.kind === "merge" ? t("ready to merge") : ""));
+const rowText = (r) => ((r.kind === "merge" || r.kind === "problems") && r.x.refused ? refusedText(r.x) : r.aside === "sent" && (hn.held.has(r.key) || hn.going.has(r.key)) ? t("sending your answer…") : r.aside === "later" ? t("back at {t}", { t: clock(snoozeOf(markable(r))?.until) }) : r.kind === "paused" ? `${t("Paused")}: ${t(r.text)}` : r.kind === "problems" ? [t("review: problems"), r.text].filter(Boolean).join(" — ") : r.kind === "merge" && lastReview(r.p, r.x)?.verdict === "OK" ? [t("review: OK"), r.text].filter(Boolean).join(" — ") : r.text || (r.kind === "work" ? t("working") : r.kind === "rest" ? t("stopped (thread)") : r.kind === "merge" ? t("ready to merge") : ""));
 const waited = (r) => (Date.now() - r.at < 60_000 ? t("asked just now") : t("waiting {t}", { t: ago(r.at) }));
 const clock = (x) => (x ? new Date(x).toLocaleString([], new Date(x).toDateString() === new Date().toDateString() ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "");
 function rowHtml(r, o = {}) {
   const on = o.here ? convHref(r) === o.here : r.key === hn.sel, k = r.kids?.length, open = hn.open.has(r.key);
-  return `<div class="lr ${lookOf(r)} ${on ? "sel" : ""} ${o.kid ? "kid" : ""}" data-k="${esc(r.key)}"><i class="ld"></i><b>${esc(rowTitle(r, o.inPj))}</b><span>${esc(plain(rowText(r)).slice(0, 220))}</span>${k ? `<button class="lk" data-kids title="${t("Its threads")}">${open ? "−" : "+"}${t(k === 1 ? "1 thread" : "{n} threads", { n: k })}</button>` : ""}<em>${r.kind === "ask" && r.at ? waited(r) : r.kind === "paused" ? "" : r.at ? ago(r.at) : ""}</em></div>` +
+  return `<div class="lr ${lookOf(r)} ${on ? "sel" : ""} ${o.kid ? "kid" : ""}" data-k="${esc(r.key)}"><i class="ld"></i><b>${esc(rowTitle(r, o.inPj))}</b>${r.job ? replacedTag(r.job) : ""}<span>${esc(plain(rowText(r)).slice(0, 220))}</span>${k ? `<button class="lk" data-kids title="${t("Its threads")}">${open ? "−" : "+"}${t(k === 1 ? "1 thread" : "{n} threads", { n: k })}</button>` : ""}<em>${r.kind === "ask" && r.at ? waited(r) : r.kind === "paused" ? "" : r.at ? ago(r.at) : ""}</em></div>` +
     (k && open ? r.kids.map((x) => rowHtml(x, { ...o, kid: true })).join("") : "");
 }
 function renderList() {
@@ -1233,7 +1245,7 @@ function renderList() {
   $("#listHelp").hidden = !wide() || store.get("listHelp") === "0";
 }
 // Conversations to resume and terminals are not work in progress: they turn up when searched for.
-const searchMore = (q) => { const xs = allItems().filter((i) => (i.group === "Interactive" || i.group === "tmux" || i.group === "Handled") && match(i, q)).slice(0, 30); return xs.length ? `<div class="lg">${t("Earlier sessions, terminals")}</div>${xs.map((i) => `<a class="lr quiet" href="${i.href}"><i class="ld"></i><b>${esc(i.name)}</b><span>${esc(i.sub)}</span><em>${ago(i.age)}</em></a>`).join("")}` : ""; };
+const searchMore = (q) => { const xs = allItems().filter((i) => (i.group === "Interactive" || i.group === "tmux" || i.group === "Handled") && match(i, q)).slice(0, 30); return xs.length ? `<div class="lg">${t("Earlier sessions, terminals")}</div>${xs.map((i) => `<a class="lr quiet" href="${i.href}"><i class="ld"></i><b>${esc(i.name)}</b>${i.tag || ""}<span>${esc(i.sub)}</span><em>${ago(i.age)}</em></a>`).join("")}` : ""; };
 // Replaces a block only when it changed, and keeps a half-typed reply and the cursor in it.
 function setBlock(el, html, wire) {
   if (el._html === html) return; el._html = html;
@@ -1381,7 +1393,7 @@ function paneHtml(r) {
     main = `<div class="dq">${t("Paused")}: ${esc(t(r.text))}</div><div class="dnote">${t("Nothing is started or sent, and reports wait, until you resume.")}</div>`; acts.push(`<button class="primary" data-resume${target(p)}>${t("Resume")}</button>`); main += lastHtml(r);
   } else if (r.kind === "problems" || r.kind === "merge") {
     const rv = lastReview(p, x), by = rv && p.threads.find((y) => y.name === rv.by), bad = r.kind === "problems", land = x.land, title = reportOf(x)?.result || plain(x.note);
-    main = `<div class="dq">${esc(title || t("ready to merge"))}</div>${rv ? `<div class="dv ${bad ? "bad" : "ok"}"><b>${t(bad ? "Review: problems" : "Review: OK")}</b> ${esc(rv.finding)}</div>` : `<div class="dnote">${t("Not reviewed yet")}</div>`}` +
+    main = `<div class="dq">${esc(title || t("ready to merge"))}</div>${refusedHtml(x)}${rv ? `<div class="dv ${bad ? "bad" : "ok"}"><b>${t(bad ? "Review: problems" : "Review: OK")}</b> ${esc(rv.finding)}</div>` : `<div class="dnote">${t("Not reviewed yet")}</div>`}` +
       (land?.ahead > 0 ? `<div class="dnote">${esc(land.stat || "")}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}</div>` : "") + (x.overlap?.length ? `<div class="dover">${overlapHtml(x)}</div>` : "") + unverified(r) + lastHtml(r, title);
     const read = by ? `<a class="btn ${bad ? "primary" : ""}" href="${threadHref(by)}">${t("Read the review")}</a>` : "";
     acts.push(bad ? read : "", land?.ahead > 0 ? mergeButton(p, x, bad) : "", bad ? "" : read, land?.ahead > 0 ? diffButton(x) : ""); sec = reviewButton(p, x) + sec;
@@ -1391,7 +1403,7 @@ function paneHtml(r) {
   } else main = `<div class="dsaid">${esc(r.text)}</div>${lastHtml(r, r.text)}`;
   main += unsent(r);
   const pjLine = r.who === "coordinator" ? `<div class="dfoot"><a href="${projHref(p.roots[0].cwd, p.roots[0].node)}">${t("Project page")}</a>${p.use?.d ? ` · ${t("today {d}", { d: fmtTok(p.use.d) })}` : ""} · ${t("{n} finished", { n: p.threads.filter((y) => y.state === "done").length })}</div>` : "";
-  return `<div class="dp ${lookOf(r)}" data-k="${esc(r.key)}" data-sid="${esc(r.id || "")}"><div class="dh"><i class="ld"></i><b>${esc(r.name)}</b><span>${where}</span><em>${st}</em></div>${main}` +
+  return `<div class="dp ${lookOf(r)}" data-k="${esc(r.key)}" data-sid="${esc(r.id || "")}"><div class="dh"><i class="ld"></i><b>${esc(r.name)}</b>${r.job ? replacedTag(r.job) : ""}<span>${where}</span><em>${st}</em></div>${main}` +
     `<div class="dact">${acts.join("")}${!sideOn() && !hn.more && (r.kind === "problems" || r.kind === "merge") ? `<button data-more-acts>${t("More")}</button>` : `<span class="dsec">${sec}</span>`}</div>${hn.later ? `<div class="dlater"><span>${t("Come back in")}</span>${laterTimes().map(([l, u], i) => `<button data-until="${u}">${K(i + 1)}${t(l)}<small>${clock(u)}</small></button>`).join("")}</div>` : ""}${pjLine}</div>`;
 }
 const unverified = (r) => { const u = (r.x && reportOf(r.x)?.unverified) || []; return u.length ? `<div class="dnote"><b>${t("Not verified")}:</b> ${esc(u.join(" · "))}</div>` : ""; };
@@ -1562,7 +1574,7 @@ function refreshMeta() {
     // One row: name · state · detail · Stop (only while it is doing something) · ⋯ (full detail, folder, id, Close).
     const canStop = st === "working" || st === "blocked";
     const extra = plug.jobButtons.flatMap((f) => { try { return f(j) || []; } catch { return []; } }); // plug-in buttons: [{ label, title?, onClick }]
-    const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b><span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}<a class="chip proj" href="${projHref(j.cwd, j.node)}" title="${t("Open this project")}">${esc(projName(j.cwd))}</a>${acctBadge(j.profile, j.node)}${ctxChip(j, true)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span><button id="pinBtn" class="icon${isPinned(j) ? " on" : ""}" title="${t(isPinned(j) ? "Unpin" : "Pin to the top of the lists")}">📌</button>
+    const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b>${replacedTag(j)}<span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}<a class="chip proj" href="${projHref(j.cwd, j.node)}" title="${t("Open this project")}">${esc(projName(j.cwd))}</a>${acctBadge(j.profile, j.node)}${ctxChip(j, true)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span><button id="pinBtn" class="icon${isPinned(j) ? " on" : ""}" title="${t(isPinned(j) ? "Unpin" : "Pin to the top of the lists")}">📌</button>
       ${extra.map((b, i) => `<button data-pb="${i}" title="${esc(b.title || "")}">${esc(b.label)}</button>`).join("")}${canStop ? `<button id="stopBtn" class="danger">${t("Stop")}</button>` : ""}<button id="moreBtn" class="icon" title="${t("Details and actions")}" aria-expanded="${!!cur.metaOpen}">⋯</button></div>
       ${nt && nt !== j.detail ? `<div class="needs">⚑ ${esc(nt)}</div>` : ""}
       <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span>${(() => { const h = (nodeOf(j.node)?.data?.handoffs || (j.node ? {} : data.handoffs) || {})[j.id]; return h && (h.state === "asking" || h.state === "starting") ? `<span class="chip working">${t(h.state === "asking" ? "writing its handoff note…" : "starting the new session…")}</span>` : h?.state === "failed" ? `<span class="chip blocked" title="${esc(h.error || "")}">${t("handover failed")}: ${esc((h.error || "").slice(0, 60))}</span><button id="hoBtn">${t("Try again")}</button>` : h?.state === "done" ? `<a class="chip live" href="${hrefOf("job", h.newId, j.node)}">${t("continued in a new session")} →</a>` : `<button id="hoBtn" title="${t("Ask it for a handoff note and start a new session from that")}">${t("Continue in a fresh session")}</button>`; })()}<button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;

@@ -13,7 +13,7 @@ const app = readFileSync(join(import.meta.dir, "..", "public", "app.js"), "utf8"
 const from = app.indexOf("const ofSelfCheck ="), code = app.slice(from, app.indexOf("\n}\n", app.indexOf("function notifyTransitions()", from)) + 3);
 function page() {
   const heard: string[] = [], data: any = { jobs: [], projects: [] };
-  const tick = new Function("data", "heard", `let prevJobState = null, prevAsking = null; const jobState = (j) => j.state, t = (x) => x, needsText = String, outText = String, hrefOf = () => "#x", location = { hash: "" }, multiHost = () => false, hostLabel = String, navigator = {};
+  const tick = new Function("data", "heard", `let prevJobState = null, prevAsking = null; const ownState = (j) => j.state, t = (x) => x, needsText = String, outText = String, hrefOf = () => "#x", location = { hash: "" }, multiHost = () => false, hostLabel = String, navigator = {};
     const toast = (x) => heard.push("toast " + x.split(" — ")[0]), chime = (k) => heard.push("chime " + k); ${code}; return notifyTransitions;`)(data, heard) as () => void;
   return { heard, data, tick };
 }

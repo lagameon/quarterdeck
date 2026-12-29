@@ -1,0 +1,98 @@
+// Marks on the sessions of another machine, and what a handover leaves behind, through real servers: a hub and a node, each with an invented
+// home folder and a stand-in for `claude`. The page's own rule (home.js) reads what the hub answers, as the page does.
+import { afterAll, beforeAll, expect } from "bun:test";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { canListen, portTest } from "./port";
+// @ts-ignore — a plain browser module
+import { listRows, listState, stillHandled } from "../public/home.js";
+
+const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-marks-server-")));
+const until = async (what: () => unknown, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await what()) return true; return false; };
+const put = (f: string, s: string) => { mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, s); };
+const freePort = () => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }), p = s.port!; s.stop(true); return p; };
+type Machine = { id: string; port: number; home: string; conf: string; proc?: ReturnType<typeof Bun.spawn> };
+const machine = (id: string): Machine => ({ id, port: canListen ? freePort() : 0, home: join(T, id, "home"), conf: join(T, id, "conf") });
+const hub = machine("hub"), box = machine("box");
+const get = (m: Machine, p: string) => fetch(`http://127.0.0.1:${m.port}${p}`).then((r) => r.json()) as Promise<any>;
+const post = (m: Machine, p: string, b: object) => fetch(`http://127.0.0.1:${m.port}${p}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json()) as Promise<any>;
+const sid = (id: string) => `${id}-0000-4000-8000-000000000000`, talk = (m: Machine, id: string) => join(m.home, ".claude/projects/p", sid(id) + ".jsonl");
+const state = (m: Machine, id: string, more: object = {}) => put(join(m.home, ".claude/jobs", id, "state.json"), JSON.stringify({ sessionId: sid(id), name: id, state: "done", tempo: "idle", cwd: join(m.home, "proj"), originCwd: join(m.home, "proj"), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), ...more }));
+const line = (m: Machine, id: string, d: object) => appendFileSync(talk(m, id), JSON.stringify({ timestamp: new Date().toISOString(), uuid: crypto.randomUUID(), ...d }) + "\n");
+const said = (m: Machine, id: string, text: string) => line(m, id, { type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text }] } });
+// a session that has asked something in words and waits; its state still says so after the note was written
+const waiting = (m: Machine, id: string, updatedAt = new Date().toISOString()) => state(m, id, { name: "Shop · coordinator", state: "blocked", tempo: "blocked", needs: "Keep 72 hours?", updatedAt });
+/** What the page shows of a session, from what the hub answers: "needs", "quiet"…, or "" when it is in none of the groups because it was handled. */
+const shown = async (node: string, id: string) => {
+  const d = await get(hub, "/api/sessions"), jobs = node ? (await get(hub, "/api/fleet")).nodes[0].data.jobs.map((j: any) => ({ ...j, node })) : d.jobs, k = (j: any) => `${j.node || ""}:${j.id}`;
+  const own = (j: any) => (j.phase === "working" ? "working" : j.tempo === "blocked" ? "blocked" : j.state), g: any = listRows({ jobs, codex: [], tmux: [], projects: [] }, { jobs, jobState: (j: any) => listState(own(j), j, d.marks.handled[k(j)], !!d.marks.replaced[k(j)]), needsText: (n: any) => n || "", outText: () => "",
+    aside: (_: string, _a: string, s: any, asks: boolean) => (!asks && stillHandled(s, d.marks.handled[k(s)], !!d.marks.replaced[k(s)]) ? "handled" : "") });
+  return Object.keys(g).find((x) => g[x].some((r: any) => r.id === id)) || "";
+};
+const boot = async (m: Machine) => {
+  const log = Bun.file(join(T, m.id, "log"));
+  m.proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { PATH: process.env.PATH || "", HOME: m.home, TMUX_TMPDIR: T, QUARTERDECK_PORT: String(m.port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: m.conf, QUARTERDECK_DATA_DIR: m.conf }, stdout: log, stderr: log });
+  if (!(await until(() => get(m, "/api/hello").then(() => true, () => false)))) throw new Error("the test server did not start:\n" + readFileSync(join(T, m.id, "log"), "utf8"));
+};
+const stop = async (m: Machine) => { m.proc?.kill(); await m.proc?.exited; };
+
+beforeAll(async () => {
+  if (!canListen) return;
+  for (const m of [hub, box]) {
+    mkdirSync(join(m.home, "proj"), { recursive: true });
+    // attach: an empty input box; what is sent to it is answered with a note. --bg: a new session.
+    put(join(T, m.id, "claude"), `#!${process.execPath}
+const { appendFileSync, mkdirSync, writeFileSync } = require("node:fs"), a = process.argv.slice(2), H = ${JSON.stringify(m.home)}, now = () => new Date().toISOString();
+if (a[0] === "attach") { process.stdin.setRawMode(true); let buf = ""; const rule = "\\u2500".repeat(60); process.stdout.write("\\x1b[H\\x1b[2J" + rule + "\\r\\n\\u276f \\r\\n" + rule + "\\r\\n");
+  const say = (type, message) => appendFileSync(H + "/.claude/projects/p/" + a[1] + "-0000-4000-8000-000000000000.jsonl", JSON.stringify({ type, timestamp: now(), message }) + "\\n");
+  process.stdin.on("data", (d) => { buf += d; if (buf.endsWith("\\r") && buf.length > 1) { buf = ""; say("user", { role: "user", content: "the request" }); say("assistant", { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Goal: ship the shop. ".repeat(30) }] }); } });
+} else if (a[0] === "--bg") { mkdirSync(H + "/.claude/jobs/dddd0001", { recursive: true }); writeFileSync(H + "/.claude/jobs/dddd0001/state.json", JSON.stringify({ sessionId: "", name: a[a.indexOf("-n") + 1], state: "done", tempo: "idle", cwd: H + "/proj", createdAt: now(), updatedAt: now() })); console.log("started dddd0001"); }
+else console.log("[]");
+`); chmodSync(join(T, m.id, "claude"), 0o755);
+    put(join(m.conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port: m.port, bindTailscale: false, claude: join(T, m.id, "claude"), nodeId: m.id, nodeLabel: m.id, ...(m === hub ? { nodes: [{ id: "box", label: "Box", url: `http://127.0.0.1:${box.port}` }] } : {}) }));
+    put(join(m.home, ".claude.json"), JSON.stringify({ projects: { [join(m.home, "proj")]: { hasTrustDialogAccepted: true } } }));
+    state(m, "bbbb0001"); put(talk(m, "cccc0001"), ""); said(m, "cccc0001", "NEEDS YOU: keep 72 hours?"); waiting(m, "cccc0001");
+  }
+  put(join(hub.conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: { id: "cccc0001", at: 1 }, notes: [], created: 1, threads: [] }] }));
+  // on the other machine it is a thread, whose last merge was refused
+  put(join(box.conf, "projects.json"), JSON.stringify({ projects: [{ id: "def456", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(box.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: null, notes: [], created: 1, threads: [{ name: "wires", agent: "claude", node: "", at: 1, id: "cccc0001", state: "idle", refused: { time: 1, why: "x", head: "abc1234" } }] }] }));
+  await Promise.all([boot(hub), boot(box)]);
+  if (!(await until(async () => (await get(hub, "/api/fleet")).nodes[0].online))) throw new Error("the hub does not see its node");
+}, 40_000);
+afterAll(async () => { await Promise.all([stop(hub), stop(box)]); rmSync(T, { recursive: true, force: true }); });
+
+portTest("a mark set on the hub's page for another machine's session is kept by the hub, not by that machine, and outlives a restart", async () => {
+  const key = "box:bbbb0001"; await post(hub, "/api/marks", { items: [{ key, handled: true, pinned: true, later: { until: Date.now() + 3600_000, about: "Which?" } }] });
+  const kept = async () => { const { marks: m } = await get(hub, "/api/sessions"); return [m.handled[key] > 0, m.pinned[key] > 0, m.later[key]?.about, Object.keys(m.handled).length]; };
+  expect(await kept()).toEqual([true, true, "Which?", 1]);                          // …and not on the hub's own session with the same id
+  expect((await get(box, "/api/sessions")).marks).toMatchObject({ handled: {}, pinned: {} });
+  await stop(hub); await boot(hub); expect(await kept()).toEqual([true, true, "Which?", 1]);
+}, 40_000);
+
+portTest("handled is as late as the session's own clock says, where that machine's clock is ahead", async () => {
+  const at = Date.now() + 300_000; state(box, "bbbb0001", { updatedAt: new Date(at).toISOString() });
+  const listed = async () => (await get(hub, "/api/fleet")).nodes[0].data.jobs.find((j: any) => j.id === "bbbb0001"); expect(await until(async () => Date.parse((await listed()).updatedAt) === at)).toBe(true);
+  const m = await post(hub, "/api/marks", { items: [{ key: "box:bbbb0001", handled: true }] }); expect(stillHandled(await listed(), m.handled["box:bbbb0001"])).toBe(true);
+  expect((await post(hub, "/api/marks", { items: [{ key: ":bbbb0001", handled: true }] })).handled[":bbbb0001"]).toBeLessThan(Date.now() + 1000);      // the hub's own session of that id: its own clock
+}, 20_000);
+portTest("a handover, here and on the other machine: the old session is handled and names its successor; the user can take that back, and it stays taken back", async () => {
+  expect([await shown("", "cccc0001"), await shown("box", "cccc0001")]).toEqual(["needs", "needs"]);
+  await post(hub, "/api/marks", { items: [{ key: ":cccc0001", pinned: true }, { key: "box:cccc0001", pinned: true }] });
+  expect(await Promise.all([post(hub, "/api/handoff", { id: "cccc0001" }), post(hub, "/n/box/api/handoff", { id: "cccc0001" })])).toEqual([{ ok: true }, { ok: true }]);
+  const marks = async () => (await get(hub, "/api/sessions")).marks; expect(await until(async () => { const r = (await marks()).replaced; return r[":cccc0001"] && r["box:cccc0001"]; }, 25_000)).toBe(true);
+  const m = await marks(); expect([m.replaced[":cccc0001"].by, m.replaced["box:cccc0001"].by]).toEqual(["dddd0001", "dddd0001"]); expect(Object.keys(m.pinned)).toEqual(expect.arrayContaining([":dddd0001", "box:dddd0001"])); expect(m.pinned[":cccc0001"] || m.pinned["box:cccc0001"]).toBeUndefined();
+  // afterwards the old question is written down once more: later than the mark, but nothing new was said
+  const later = new Date(Date.now() + 60_000).toISOString(); for (const x of [hub, box]) waiting(x, "cccc0001", later);
+  expect(await until(async () => (await get(hub, "/api/fleet")).nodes[0].data.jobs.some((j: any) => j.id === "cccc0001" && j.updatedAt === later) && (await get(hub, "/api/sessions")).jobs.some((j: any) => j.id === "cccc0001" && j.updatedAt === later))).toBe(true);
+  expect([await shown("", "cccc0001"), await shown("box", "cccc0001")]).toEqual(["", ""]);
+  for (const x of [hub, box]) { const j = (await get(x, "/api/sessions")).jobs.find((y: any) => y.id === "cccc0001"); expect([j.name, j.state]).toEqual(["Shop · coordinator", "blocked"]); }      // not renamed, not stopped
+  expect((await get(hub, "/api/sessions")).projects[0].coordinator.id).toBe("dddd0001");
+  const wires = (await get(box, "/api/sessions")).projects[0].threads[0]; expect([wires.id, wires.refused]).toEqual(["dddd0001", null]);      // the new session has a branch of its own
+  await post(hub, "/api/marks", { items: [{ key: ":cccc0001", handled: false }, { key: "box:cccc0001", handled: false }] }); await stop(hub); await boot(hub); expect(await until(async () => (await get(hub, "/api/fleet")).nodes[0].online)).toBe(true); await Bun.sleep(4500);
+  expect([await shown("", "cccc0001"), await shown("box", "cccc0001")]).toEqual(["needs", "needs"]); expect((await marks()).replaced["box:cccc0001"].by).toBe("dddd0001");
+}, 60_000);
+portTest("a machine that does not answer: the hub says which one and why, for the page to put in words", async () => {
+  await stop(box); const r = await fetch(`http://127.0.0.1:${hub.port}/n/box/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), d: any = await r.json();
+  expect(r.status).toBe(502); expect(d.unreachable.label).toBe("Box"); expect(d.unreachable.raw).toMatch(/connect/i);
+}, 20_000);

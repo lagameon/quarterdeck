@@ -14,6 +14,7 @@ export type Thread = {
   id?: string;                                                               // Claude Code: background session id
   tmux?: string; codexId?: string;                                           // Codex: its tmux session, then its record id
   state?: ThreadState; landed?: string;                                      // last state reported · branch head that was merged
+  refused?: { time: number; why: string; head: string };                     // the last merge that was refused, why (as the user was told), and the branch's head then (see refusalOver)
   since?: number; nudged?: number;                                           // working since · when the coordinator was last told it is still at it
   said?: string;                                                             // the mark of the last message reported (msgMark); "" = it had none when it was started, absent = not looked at yet
   user?: string[];                                                           // what the user wrote to it directly since its last report

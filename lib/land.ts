@@ -79,3 +79,9 @@ export async function mergeBranch(run: Run, root: string, branch: string, tr: Tr
   if (!found.length) return { ok: true, out: (m.out + m.err).trim(), tip };
   return no([m.code === 0 ? tr("git reported no error, but {branch} is not merged as it should be. Everything was left as it is", { branch }) : tr("git could not merge {branch}: {said}", { branch, said: words(m) }), ...found].join(" — "));
 }
+
+/** A refused merge is kept with its thread until this says so: the branch has moved, or its commits are in the folder. `land`: what `/api/land` says now; without it nothing is known. */
+export function refusalOver(refused: { head: string }, land: { ahead?: number; head?: string } | null | undefined): boolean {
+  if (!land) return false; if (land.ahead === 0) return true;
+  const a = refused.head, b = land.head || ""; return !!a && !!b && !a.startsWith(b) && !b.startsWith(a);      // git shortens a commit's name to as many digits as it needs that day
+}

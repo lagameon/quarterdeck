@@ -12,7 +12,7 @@ import { boxState, inputBox, notesOf, type Cell } from "./lib/notes";
 import { BLIND_MS, Ledger, REPORT_LIMIT_DEFAULT, changedSince, claudeSaid, codexSaid, deliveryStep, isNews, isPicture, isReport, msgMark, paced, parseBlock, parseReview, readPicture, reportText, settleMs, statusFiles, type Report, type Said } from "./lib/reports";
 import { pendingQuestion, lastMessageAt, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
-import { applyMarks, dropLater, type Marks } from "./lib/marks";
+import { applyMarks, dropLater, replaceMark, takeReplaced, type Marks } from "./lib/marks";
 import { askedElse, type Last, type Shown } from "./lib/asked";
 import { activity } from "./public/home.js";
 import { addHours, dayHours, hasHours } from "./lib/hours";
@@ -20,7 +20,7 @@ import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, 
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
-import { mergeBranch } from "./lib/land";
+import { mergeBranch, refusalOver } from "./lib/land";
 import { join, basename, dirname } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
 import type { ServerWebSocket } from "bun";
@@ -1399,7 +1399,7 @@ async function proxyToNode(req: Request, server: any, url: URL, id: string, inne
     if (inner === "/api/send" && sent && r.ok) { try { const b = JSON.parse(new TextDecoder().decode(sent)); userSaid(id, String(b.target || ""), String(b.text || "")); } catch {} }
     const keep = ["content-security-policy", "x-content-type-options"].flatMap((h) => (r.headers.get(h) ? [[h, r.headers.get(h)!]] : []));
     return new Response(await r.arrayBuffer(), { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...Object.fromEntries(keep) } });
-  } catch (e: any) { return json({ error: `${node.label} is unreachable (${e?.message || e})` }, 502); }
+  } catch (e: any) { const raw = String(e?.message || e).slice(0, 200); return json({ error: `${node.label} is unreachable (${raw})`, unreachable: { label: node.label, raw } }, 502); }      // the page makes a sentence of the second (api in app.js)
 }
 
 // ───────────────────────────── this machine: build + health ─────────────────────────────
@@ -1537,9 +1537,15 @@ function heldDone(key: string): string {                       // "" = send it
   return "";
 }
 // Marks on sessions, shared by every device: pinned, handled, later (lib/marks.ts).
-const marks: Marks = { pinned: {}, handled: {}, later: {}, ...(confRead("marks.json", {}) || {}) };
+const marks: Marks = { pinned: {}, handled: {}, later: {}, replaced: {}, ...(confRead("marks.json", {}) || {}) };
 let markedAt = 0;
-function setMarks(b: any) { markedAt = Date.now(); applyMarks(marks, Array.isArray(b?.items) ? b.items : [b]); confWrite("marks.json", marks); return json(marks); }
+/** When a session of another machine last did something, as that machine says. */
+function nodeStamp(key: string): number {
+  const [, node, cx, id] = /^([\w.-]+):(cx:)?(.+)$/.exec(key) || [], d = node ? nodeState.get(node)?.data : null; if (!d) return 0;
+  if (cx) return Number(d.codex?.find((c: any) => c.id === id)?.mtime) || 0;
+  const j = d.jobs?.find((x: any) => x.id === id); return j ? Math.max(Date.parse(j.updatedAt) || 0, j.activityAt || 0) : 0;
+}
+function setMarks(b: any) { markedAt = Date.now(); applyMarks(marks, Array.isArray(b?.items) ? b.items : [b], markedAt, nodeStamp); confWrite("marks.json", marks); return json(marks); }
 // "Later" ends when the session goes on, also while no page is open to see it. Not right after a mark was set: the listings used
 // here are up to a few seconds old and may still show the session at work before it began to ask.
 setInterval(() => {
@@ -1547,6 +1553,8 @@ setInterval(() => {
   const busy = (node: string, jobs: any[]) => jobs.filter((j) => jobStateOf(j) === "working").map((j) => `${node}:${j.id}`);
   if (dropLater(marks, [...busy("", listJobs()), ...FLEET.nodes.flatMap((n) => busy(n.id, nodeState.get(n.id)?.data?.jobs || []))])) confWrite("marks.json", marks);
 }, 2000);
+// A handover happens on the machine of its session and is noted there; the page looks here.
+setInterval(() => { let any = false; for (const n of FLEET.nodes) any = takeReplaced(marks, n.id, nodeState.get(n.id)?.data?.marks) || any; if (any) confWrite("marks.json", marks); }, 2000);
 function setNotifyPrefs(b: any) {
   if (typeof b?.key === "string" && /^[\w-]{0,24}:[0-9a-f]{6,12}$/.test(b.key) && ["all", "needs", "mute"].includes(b.mode)) {
     if (b.mode === "all") delete notifyPrefs.sessions[b.key]; else notifyPrefs.sessions[b.key] = b.mode;
@@ -1629,7 +1637,7 @@ function staticFile(path: string): Response | null {
 // ───────────────────────────── handing a session over to a fresh one ─────────────────────────────
 // A session that has grown long is asked for a handoff note (lib/context.ts); when it has written it, a new session
 // starts from that note in the same folder, with the same name, model and permission mode. In a coordinated project
-// the new session takes the old one's place. The old session is left as it is, marked handled.
+// the new session takes the old one's place. The old session is left as it is, marked handled and as replaced (lib/marks.ts).
 type Handoff = { state: "asking" | "starting" | "done" | "failed"; at: number; name: string; newId?: string; error?: string; stamp?: number };
 const handoffs = new Map<string, Handoff>();
 async function actHandoff(b: any) {
@@ -1660,8 +1668,8 @@ async function handoffTick() {
       const r = await machine("", "/api/new", { cwd: j.wt?.origin || j.cwd, name: j.name, profile: j.profile, ...(flag("--model") ? { model: flag("--model") } : {}), ...(p && p.coordinator?.id !== id ? { permissionMode: pjMode(p.mode), trustFallback: true } : flag("--permission-mode") ? { permissionMode: flag("--permission-mode") } : {}), prompt: handoffPrompt(j.name, note, extra) });
       if (!r.id) throw new Error(String(r.out || "the new session did not start").slice(0, 300));
       h.newId = r.id; h.state = "done"; h.at = Date.now();
-      if (p) { if (p.coordinator?.id === id) p.coordinator = { id: r.id, at: Date.now() }; const t = p.threads.find((x) => x.id === id); if (t) { t.id = r.id; t.at = Date.now(); t.state = "starting"; t.said = ""; delete t.landed; } pjSave(); }
-      const ok = `:${id}`, nk = `:${r.id}`; if (marks.pinned[ok]) { marks.pinned[nk] = Date.now(); delete marks.pinned[ok]; } marks.handled[ok] = Date.now() + 5000; confWrite("marks.json", marks);
+      if (p) { if (p.coordinator?.id === id) p.coordinator = { id: r.id, at: Date.now() }; const t = p.threads.find((x) => x.id === id); if (t) { t.id = r.id; t.at = Date.now(); t.state = "starting"; t.said = ""; delete t.landed; delete t.refused; } pjSave(); }
+      replaceMark(marks, "", id, r.id, Date.now()); confWrite("marks.json", marks);
       console.log(`[handoff] ${id} → ${r.id} (${j.name})${p ? ` in project ${p.name}` : ""}`);
     } catch (e: any) { fail(e?.message || String(e)); }
   }
@@ -1696,7 +1704,7 @@ async function machine(node: string, path: string, body?: unknown): Promise<any>
   if (path === "/api/send") body = { ...(body as object), by: "qd" };        // not the user's words: see userSaid
   const r = await fetch(base + path, body !== undefined ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(90_000) } : { signal: AbortSignal.timeout(20_000) });
   const d: any = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(d.error || d.out || `${nodeLabel(node)} answered ${r.status}`), { status: r.status, held: d.held, pasted: d.pasted });
+  if (!r.ok) throw Object.assign(new Error(d.error || d.out || `${nodeLabel(node)} answered ${r.status}`), { status: r.status, held: d.held, pasted: d.pasted, head: d.head });
   return d;
 }
 function pjSnapshot() {
@@ -1746,7 +1754,7 @@ function pjView() {
         // `quiet`: seconds, but in whole minutes — a value that moves with every poll would defeat the "nothing changed" answer
         // `name` is the handle the coordinator uses and never changes; `title` is what the session is called now, when someone has renamed it
         const title = j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? String(j.name).slice(0, 80) : "";
-        return { name: t.name, title, report: pjLatest(p, t), agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : stateOf(t, snap), done: t.done || 0, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.floor((Date.now() - j.activityAt) / 60_000) * 60) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
+        return { name: t.name, title, report: pjLatest(p, t), agent: t.agent, node: t.node, id: t.id, tmux: t.tmux, codexId: c?.id || t.codexId, state: t.done ? "done" : stateOf(t, snap), done: t.done || 0, refused: t.refused || null, use: j?.use || null, overlap, since: t.since || 0, quiet: t.since && j?.activityAt ? Math.max(0, Math.floor((Date.now() - j.activityAt) / 60_000) * 60) : null, note: j ? String(textOf(j.needs) && j.needs !== "None" ? textOf(j.needs) : j.detail || "").slice(0, 160) : "", at: t.at,
           land: t.agent === "claude" ? pjLandCache.get(`${p.id}/${t.name}`)?.info || null : null }; }) };
   });
 }
@@ -1797,9 +1805,10 @@ async function pjTick() {
         if (t.done && ((st === "working" && !backgroundOnly(t, j)) || st === "asking")) { delete t.done; dirty = true; console.log(`[project] ${p.name}: ${t.name} is at work again — open`); }
         // merge information for a Claude thread that has a branch, refreshed when the session moves
         // — and every 20 s while there is something to merge: the user may merge it by hand, which moves nothing in the session
-        if (j?.wt && st !== "working") {
+        // (also of a thread at work whose last merge was refused: that is over as soon as its branch moves)
+        if (j?.wt && (st !== "working" || t.refused)) {
           const lk = `${j.updatedAt}|${j.activityAt}|${t.landed || ""}`, lc = pjLandCache.get(key);
-          if (lc?.key !== lk || (lc.info?.ahead > 0 && Date.now() - lc.at > paced(20_000))) { pjLandCache.set(key, { key: lk, at: Date.now(), info: lc?.info || null }); machine(t.node, `/api/land?id=${t.id}`).then((info) => pjLandCache.set(key, { key: lk, at: Date.now(), info })).catch(() => {}); }
+          if (!lc || (lc.key !== lk && st !== "working") || (lc.info?.ahead > 0 && Date.now() - lc.at > paced(20_000))) { pjLandCache.set(key, { key: lk, at: Date.now(), info: lc?.info || null }); const from = Date.now(); machine(t.node, `/api/land?id=${t.id}`).then((info) => { pjLandCache.set(key, { key: lk, at: Date.now(), info }); if (t.refused && from > t.refused.time && refusalOver(t.refused, info)) { delete t.refused; pjSave(); } }).catch(() => {}); }
         }
         // Something to report? Only what has stayed as it is for a while (settleMs), and only once per message.
         const sig = `${st}|${j?.activityAt ?? c?.mtime ?? 0}`, steady = pjSteady.get(key);
@@ -1976,8 +1985,9 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   if (cmd === "threads") {
     if (!p.threads.length) return "(no threads yet)";
     return p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap), st = stateOf(t, snap); const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
-      if (t.done) return `${t.name}  [${t.agent}]  finished (does not count; "send" brings it back)`;
-      return `${t.name}${j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? ` ("${j.name}")` : ""}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st === "offline" ? `offline (${nodeLabel(t.node)} cannot be reached, so nothing is known about it)` : st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
+      const refused = t.refused ? `  (merge REFUSED ${new Date(t.refused.time).toLocaleString("sv").slice(5, 16)}: ${t.refused.why})` : "";
+      if (t.done) return `${t.name}  [${t.agent}]  finished (does not count; "send" brings it back)${refused}`;
+      return `${t.name}${j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? ` ("${j.name}")` : ""}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st === "offline" ? `offline (${nodeLabel(t.node)} cannot be reached, so nothing is known about it)` : st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${refused}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
   }
   if (cmd === "note") { const text = rest.join(" ").trim().slice(0, 500); if (!text) return "usage: note \"text\""; p.notes.push(text); if (p.notes.length > 200) p.notes.shift(); pjSave(); return "noted"; }
   if (cmd === "read") { const t = find(rest[0] || ""); if (!t) return "no such thread — see: threads"; const tx = await threadLast(t, snap); return tx.length ? tx.join("\n---\n") : "(nothing written yet)"; }
@@ -2138,9 +2148,14 @@ async function pjAct(b: any) {
   if (b.op === "remove") { pj.projects = pj.projects.filter((x) => x !== p); pjSave(); return json({ ok: true }); }   // the sessions stay; they are ordinary sessions
   if (b.op === "land") {
     const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t || t.agent !== "claude" || !t.id) return json({ error: "no such Claude thread" }, 404);
-    let r: any; try { r = await machine(t.node, "/api/land", { id: t.id, head: b.head }); } catch (e: any) { return json({ error: e?.message || String(e) }, 409); }
+    let r: any; try { r = await machine(t.node, "/api/land", { id: t.id, head: b.head }); } catch (e: any) {
+      const why = e?.message || String(e), k = `${p.id}/${t.name}`, was = pjLandCache.get(k); if (was) pjLandCache.set(k, { ...was, key: "", at: 0 });      // looked at again at once
+      // Kept with the thread. Only what the machine itself has refused: when it did not answer, nobody knows whether it merged.
+      if (e?.status === 409 && why !== NOTHING_TO_MERGE) { t.refused = { time: Date.now(), why: why.slice(0, 1000), head: String(e.head || was?.info?.head || "") }; pjSave(); console.log(`[project] ${p.name}: merging ${t.name} refused`); }
+      return json({ error: why }, 409);
+    }
     if (r.ok) {
-      t.landed = r.head || "merged"; pjLandCache.delete(`${p.id}/${t.name}`); pjSave(); console.log(`[project] ${p.name}: merged ${t.name} (${r.branch})`);
+      delete t.refused; t.landed = r.head || "merged"; pjLandCache.delete(`${p.id}/${t.name}`); pjSave(); console.log(`[project] ${p.name}: merged ${t.name} (${r.branch})`);
       if (p.coordinator && !p.paused) tellCoordinator(p, `[from Quarterdeck] The user merged thread ${t.name}'s branch (${r.branch}, ${r.head}) into the project folder. If that thread's task is finished, mark it with: done ${t.name}`);
     }
     return json(r, r.ok ? 200 : 409);
@@ -2169,9 +2184,10 @@ async function landInfo(id: string) {
   const names = await diff(), kept = await diff("--diff-filter=d"), work = await g(["status", "--porcelain", "-z", "--untracked-files=all"], j.wt.path);
   return { branch: j.wt.branch, root: j.wt.origin, ahead: Number(ahead.out.trim()) || 0, stat: stat.out.trim(), files: names, kept, work: work.code === 0 ? [...statusFiles(work.out).keys()].slice(0, 400) : [], uncommitted: dirty.code === 0 ? dirty.out.split("\n").filter(Boolean).length : 0, head: head.out.trim() };
 }
+const NOTHING_TO_MERGE = "nothing to merge: the folder already has this branch's commits";
 async function actLand(b: any) {
   const info = await landInfo(String(b.id || "")); if (!info) return json({ error: "this session has no branch of its own to merge" }, 400);
-  if (!info.ahead) return json({ ok: false, error: "nothing to merge: the folder already has this branch's commits", ...info }, 409);
+  if (!info.ahead) return json({ ok: false, error: NOTHING_TO_MERGE, ...info }, 409);
   const m = await mergeBranch(run, info.root, info.branch, tr, b.head === undefined ? undefined : String(b.head));
   if (!m.ok) return json({ ok: false, error: m.out, ...info }, 409);
   console.log(`[land] merged ${info.branch} into ${info.root}`);

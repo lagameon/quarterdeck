@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseReview } from "../lib/reports";
-import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState, machineTrouble, stillHandled, successorOf, menuQuestion, menuSig, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -213,4 +213,25 @@ describe("why a machine is offline", () => {
     const line = /^const offlineHints = .*$/m.exec(read("app.js"))![0], f = (nodes: any[]) => new Function("fleet", "t", "esc", "ago", "offlineWhy", line + "; return offlineHints()")({ nodes }, (k: string, v: any = {}) => k.replace(/\{(\w+)\}/g, (_, x) => v[x]), (x: string) => x.replace(/"/g, "&quot;"), () => "5m", offlineWhy);
     const html = f([{ label: "Laptop", online: false, lastOk: 1, error: 'odd "thing" happened' }]); expect(html).toContain('<small title="odd &quot;thing&quot; happened">It could not be reached.</small>'); expect(html.replace(/title="[^"]*"/g, "")).not.toContain("odd"); expect(f([{ label: "Laptop", online: true, error: "x" }])).toBe("");
   });
+});
+
+describe("a session that was continued in a new one", () => {
+  const x = { id: "a", updatedAt: new Date(T + 60_000).toISOString(), activityAt: T + 60_000, saidAt: T - 5000 };
+  test("handled holds although its old question is written down again, until something new is said", () => {
+    expect(listState("blocked", x, T, true)).toBe("done"); expect(listState("blocked", { ...x, saidAt: T + 30_000 }, T, true)).toBe("blocked");
+    expect(listState("blocked", x, undefined, true)).toBe("blocked");                 // the user took the mark back
+    expect(listState("blocked", x, T + 90_000, false)).toBe("blocked");               // any other session: a question is not hidden by the mark
+    expect(["working", "done", "failed"].map((s) => listState(s, x, T, true))).toEqual(["working", "done", "failed"]);
+    expect([stillHandled(x, T, true), stillHandled(x, T, false), stillHandled(x, T + 60_000, false)]).toEqual([true, false, true]);
+  });
+  test("its successor: on the same machine, and the next one when that was continued and closed, too", () => {
+    const r = { ":a": { by: "b" }, ":b": { by: "c" }, "box:a": { by: "z" }, ":l": { by: "m" }, ":m": { by: "l" } }, to = (id: string, there: string[], node = "") => successorOf(r, node, id, (y: string) => there.includes(y));
+    expect([to("a", ["b", "c"]), to("a", ["c"]), to("a", []), to("a", ["b", "z"], "box"), to("c", ["a"]), to("l", [])]).toEqual(["b", "c", "", "z", "", ""]); expect(successorOf(undefined, "", "a", () => true)).toBe("");
+  });
+});
+test("a refused merge is a problem, with the reason; a question or work comes first, a finished thread shows nothing", () => {
+  const refused = { time: T, why: "conflicts in a.txt", head: "aaa" }, of = (st: string, o: any = {}) => threadTone(project("1", []), thread("a", st, { land: land(1), refused, ...o }));
+  expect(of("idle")).toEqual({ tone: "problem", word: "merge refused", mark: "✕", more: "conflicts in a.txt" }); expect(of("idle", { refused: null })?.tone).toBe("ready");
+  expect([of("asking")?.tone, of("working")?.tone, of("done"), of("gone")]).toEqual(["needs", "work", null, null]);
+  expect(projectTone(project("1", [thread("a", "idle", { land: land(1), refused })]))?.word).toBe("merge refused");
 });

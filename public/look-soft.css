@@ -43,6 +43,7 @@
 [data-look="soft"] #dash .pjcard .look-mark { margin-left: 0; }
 [data-look="soft"] #dash .pjcard-top > .look-mark { margin-right: auto; }
 [data-look="soft"] #dash .pjcard-top:has(> .look-mark) .pjcard-name { margin-right: 0; }
+[data-look="soft"] #dash .trefused { color: #f1a7ab; }
 /* no text in the colour of a state on the project page and on the cards but amber where the user is asked: the dot, the word and the glyph say it */
 [data-look="soft"] #dash .card .result { color: var(--text); }
 [data-look="soft"] #dash :is(.card, .pjc, .chead) .chip:is(.done, .working, .tomerge) { background: var(--panel2); color: var(--dim); }

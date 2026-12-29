@@ -108,6 +108,17 @@ export function offlineWhy(raw) {
   if (is(/^HTTP 403\b/)) return "It answers, but does not accept this machine: check its owner and its Tailscale login.";
   return "It could not be reached.";
 }
+/** When a session last did something. (Its machine's clock.) */
+export const stampOf = (x) => (x.kind === "codex" ? x.mtime : Math.max(Date.parse(x.updatedAt) || 0, x.activityAt || 0)) || 0;
+/** Is a mark "handled" (`mark`: its time) still true? Only until the session does something again. One that was continued in a new session (`replaced`)
+ *  goes by its last message: its old question is written down again after the handover, with nothing new said. */
+export const stillHandled = (x, mark, replaced = false) => (mark || 0) >= ((replaced && x.saidAt) || stampOf(x)) - 2000;
+/** The state a list shows: a session that was continued in a new one, and is handled, no longer needs the user, whatever its old question says. */
+export const listState = (state, x, mark, replaced) => (state === "blocked" && replaced && mark && stillHandled(x, mark, true) ? "done" : state);
+/** The session in which `id` was continued. Where that one was continued and closed in its turn: the next one that is there. "" = none is. */
+export function successorOf(replaced, node, id, there) {
+  for (let i = 0, by = id; i < 50; i++) { by = replaced?.[`${node || ""}:${by}`]?.by; if (!by || by === id) return ""; if (there(by)) return by; } return "";
+}
 /** Something is wrong with a machine: offline, disk nearly full, a login gone or expired. */
 export const machineTrouble = (m, now = Date.now()) => !m.online || !!m.machine?.health?.disk?.low || (m.accounts || []).some((a) => !a.loggedIn || (a.loginExpiresAt && at(a.loginExpiresAt) < now));
 /* What the Soft look shows of a state: { tone, word, mark, more } or null (quiet). tone: "needs" and "problem" colour the whole card, "work" and "ready"
@@ -122,6 +133,7 @@ export function threadTone(p, x, state = "") {
   const lost = (p.unwritten || []).find((u) => u.thread === x.name); if (lost) return tone("problem", "report not saved", "✕", lost.why);
   if (x.report?.delivery === "failed") return tone("problem", "report not delivered", "✕");
   if (x.state === "working" || x.state === "starting") return WORK(); if (broken(state)) return broken(state);
+  if (x.refused) return tone("problem", "merge refused", "✕", x.refused.why);
   const g = toReview(p, x); return g === "problems" ? tone("problem", "review: problems", "✕", lastReview(p, x).finding) : x.land?.ahead > 0 ? tone("ready", "Ready to merge", "↑") : null;
 }
 /** The project's coordinator. */
