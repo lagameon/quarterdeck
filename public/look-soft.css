@@ -2,7 +2,7 @@
    something of the user) or as a dot (all others) — switched on per device (localStorage
    "look", <html data-look="soft">). Every selector starts from [data-look="soft"] (test/look.test.ts), so the classic look cannot be touched from
    here. Its colours are those of style.css, but for the red ground of a problem and one hover fill.
-   To remove it: delete this file, its <link> and the line before it in index.html, its name in sw.js, and look() / lookLinks() / the day in app.js. */
+   To remove it: delete this file, its <link> and the line before it in index.html, its name in sw.js, and look() / lookLinks() / lineIcon() / the day in app.js. */
 
 /* ── capsules: tags and buttons ── */
 [data-look="soft"] :is(.chip, .count, .gcount, .pjn) { border-radius: 999px; padding: 1px 8px; }
@@ -11,6 +11,11 @@
 [data-look="soft"] #side .hn.ag.codex { background: #1d2b22; }
 [data-look="soft"] :is(#top, #dash, dialog .row) button:where(:not(.icon, .x, .hx, .ov-x, .ov-line, .more, #ovToggle, .dopts button)), [data-look="soft"] #dash :is(a.btnlink, .dact a.btn) { border-radius: 999px; }
 [data-look="soft"] #newBtn { padding: 6px 16px; }
+/* sounds and notifications: drawn (lineIcon in app.js), as high as the ⌘K capsule beside them; the area to tap is larger */
+[data-look="soft"] #top :is(#soundBtn, #notif) { position: relative; display: inline-flex; align-items: center; justify-content: center; height: 25px; padding: 0 7px; color: var(--dim); }
+[data-look="soft"] #top :is(#soundBtn, #notif)::after { content: ""; position: absolute; inset: -10px -4px; }
+[data-look="soft"] #top :is(#soundBtn, #notif):has([data-on="1"]) { color: var(--text); }
+[data-look="soft"] .look-icon { display: block; flex: none; }
 [data-look="soft"] dialog { border-radius: 16px; }
 [data-look="soft"] dialog .row button { padding: 6px 18px; }
 [data-look="soft"] #side summary .hn.ag.claude { background: #1d3150; }      /* "2 ▶": how many work, not the agent */
@@ -38,6 +43,10 @@
 [data-look="soft"] #dash .pjcard .look-mark { margin-left: 0; }
 [data-look="soft"] #dash .pjcard-top > .look-mark { margin-right: auto; }
 [data-look="soft"] #dash .pjcard-top:has(> .look-mark) .pjcard-name { margin-right: 0; }
+/* no text in the colour of a state on the project page and on the cards but amber where the user is asked: the dot, the word and the glyph say it */
+[data-look="soft"] #dash .card .result { color: var(--text); }
+[data-look="soft"] #dash :is(.card, .pjc, .chead) .chip:is(.done, .working, .tomerge) { background: var(--panel2); color: var(--dim); }
+[data-look="soft"] #dash .tgrp:is(.merge, .run) .tgh, [data-look="soft"] #dash .trow.working .tstate, [data-look="soft"] #dash .trow .tland { color: var(--dim); }
 @media (prefers-reduced-motion: reduce) { [data-look="soft"] .look-dot.work { animation: none; } }
 
 /* ── sidebar: every session a small card ── */

@@ -96,6 +96,18 @@ export function laterTimes(now = Date.now()) {
   const day = (add, hr) => { const d = new Date(now); d.setDate(d.getDate() + add); d.setHours(hr, 0, 0, 0); return d.getTime(); };
   return [["1 hour", now + 3600_000], ["this evening", day(0, 18)], ["tomorrow morning", day(1, 8)]].filter(([, x]) => x > now + 60_000);
 }
+/** Why a machine is offline, as a sentence (a key of i18n.js), from the raw error of the hub's fetch. Bun words a refused connection and an unknown name the same way. */
+export function offlineWhy(raw) {
+  const s = String(raw || ""), is = (re) => re.test(s);
+  if (is(/timed? ?out|ETIMEDOUT|TimeoutError/i)) return "It did not answer in time.";
+  if (is(/ECONNREFUSED|connection refused/i)) return "It refuses the connection: Quarterdeck is probably not running there.";
+  if (is(/ENOTFOUND|EAI_AGAIN|getaddrinfo|DNS/i)) return "Its name was not found on the network.";
+  if (is(/^Unable to connect\b/i)) return "No connection: Quarterdeck may not be running there, or its name was not found.";
+  if (is(/EHOSTUNREACH|ENETUNREACH|EHOSTDOWN|no route to host|(network|host) is (unreachable|down)|FailedToOpenSocket|typo in the url or port/i)) return "There is no way to it over the network.";
+  if (is(/\babort(ed)?\b|AbortError/i)) return "The check was broken off before it answered.";
+  if (is(/^HTTP 403\b/)) return "It answers, but does not accept this machine: check its owner and its Tailscale login.";
+  return "It could not be reached.";
+}
 /** Something is wrong with a machine: offline, disk nearly full, a login gone or expired. */
 export const machineTrouble = (m, now = Date.now()) => !m.online || !!m.machine?.health?.disk?.low || (m.accounts || []).some((a) => !a.loggedIn || (a.loginExpiresAt && at(a.loginExpiresAt) < now));
 /* What the Soft look shows of a state: { tone, word, mark, more } or null (quiet). tone: "needs" and "problem" colour the whole card, "work" and "ready"

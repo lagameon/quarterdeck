@@ -376,9 +376,11 @@ no Enter while a question is on the screen: it looks before the text goes in and
 
 - *Project page*: `coordBlock` (coordinator, threads grouped by what they need), `openPjDlg` (settings), `renderPjStrip`, `bigCard` (cards on the home page). Buttons are wired in `renderDash`.
 - *Thread bar*: `threadBarHtml`, `renderThreadBar`, `threadBarTap`: the project's conversations across the top.
-- *Threads view*: `renderPeer`, `peerThread`, `peerLayout`: one thread beside its coordinator, drawn by `miniChat`, a smaller reader of the same stream.
+- *Threads view*: `renderPeer`, `peerThread`, `peerLayout`: one thread beside its coordinator, drawn by `miniChat`, a smaller reader of the same stream. Without an open thread `peerThread` is null: no pane, and the thread bar (`doneBit`) says so; a message being written there (`peerBusy`) keeps the pane until it is gone. Test: `pagecheck.py threads`.
 - *Waiting questions*: `threadAsksTick` (every 3 s) lists asking threads above the message box; it answers only if the question is still the same.
 - *Reports and commands*: `pjtext.js` recognises `[report from thread …]` with its number, `[from Quarterdeck] …` and `qd` calls in shell commands. Its patterns must match the texts in `lib/projects.ts` and `reportText`. `fillReport` completes a card from `/api/report`: opening lines, whole text, files, pictures.
+
+**An offline machine.** `offlineWhy` (`home.js`) turns the raw error of the hub's fetch (`pollNode`) into a sentence; the raw text is only the `title`. A new kind of failure gets a line there.
 
 **i18n.** The English text is the key: `t("…")` in `app.js`, `data-i18n` in `index.html`, translations in `zh` in
 `i18n.js`. Where one English word needs two translations, the second use has its own key, and `en` holds the English to show for it. Texts the server writes itself use `tr()` and the `ZH` table in `server.ts`; `test/i18n.test.ts` fails on a key written twice and on a `tr()` text without Chinese.
@@ -487,7 +489,7 @@ same key in `public/i18n.js`. Search for the key first: a second entry silently 
 `scripts/record-screens.ts`, replace private values, add a failing test, then change the parser. Keep the old shape working: the machines of a fleet are rarely on the same version.
 
 **A colour or a rule of the page.** Classic is `style.css`; `scripts/demo/pagecheck.py look` holds it to `scripts/demo/classic-look.json` (after a wanted change:
-`pagecheck.py look --record`). The second look, `look-soft.css`, has no colours of its own but the red ground (`test/look.test.ts`). Which sign a state gets there — a filled card or a dot, always with a word or glyph — is decided by `sessionTone`, `threadTone`, `coordinatorTone` and `projectTone` in `home.js`; `app.js` writes it (`toneAttr` …) only in that look. In it, mind that an id inside `:is(…)` or
+`pagecheck.py look --record`). The second look, `look-soft.css`, has no colours of its own but the red ground (`test/look.test.ts`). Which sign a state gets there — a filled card or a dot, always with a word or glyph — is decided by `sessionTone`, `threadTone`, `coordinatorTone` and `projectTone` in `home.js`; `app.js` writes it (`toneAttr` …) only in that look. Text there has no state's colour but amber where the user is asked. The switches for sounds and notifications are drawn there by `lineIcon`. In it, mind that an id inside `:is(…)` or
 `:not(…)` gives the whole rule the weight of an id (use `:where`).
 
 **A new file for the page.** Put it in `public/` and add it to `isShell` in `sw.js`, otherwise it is fetched over the network at every start.
