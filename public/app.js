@@ -6,11 +6,15 @@ import DOMPurify from "/vendor/purify.mjs";
 import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
-import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, plain, projectTone, reportOf, reportTone, sessionTone, threadTone } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // External images in transcripts could be tracking beacons: keep them as text, load nothing.
+// The two switches in the top bar: the Soft look draws them, classic keeps the system's emoji.
+const LINE = { sound: ["M3.5 6.75v4.5h3L11 15V3L6.5 6.75z", "M13 6.75a3.4 3.4 0 0 1 0 4.5M14.8 4.75a6.2 6.2 0 0 1 0 8.5"], bell: ["M4.5 12.5V8a4.5 4.5 0 0 1 9 0v4.5l1 1h-11zM7.5 15.5a1.6 1.6 0 0 0 3 0", ""] };
+const lineIcon = (name, on) => `<svg class="look-icon" data-icon="${name}" data-on="${on ? 1 : 0}" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LINE[name][0]}"/>${on ? (LINE[name][1] ? `<path d="${LINE[name][1]}"/>` : "") : `<path stroke="var(--panel)" stroke-width="3" d="M2.5 2.5l13 13"/><path class="look-slash" d="M2.5 2.5l13 13"/>`}</svg>`;
+const drawSwitch = (el, name, on, emoji) => { if (soft()) el.innerHTML = lineIcon(name, on); else el.textContent = emoji; };
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   if (node.tagName === "IMG") {
     const src = node.getAttribute("src") || "";
@@ -260,9 +264,9 @@ function chime(kind, force) {
     }
   } catch {}
 }
-function refreshSoundBtn() { const b = $("#soundBtn"); if (b) { b.textContent = soundOn() ? "🔈" : "🔇"; b.classList.toggle("on", soundOn()); } }
+function refreshSoundBtn() { const b = $("#soundBtn"); if (b) { drawSwitch(b, "sound", soundOn(), soundOn() ? "🔈" : "🔇"); b.classList.toggle("on", soundOn()); } }
 $("#soundBtn")?.addEventListener("click", () => { store.set("sound", soundOn() ? "0" : "1"); refreshSoundBtn(); if (soundOn()) { chime("done", true); toast(t("Sounds on: a chime when a session finishes, a lower one when something waits for you"), 4000); } });
-refreshSoundBtn();
+refreshSoundBtn(); if (soft()) drawSwitch($("#notif"), "bell", false);              // until refreshBell knows better
 // Reading aloud: the latest reply of the conversation on screen, with the device's own voice. Code, tables and
 // tool output are left out — they are not meant for the ear. A second tap stops it.
 const canSpeak = () => "speechSynthesis" in window && typeof SpeechSynthesisUtterance === "function";
@@ -315,7 +319,7 @@ async function pushState() {
   const reg = await navigator.serviceWorker.getRegistration(); const sub = await reg?.pushManager.getSubscription();
   return sub ? "on" : "off";
 }
-async function refreshBell() { const st = await pushState().catch(() => "off"); $("#notif").textContent = st === "on" ? "🔔" : "🔕"; $("#notif").title = st === "on" ? t("Notifications are on for this device — tap to turn them off") : t("Notifications are off for this device — tap to turn them on"); }
+async function refreshBell() { const st = await pushState().catch(() => "off"); drawSwitch($("#notif"), "bell", st === "on", st === "on" ? "🔔" : "🔕"); $("#notif").title = st === "on" ? t("Notifications are on for this device — tap to turn them off") : t("Notifications are off for this device — tap to turn them on"); }
 const pushLabel = () => `${/iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Mac/.test(navigator.userAgent) ? "Mac" : "device"} · ${navigator.userAgent.match(/(Chrome|Safari|Firefox|Edg)\/[\d.]+/)?.[0] || ""}`;
 // A device that had push switched on keeps it: the subscription is re-created if the browser dropped it (expired,
 // app re-installed) and re-announced to the server on every open (the server may have forgotten it).
@@ -491,26 +495,30 @@ function miniChat(host, o) {
 // ───────────── a thread beside its coordinator ("Threads" view, wide screens) ─────────────
 const peer = { chat: null, key: "", headSig: "" };
 function peerClose() { peer.chat?.close(); peer.chat = null; peer.key = ""; peer.headSig = ""; if ($("#peerBody")) $("#peerBody").innerHTML = ""; if ($("#peer")) { $("#peer").style.flex = ""; $("#session").classList.remove("pjmode"); $("#session").style.removeProperty("--coordw"); } }
-function peerThread() { const p = pjOfCur(); if (!p) return null; const want = store.get(`peer:${p.id}`); const live = p.threads.filter((x) => (x.state !== "gone" && x.state !== "done") || x.name === want); return live.find((x) => x.name === want) || live.find((x) => x.state === "working") || live[0] || null; }
+// Which thread stands in the pane. None open = no pane, whatever was chosen last — but one that finishes while a message to it is being written, or on
+// its way, stays until that is gone: closing the pane would lose the text.
+const peerBusy = () => !!$("#peerBody textarea")?.value.trim() || !!$("#peerBody .mc.user.pending");
+function peerThread() { const p = pjOfCur(); if (!p) return null; if (!openThreads(p.threads).length) return (peerBusy() && p.threads.find((x) => peer.key.startsWith(`${p.id}/${x.name}/`))) || null; const want = store.get(`peer:${p.id}`); const live = p.threads.filter((x) => (x.state !== "gone" && x.state !== "done") || x.name === want); return live.find((x) => x.name === want) || live.find((x) => x.state === "working") || live[0] || null; }
 const PEER_W = [34, 50, 66];
 const peerW = () => { const v = Number(store.get("peerW")); return PEER_W.includes(v) ? v : 50; };
 const peerCollapsed = () => store.get("peerCol") === "1";
 // widths of the two columns, and of the message box under the coordinator's column
 function peerLayout() {
-  const on = !!cur && cur.tab === "pj", col = on && peerCollapsed(), w = peerW();
+  const on = !!cur && cur.tab === "pj" && !!peerThread(), col = on && peerCollapsed(), w = peerW();
+  if ($("#peer").hidden === on) { const stick = following(), c = $("#chat"); $("#peer").hidden = !on; $("#panes").classList.toggle("pjsplit", on); if (stick) c.scrollTop = c.scrollHeight; }      // the text gets another width: who was at its end stays there
   $("#peer").classList.toggle("col", col); $("#peer").style.flex = !on ? "" : col ? "0 0 40px" : `0 0 ${w}%`;
   $("#session").classList.toggle("pjmode", on); $("#session").style.setProperty("--coordw", !on ? "100%" : col ? "calc(100% - 40px)" : `${100 - w}%`);
 }
 function renderPeer() {
   if (!cur || cur.tab !== "pj") return; const p = pjOfCur(), x = peerThread(), head = $("#peerHead");
   peerLayout();
+  if (!x) return peerClose();                                 // no open thread: the conversation has the whole width, the thread bar says why
   if (peerCollapsed()) {                                      // a narrow rail: which thread, its state, and the way back
     peer.chat?.close(); peer.chat = null; peer.key = ""; $("#peerBody").innerHTML = "";
-    const html = `<button class="icon" id="peerExp" title="${t("Show the thread")}">«</button>${x ? `<span class="prail ${x.state}"><i></i>${esc(x.title || x.name)}</span>` : ""}`;
+    const html = `<button class="icon" id="peerExp" title="${t("Show the thread")}">«</button><span class="prail ${x.state}"><i></i>${esc(x.title || x.name)}</span>`;
     if (peer.headSig !== html) { peer.headSig = html; head.innerHTML = html; head.querySelector("#peerExp").onclick = () => { store.set("peerCol", "0"); peer.headSig = ""; renderPeer(); }; }
     return;
   }
-  if (!p || !x) { peerClose(); head.innerHTML = `<span class="dim">${t("this project has no threads yet")}</span>`; return; }
   const j = x.agent === "claude" ? findJob(x.id, x.node) : null;
   const html = `<b>${esc(x.title || x.name)}</b>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate ${x.state}">${t(TSTATE[x.state] || x.state)}</span>${j ? ctxChip(j, false) : ""}${x.land?.ahead > 0 ? `<span class="tland">${t("to merge")}</span>` : ""}<span class="spacer"></span>${x.state === "asking" ? `<a class="chip blocked" href="${threadHref(x)}">${t("it asks you — open it")}</a>` : ""}<a class="mini-link" href="${threadHref(x)}">${t("Open")}</a><button class="icon" id="peerWBtn" title="${t("Narrower / wider")}">⇔</button><button class="icon" id="peerColBtn" title="${t("Hide the thread")}">»</button>`;
   if (peer.headSig !== html) {
@@ -538,7 +546,13 @@ function threadBarHtml() {
     (c ? tab(hrefOf("job", c.id, p.home), "◆ " + (findJob(c.id, p.home)?.name || t("Coordinator")), asks || c.state === "blocked" ? "asking" : c.state === "working" ? "working" : "idle", onCoord, "") : "") +
     p.threads.filter((x) => (x.state !== "gone" && x.state !== "done") || mine(x) || (sel && sel === x.name)).sort((a, b) => (b.state === "asking") - (a.state === "asking"))
       .map((x) => tab(threadHref(x), (x.state === "asking" ? "⚑ " : "") + (x.title || x.name), x.state + (sel === x.name && peerCollapsed() ? " folded" : ""), mine(x), x.land?.ahead > 0 ? `<b title="${t("to merge")}">↑</b>` : "", x.name)).join("") +
-    (p.threads.some((x) => x.state === "done") ? `<a class="tbdone" href="${projHref(p.roots[0].cwd, p.roots[0].node)}" title="${t("Finished threads — on the project page")}">✓ ${p.threads.filter((x) => x.state === "done").length}</a>` : "");
+    doneBit(p, cur.tab === "pj" && !peerThread());
+}
+// The end of the bar: how many are finished. In the Threads view without an open thread (`alone`) it is the line that says why there is no pane.
+function doneBit(p, alone) {
+  const n = p.threads.filter((x) => x.state === "done").length, link = (text) => (n ? `<a class="tbdone" href="${projHref(p.roots[0].cwd, p.roots[0].node)}" title="${t("Finished threads — on the project page")}">${text}</a>` : "");
+  if (!alone) return link(`✓ ${n}`);
+  return `<span class="tbnone">${t(p.threads.length ? "no open threads" : "this project has no threads yet")}${n ? " ·" : ""}</span>${link(t("{n} finished", { n }))}`;
 }
 // A tap on a thread's name, on a wide screen in the coordinator's conversation: show that thread beside the coordinator;
 // a tap on the one that is showing folds its pane away, another tap brings it back. (Its own page: "Open" in the pane.)
@@ -691,7 +705,7 @@ function coordBlock(pj) {
   const c = r.coordinator, st = !c ? "gone" : c.state, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || "");
   const row = (x) => {
     const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
-    return `<div class="trow ${x.state}"><a class="tname" href="${threadHref(x)}"${x.title ? ` title="${esc(x.name)}"` : ""}>${esc(x.title || x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}${x.state === "working" && x.since ? ` ${ago(x.since)}` : ""}</span>${x.state === "working" && x.quiet !== null && x.quiet >= 600 ? `<span class="tquiet" title="${t("Nothing new in its record for that long: a long command, or it hangs")}">${t("quiet for {d}", { d: ago(Date.now() - x.quiet * 1000) })}</span>` : ""}${x.use && x.use.w ? `<span class="tuse" title="${t("today")} · ${t("7 days")}">${fmtTok(x.use.d)} · ${fmtTok(x.use.w)}</span>` : ""}` +
+    return `<div class="trow ${x.state}">${toneDot(threadSign(r, x))}<a class="tname" href="${threadHref(x)}"${x.title ? ` title="${esc(x.name)}"` : ""}>${esc(x.title || x.name)}</a>${agentTag(x.agent === "codex")}${multiHost() ? hostChip(x.node) : ""}<span class="tstate">${t(TSTATE[x.state] || x.state)}${x.state === "working" && x.since ? ` ${ago(x.since)}` : ""}</span>${x.state === "working" && x.quiet !== null && x.quiet >= 600 ? `<span class="tquiet" title="${t("Nothing new in its record for that long: a long command, or it hangs")}">${t("quiet for {d}", { d: ago(Date.now() - x.quiet * 1000) })}</span>` : ""}${x.use && x.use.w ? `<span class="tuse" title="${t("today")} · ${t("7 days")}">${fmtTok(x.use.d)} · ${fmtTok(x.use.w)}</span>` : ""}` +
       `<span class="tnote">${stuck ? `<a href="${hrefOf("tmux", x.tmux, x.node)}">${t("may be waiting in its terminal (a folder Codex has not seen asks to be trusted)")}</a>` : esc(x.note || "")}</span>` +
       (land && land.ahead > 0 ? `<span class="tland">${landText(land)}</span>${workButtons(r, x)}${overlapHtml(x)}` : land && !land.ahead && land.head ? `<span class="tland done">✓ ${t("merged")}</span>` : "") +
       (x.state === "done" ? `<button class="mini" data-reopen${target(r, x)}>${t("Open again")}</button>` : x.state === "idle" || x.state === "gone" ? `<button class="mini" data-done${target(r, x)} title="${t("Out of the way and not counted; its session is kept")}">✓ ${t("Mark finished")}</button>` : "") + `</div>`;
@@ -702,7 +716,7 @@ function coordBlock(pj) {
     const body = xs.map(row).join("");
     return k === "done" ? `<details class="tgrp done" ${store.get("pjDoneOpen") === "1" ? "open" : ""}><summary class="tgh">${t(label)} <span>${xs.length}</span></summary>${body}</details>` : `<div class="tgrp ${k}"><div class="tgh">${t(label)} <span>${xs.length}</span></div>${body}</div>`; }).join("");
   return `<div class="coord" data-id="${esc(r.id)}">
-    <div class="chead"><b>${t("Coordinator")}</b><span class="chip ${st === "blocked" || asks ? "blocked" : st}">${t(st === "gone" ? "closed" : asks && st !== "working" ? "needs you" : stLabel(st))}</span><span class="dim">${t("{n} of {m} threads", { n: r.threads.filter((x) => x.state !== "gone" && x.state !== "done").length, m: r.maxThreads })} · ${t("{n}/{m} round trips this hour", { n: r.trips, m: r.tripsMax })}${r.use && (r.use.d || r.use.w) ? ` · <span class="puse ${r.dailyTokens && r.use.d >= r.dailyTokens * 0.8 ? "near" : ""}" title="${t("Tokens used by the coordinator and its Claude threads (cache reads not counted)")}">${t("today {d}", { d: fmtTok(r.use.d) })}${r.dailyTokens ? " / " + fmtTok(r.dailyTokens) : ""} · ${t("7 days {w}", { w: fmtTok(r.use.w) })}</span>` : ""}</span><span class="spacer"></span>
+    <div class="chead">${toneDot(soft() ? coordinatorTone(r) : null)}<b>${t("Coordinator")}</b><span class="chip ${st === "blocked" || asks ? "blocked" : st}">${t(st === "gone" ? "closed" : asks && st !== "working" ? "needs you" : stLabel(st))}</span><span class="dim">${t("{n} of {m} threads", { n: r.threads.filter((x) => x.state !== "gone" && x.state !== "done").length, m: r.maxThreads })} · ${t("{n}/{m} round trips this hour", { n: r.trips, m: r.tripsMax })}${r.use && (r.use.d || r.use.w) ? ` · <span class="puse ${r.dailyTokens && r.use.d >= r.dailyTokens * 0.8 ? "near" : ""}" title="${t("Tokens used by the coordinator and its Claude threads (cache reads not counted)")}">${t("today {d}", { d: fmtTok(r.use.d) })}${r.dailyTokens ? " / " + fmtTok(r.dailyTokens) : ""} · ${t("7 days {w}", { w: fmtTok(r.use.w) })}</span>` : ""}</span><span class="spacer"></span>
       ${c ? `<a class="btnlink primary" href="${hrefOf("job", c.id, r.home)}">${t("Open the conversation")}</a>` : ""}<button class="mini" id="pjEdit">${t("Settings")}</button>${r.paused ? `<button class="mini primary" id="pjResume">${t("Resume")}</button>` : `<button class="mini" id="pjPause">${t("Pause")}</button>`}<button class="mini" id="pjRemove" title="${t("Forget the coordinator set-up; the sessions stay")}">×</button></div>
     ${r.paused ? `<div class="hint warn">⏸ ${t("Paused")}: ${esc(t(r.paused))}. ${t("Nothing is started or sent, and reports wait, until you resume.")}</div>` : ""}
     ${c?.last ? `<a class="clast2 ${asks ? "need" : ""}" href="${hrefOf("job", c.id, r.home)}">${esc(((c.last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || c.last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 260))}</a>` : `<div class="empty">${t("the coordinator has not said anything yet")}</div>`}
@@ -1067,7 +1081,7 @@ async function updateClaude(node, label, btn) {
   } catch (e) { toast(`${label}: ${e.message}`, 12000); }
   claudeUpdating = ""; await poll();
 }
-const offlineHints = () => (fleet.nodes || []).filter((n) => !n.online).map((n) => `<div class="hint warn">⚠ ${t("{m} is offline", { m: `<b>${esc(n.label)}</b>` })}${n.lastOk ? t(" (last seen {t} ago)", { t: ago(n.lastOk) }) : ""}${t(": its sessions are shown as they were, and actions on them wait until it is back.")}${n.error ? `<br><small>${esc(n.error)}</small>` : ""}</div>`).join("");
+const offlineHints = () => (fleet.nodes || []).filter((n) => !n.online).map((n) => `<div class="hint warn">⚠ ${t("{m} is offline", { m: `<b>${esc(n.label)}</b>` })}${n.lastOk ? t(" (last seen {t} ago)", { t: ago(n.lastOk) }) : ""}${t(": its sessions are shown as they were, and actions on them wait until it is back.")}${n.error ? `<br><small title="${esc(n.error)}">${t(offlineWhy(n.error))}</small>` : ""}</div>`).join("");
 function renderDash() {
   dashMode(false); renderPluginTops();
   if (route().view === "usage") return renderUsage();
@@ -1976,8 +1990,8 @@ function addEvent(e) {
     signReport(div, r.kind, r.body); if (r.n && r.kind === "stopped" && p) fillReport(div, p, r.n);
     const pk = div.querySelector("[data-peek]");
     if (pk) pk.onclick = () => {
-      if (cur.tab === "pj") { peerSelect(r.name); return; }       // the thread is, or can be, right beside
       const box = div.querySelector(".rpeek"), ses = threadSession(x);
+      if (cur.tab === "pj" && !$("#peer").hidden && box.hidden) { peerSelect(r.name); return; }       // the thread is, or can be, right beside
       if (!box.hidden) { box._mc?.close(); box._mc = null; box.hidden = true; box.innerHTML = ""; pk.textContent = t("Look inside"); return; }
       if (!ses) { toast(t("nothing to show yet")); return; }
       box.hidden = false; pk.textContent = t("Close"); box._mc = miniChat(box, { node: x.node, q: ses.q, target: ses.target, name: x.name, composer: true, limit: 14 });

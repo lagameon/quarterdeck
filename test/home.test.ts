@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseReview } from "../lib/reports";
-import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, machineTrouble, menuQuestion, menuSig, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -196,4 +196,21 @@ test("every word of a sign has a Chinese entry", () => { const zh = readFileSync
 test("a report in the conversation: red only for a reviewer's PROBLEMS, read as the server reads it", () => {
   const of = (k: string, t = "") => reportTone(k, t)?.tone; expect([of("stopped"), of("asking"), of("closed"), of("stopped", "REVIEW of m: OK"), of("stopped", "No PROBLEMS left.")]).toEqual(["ready", "asked", undefined, "ready", "ready"]);
   for (const t of ["REVIEW of m: PROBLEMS\n1. x", "Done.\n**REVIEW of a-b: PROBLEMS**", "REVIEW of m：PROBLEMS", "REVIEW of m: **PROBLEMS**", "REVIEW of m: OK", "REVIEW of m: PROBLEMSX", "x".repeat(2100) + "REVIEW of m: PROBLEMS"]) expect([t.slice(0, 30), of("stopped", t) === "problem"]).toEqual([t.slice(0, 30), parseReview(t)?.verdict === "PROBLEMS"]);
+});
+
+describe("why a machine is offline", () => {
+  const read = (f: string) => readFileSync(join(import.meta.dir, "../public", f), "utf8"), OTHER = "It could not be reached.";
+  // what Bun 1.x and the systems below it write
+  const said: [RegExp, string[]][] = [
+    [/in time/, ["The operation timed out.", "connect ETIMEDOUT 192.0.2.1:7690"]], [/refuses/, ["connect ECONNREFUSED 192.0.2.1:7690", "Connection refused"]],
+    [/may not be running there, or its name/, ["Unable to connect. Is the computer able to access the url?"]], [/name was not found on/, ["getaddrinfo ENOTFOUND box.example", "getaddrinfo EAI_AGAIN box.example", "DNS lookup failed"]],
+    [/no way to it/, ["Was there a typo in the url or port?", "connect EHOSTUNREACH 192.0.2.1:7690", "No route to host", "Network is unreachable"]], [/broken off/, ["The operation was aborted.", "AbortError"]],
+    [/does not accept this machine/, ["HTTP 403 (the node does not accept this machine: check its owner / Tailscale login)"]]];
+  test("each common failure has a sentence of its own", () => { for (const [want, raws] of said) for (const raw of raws) expect([raw, offlineWhy(raw)]).toEqual([raw, expect.stringMatching(want)]); });
+  test("anything else could not be reached, and none of its words are shown", () => { for (const raw of ["HTTP 500", "HTTP 4031", "The socket connection was closed unexpectedly.", "Failed to parse JSON", "x", "", null, undefined]) expect(offlineWhy(raw as any)).toBe(OTHER); });
+  test("every sentence has a Chinese one", () => { for (const k of [...said.map(([, r]) => offlineWhy(r[0])), OTHER]) expect(read("i18n.js")).toContain(`"${k}": "`); });
+  test("the page shows the sentence, the raw text only as the title", () => {
+    const line = /^const offlineHints = .*$/m.exec(read("app.js"))![0], f = (nodes: any[]) => new Function("fleet", "t", "esc", "ago", "offlineWhy", line + "; return offlineHints()")({ nodes }, (k: string, v: any = {}) => k.replace(/\{(\w+)\}/g, (_, x) => v[x]), (x: string) => x.replace(/"/g, "&quot;"), () => "5m", offlineWhy);
+    const html = f([{ label: "Laptop", online: false, lastOk: 1, error: 'odd "thing" happened' }]); expect(html).toContain('<small title="odd &quot;thing&quot; happened">It could not be reached.</small>'); expect(html.replace(/title="[^"]*"/g, "")).not.toContain("odd"); expect(f([{ label: "Laptop", online: true, error: "x" }])).toBe("");
+  });
 });
