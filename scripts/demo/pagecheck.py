@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -9,6 +9,7 @@ about 40 seconds. QD_DEMO_PORT changes the first port.
 """
 import copy, datetime, json, os, subprocess, sys, time
 from pathlib import Path
+from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).parent))
 import shots as S, fixtures as F
 from playwright.sync_api import sync_playwright
@@ -475,7 +476,113 @@ def traces(b):
     return [C, SO, Z, PR, PS, PH, LI, OF, OZ]
 row_ = lambda pg: row(pg, RANKING)
 
-PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
+# The device's voice, held by the test: a text begins at once (unless SP.mode says otherwise) and ends when the test says so.
+SPEECH = """(() => { const SP = window.SP = { said: [], q: [], cancels: 0, mode: '' }; let on = false;
+  class U { constructor(t) { this.text = t; } }
+  const next = () => { if (on || !SP.q.length) return; on = true; const u = SP.q[0]; SP.said.push(u.text); u.onstart?.({}); };
+  const synth = { get speaking() { return on; }, get pending() { return SP.q.length > (on ? 1 : 0); }, speak(u) { if (SP.mode === 'silent') return; if (SP.mode) return setTimeout(() => u.onerror?.({ error: SP.mode })); SP.q.push(u); setTimeout(next); }, cancel() { SP.cancels++; const q = SP.q; SP.q = []; on = false; q.forEach(u => setTimeout(() => u.onerror?.({ error: 'canceled' }))); } };
+  SP.end = () => { while (SP.q.length) { if (!on) next(); const u = SP.q.shift(); on = false; u.onend?.({}); if (u === SP.stopAt) break; } };
+  Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true }); Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: U, configurable: true, writable: true });
+  SP.show = v => { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }; })()"""
+def voice_kit(b):
+    """Pages in voice mode with a stand-in for the device's voice."""
+    JOB, OTHER = "#/job/1a9047c3", "#/job/7be2190d"; seq = [900]
+    def at(w=1180, h=820, on=True, look_="classic", lang="en", ua=None, extra=None, chats=None):
+        pg = open_page(b, w, h, lang=lang); pg.set_default_timeout(5000); pg.context.add_init_script(SPEECH); pg.st["prompts"].pop("job:1a9047c3", None); pg.st["prompts"].pop("job:7be2190d", None)
+        pg.st["chats"] = chats if chats is not None else {"1a9047c3": [F.ev("user", 1, 9, text="hello"), F.ev("assistant", 2, 8, text="An old message.")], "7be2190d": [F.ev("assistant", 3, 8, text="Old, elsewhere.")]}
+        if ua: pg.context.add_init_script(f"for (const [k, v] of Object.entries({json.dumps(ua)})) Object.defineProperty(navigator, k, {{ value: v, configurable: true }})")
+        set_ = {"look": look_, "lang": lang, "tab:job:w": "chat", "tab:job:n": "chat", **({"voice": "1"} if on else {}), **(extra or {})}
+        pg.evaluate("o => { for (const [k, v] of Object.entries(o)) localStorage.setItem(k, v) }", set_); pg.goto(S.BASE + "/" + JOB); pg.reload(); pause(pg, 1300); return pg
+    tell = lambda pg, *evs: (pg.st["tail"].send(json.dumps({"t": "events", "evs": list(evs)})), pause(pg, 150))
+    def msg(text, k="assistant", **kw): seq[0] += 1; return F.ev(k, seq[0], 0, text=text, **kw)
+    said = lambda pg: " ".join(pg.evaluate("SP.said")); clear = lambda pg: pg.evaluate("SP.said.length = 0"); end = lambda pg: (pg.evaluate("SP.end()"), pause(pg, 80))
+    quiet = lambda pg: (pg.evaluate("SP.end(); SP.end(); SP.end()"), pause(pg, 60), clear(pg)); talking = lambda pg: pg.evaluate("speechSynthesis.speaking"); bar = lambda pg: pg.inner_text("#voiceBar") if pg.is_visible("#voiceBar") else ""
+    menu = lambda pg, m: (pg.st["prompts"].__setitem__("job:1a9047c3", m), pg.st["tail"].send(json.dumps({"t": "menu", "menu": m})), pause(pg, 150))
+    return SimpleNamespace(**locals())
+def voice(b):
+    """What is read and what is not, and what stops it."""
+    print("voice mode")
+    v = voice_kit(b); JOB, OTHER, at, tell, msg, said, clear, end, quiet, talking, bar, menu = (getattr(v, n) for n in "JOB OTHER at tell msg said clear end quiet talking bar menu".split())
+    A = at(on=False); tell(A, msg("Nobody asked for this.")); ok("off by default: no bar, nothing read", not bar(A) and said(A) == "")
+    A.click("#speak"); pause(A, 100); ok("…the button beside the box still reads the latest reply", "Nobody asked" in said(A) and A.inner_text("#speak") == "■"); A.click("#speak"); ok("…and stops", not talking(A) and A.inner_text("#speak") == "🔊"); clear(A)
+    A.click("#moreBtn"); A.click('#meta [data-voice="1"]'); pause(A, 100); ok("switched on: said aloud within the tap, the bar is there, nothing old is read", said(A) == "Voice mode is on" and "Send after a pause" in bar(A)); quiet(A)
+    A.reload(); pause(A, 1300); ok("kept on this device; opening a conversation reads nothing old", "Voice mode is on" in bar(A) and said(A) == "")
+    print("what is read"); tell(A, msg("The build is green."), F.ev("tool", 700, 0, name="Bash", summary="ls", input="ls -la secret", toolId="v1"), F.ev("result", 701, 0, toolId="v1", text="total 48 output lines", isError=False), msg("a word of my own", "user"))
+    was_ = bar(A); end(A); end(A); end(A)
+    ok(f"a new message, but no tool, no output, not your own words: {said(A)!r}", said(A) == "The build is green." and "Reading" in was_); quiet(A)
+    tell(A, msg("Run `bun test`:\n\n```\nrm -rf build\n```\n\nand\n\n```\nmake all\n```\n\nthen look.")); end(A); ok(f"code blocks: one word, once: {said(A)!r}", said(A).count("code") == 1 and "bun test" in said(A) and "rm -rf" not in said(A) and "make" not in said(A) and "then look" in said(A)); quiet(A)
+    tell(A, msg("先运行：\n\n```\nrm -rf build\n```\n\n然后再看一下结果。")); end(A); ok(f"…in Chinese for a Chinese text: {said(A)!r}", "代码" in said(A) and "rm" not in said(A) and "code" not in said(A)); quiet(A)
+    tell(A, msg("First.")); tell(A, msg("Second.")); tell(A, msg("Third.")); tell(A, msg("Fourth.")); ok("while one is read the others wait", said(A) == "First."); end(A); ok(f"then the newest, and the number of the others on the screen, not aloud: {bar(A).splitlines()[:1]}", said(A).startswith("First. Fourth.") and "2 earlier skipped" in bar(A) and "skipped" not in said(A)); quiet(A)
+    print("what stops it"); tell(A, msg("A long story.")); A.click('#voiceBar [data-vb="stop"]'); ok("the stop control", not talking(A) and "Reading" not in bar(A)); clear(A); tell(A, msg("Another.")); tell(A, msg("And one waiting.")); A.click("#speak"); pause(A, 200); ok("the button beside the box, too, with what was to follow", said(A) == "Another." and not talking(A)); clear(A)
+    tell(A, msg("Being read.")); on_ = talking(A); A.focus("#input"); A.keyboard.press("Shift"); still = talking(A); A.keyboard.press("h"); ok("the first letter typed (Shift alone does not)", on_ and still and not talking(A)); clear(A)
+    tell(A, msg("Came while writing.")); tell(A, msg("Came later.")); ok("what comes while you write waits, and the bar says so", said(A) == "" and "finished writing" in bar(A)); A.click("#send"); pause(A, 200); ok("…until it is sent", said(A) == "Came later." and "1 earlier skipped" in bar(A)); quiet(A)
+    A.evaluate("document.activeElement.blur()"); tell(A, msg("Read in the first one.")); on_ = talking(A); A.evaluate(f"location.hash = '{OTHER}'"); pause(A, 500); ok("another conversation is opened: silent, and nothing old is read there", on_ and not talking(A) and "elsewhere" not in said(A)); A.evaluate(f"location.hash = '{JOB}'"); pause(A, 500); clear(A)
+    tell(A, msg("Being read.")); on_ = talking(A); A.evaluate("SP.show('hidden')"); ok("the page is hidden: silent", on_ and not talking(A)); clear(A); tell(A, msg("Arrived unseen.")); A.evaluate("SP.show('visible')"); pause(A, 100); ok("…what comes then is not read, not afterwards either", said(A) == ""); tell(A, msg("Seen again.")); ok("…the next one is", said(A) == "Seen again."); quiet(A)
+    A.click('#tabs .tab[data-tab="split"]'); pause(A, 500); tell(A, msg("Beside the terminal.")); on_ = talking(A); A.focus(".xterm-helper-textarea"); A.keyboard.press("l"); ok("split view: typing into the terminal stops it, too", on_ and not talking(A)); clear(A)
+    A.evaluate("document.activeElement.blur()"); tell(A, msg("Being read.")); on_ = talking(A); A.click('#tabs .tab[data-tab="term"]'); pause(A, 200); ok("the conversation is put away for the terminal: silent", on_ and not talking(A)); clear(A); tell(A, msg("Behind the terminal.")); ok("the conversation is not in front (Terminal): not read", said(A) == ""); A.click('#tabs .tab[data-tab="chat"]'); pause(A, 200)
+    seen_ = msg("Before the line broke."); tell(A, seen_); quiet(A); A.st["chats"]["1a9047c3"] += [seen_, msg("Written while it was broken.")]; A.st["tail"].close(); pause(A, 2700); ok(f"the connection broke and came back: only what is new: {said(A)!r}", said(A) == "Written while it was broken."); quiet(A)
+    tell(A, msg("Being read.")); A.click('#voiceBar [data-vb="off"]'); ok("switched off: silent, the bar is gone", not talking(A) and not bar(A) and A.evaluate("localStorage.getItem('voice')") == "0"); clear(A); tell(A, msg("Not this one.")); ok("…and nothing more is read", said(A) == "")
+    d_ = A.st["api"]["/api/sessions"]; links = [f"#/t/{d_['transcripts'][0]['sessionId']}", f"#/cx/{next(c for c in d_['codex'] if not c.get('node'))['id']}"]; have = []
+    for l in links: A.evaluate("l => location.hash = l", l); pause(A, 400); A.click('#meta [data-voice="1"]'); pause(A, 100); have.append((bool(bar(A)), said(A))); A.click('#voiceBar [data-vb="off"]'); clear(A)
+    ok(f"the switch is there in an earlier conversation and in a Codex one, too: {have}", have == [(True, "Voice mode is on")] * 2)
+    print("a question"); B = at(); tell(B, msg("Look at this.")); menu(B, F.ASK_SYN); tell(B, msg("Said meanwhile.")); end(B); end(B); end(B); q = said(B); ok(f"read with its options, after the messages: {q!r}", q.startswith("Look at this. Said meanwhile. The synonym list") and "Option 1: Build our own" in q and "Option 2: Use WordNet" in q and "your own answer" in q)
+    clear(B); menu(B, {**F.ASK_SYN, "options": [{**o, "selected": o["n"] == 2} for o in F.ASK_SYN["options"]]}); ok("the cursor moves in it: not read again", said(B) == ""); menu(B, {**F.ASK_SYN, "title": "And the second one?"}); ok("the next question is", "And the second one?" in said(B)); menu(B, None); pause(B, 1000); ok("answered: not read on", not talking(B))
+    B.evaluate("SP.show('hidden')"); clear(B); menu(B, F.ASK_SYN); hid = said(B); B.evaluate("SP.show('visible')"); pause(B, 100); ok("one that came while the page was hidden is read when you are back: it still waits", hid == "" and "synonym list" in said(B)); quiet(B)
+    print("a browser that does not let the page speak")
+    for mode, w in (("not-allowed", 200), ("silent", 4900)):
+        clear(B); B.evaluate("m => SP.mode = m", mode); tell(B, msg("Refused at first.")); before = bar(B); pause(B, w); ok(f"{mode}: a line says so, and how to start it", "did not let the page speak" in bar(B) and "Read it now" in bar(B) and "Reading" not in before + bar(B)); B.evaluate("SP.mode = ''"); B.click('#voiceBar [data-vb="read"]'); pause(B, 100); ok("…a tap reads it, and the line is gone", said(B) == "Refused at first." and "did not let" not in bar(B)); quiet(B)
+    B.evaluate("SP.mode = 'synthesis-failed'"); tell(B, msg("Broken.")); pause(B, 100); ok("another failure is named", "synthesis-failed" in bar(B)); B.evaluate("SP.mode = ''")
+
+    return [A, B]
+def dictate(b):
+    """Voice mode, writing: the hint at the system's dictation, and when a dictated message goes out by itself."""
+    v = voice_kit(b); JOB, OTHER, at, tell, msg, said, clear, end, quiet, talking, bar, menu = (getattr(v, n) for n in "JOB OTHER at tell msg said clear end quiet talking bar menu".split())
+    print("the device's own dictation"); mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"
+    pages = {n: at(ua={"userAgent": u, "maxTouchPoints": tp}) for n, u, tp in (("Fn", mac, 0), ("microphone on the keyboard", mac, 5), ("Win + H", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", 0), ("", "Mozilla/5.0 (X11; Linux x86_64)", 0))}
+    ok("Mac, iPad and Windows get their own line, another device none", all(n in bar(pg) and bar(pg).count("To dictate") == (1 if n else 0) for n, pg in pages.items())); M = pages["Fn"]; M.click('#voiceBar [data-vb="hint"]'); gone = "To dictate" not in bar(M); M.reload(); pause(M, 1200); ok("dismissed: for good", gone and bar(M) and "To dictate" not in bar(M))
+    I = pages["microphone on the keyboard"]; I.click('#voiceBar [data-vb="off"]'); I.click("#moreBtn"); I.click('#meta [data-voice="1"]'); pause(I, 100); ok("an iPhone or iPad: the silent mode is mentioned, the page cannot see it", "silent mode" in I.inner_text("#toasts"))
+
+    print("send after a pause"); say_ = lambda pg, text: (pg.focus("#input"), pg.keyboard.insert_text(text)); count = lambda pg: "Sending in" in bar(pg); msgs = lambda pg: [x["text"] for x in sent(pg, "/api/send")]; SEND = {"voiceSend": "1"}
+    N, D, K, X, T, C, Q, P, R, H, Y = at(), *(at(extra=SEND) for _ in range(10)); V = at(on=False, extra=SEND)
+    ok("off by default inside voice mode", "☐ Send after a pause" in bar(N) and "☑ Send after a pause" in bar(D))
+    menu(Q, F.ASK_SYN); quiet(Q); Q.focus(".pc-text"); Q.keyboard.insert_text("an answer")
+    say_(P, "dictated "); P.evaluate("""() => { const i = document.querySelector('#input'); i.value += 'pasted'; i.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true })) }""")
+    R.fill("#input", ""); say_(R, "a draft"); R.evaluate(f"location.hash = '{OTHER}'"); pause(R, 300); R.evaluate(f"location.hash = '{JOB}'"); pause(R, 300); say_(R, " and more")
+    tell(H, msg("The page reads this aloud.")); say_(H, "the page reads this")
+    for pg in (N, V, X, T, C, Y): say_(pg, "hello there")
+    K.focus("#input"); K.keyboard.type("typed by hand"); say_(Q, "in the box")
+    for pg in (X, T, C, Y): pg.wait_for_function("document.querySelector('.vb-count')", timeout=4000)
+    X.keyboard.press("Shift"); T.mouse.click(600, 300); C.click('#voiceBar [data-vb="cancel"]'); menu(Y, F.ASK_SYN); after = [count(pg) for pg in (X, T, C)]
+    say_(D, "hello"); pause(D, 1500); D.keyboard.insert_text(" there"); t0 = time.time(); pause(D, 1500); early = count(D); D.wait_for_function("document.querySelector('.vb-count')", timeout=4000); shown_ = time.time() - t0; nothing = msgs(D) == []
+    D.wait_for_function("!document.querySelector('#input').value", timeout=6000); took = time.time() - t0; pause(D, 200)
+    ok(f"dictated: a countdown {shown_:.1f} s after the last change, not after the first", not early and nothing and 2.3 < shown_ < 3.6); ok(f"…then it is sent, once, as Send does: {msgs(D)}, {took:.1f} s", msgs(D) == ["hello there"] and 5.2 < took < 7.2 and (D.shown or {}).get("menu") == "" and D.locator(".ev.user.pending").count() == 1); pause(Y, 4000)
+    ok("any key, a tap anywhere, Cancel: the countdown is gone at once, and nothing is sent later", not any(after) and not any(msgs(pg) for pg in (X, T, C)) and X.input_value("#input") == "hello there")
+    ok("never what was typed by keys", not msgs(K) and not count(K)); ok("never without the option, nor without voice mode", not msgs(N) and not msgs(V)); ok("never something pasted, nor a draft brought back", not msgs(P) and not msgs(R) and R.input_value("#input") == "a draft and more")
+    ok("never while a question waits, neither the box nor the answer field; one that comes ends the countdown", not msgs(Q) and not sent(Q, "/api/keys") and not msgs(Y) and not count(Y) and Y.input_value("#input") == "hello there"); ok("never what may be the page's own voice", not msgs(H) and not talking(H))
+    say_(C, "!"); pause(C, 300); C.fill("#input", ""); say_(C, "a new one"); C.wait_for_function("document.querySelector('.vb-count')", timeout=4000); C.evaluate("SP.show('hidden')"); gone = not count(C); ok("the page is hidden during the countdown: ended", gone and not msgs(C))
+
+    # the reviewer's cases: an answer whose question has gone meanwhile; words that arrive behind a hidden page; an input method that starts composing during the countdown
+    AN, TM, HI, CO = (at(extra=SEND) for _ in range(4)); CX = at(extra={**SEND, "tab:codex:w": "chat"}); d_ = CX.st["api"]["/api/sessions"]; c_ = next(c for c in d_["codex"] if not c.get("node")); c_["tmux"] = "cxterm"; term_ = {"kind": "tmux", "name": "cxterm", "attached": 0, "activity": 0, "ask": {"title": "Run it?"}}; d_["tmux"] = [term_]; CX.evaluate("l => location.hash = l", f"#/cx/{c_['id']}"); pause(CX, 4300); quiet(CX)
+    menu(AN, F.ASK_SYN); quiet(AN); TM.click('#tabs .tab[data-tab="term"]'); menu(TM, F.ASK_SYN); HI.evaluate("SP.show('hidden')"); pause(AN, 1200)      # longer than what may still be the page's own voice
+    for pg in (TM, HI, CO, CX, AN): say_(pg, "yes, do it")
+    pause(AN, 500); menu(AN, None); menu(TM, None); term_["ask"] = None; CO.wait_for_function("document.querySelector('.vb-count')", timeout=4000); CO.evaluate("document.querySelector('#input').dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))"); off_ = not count(CO)
+    pause(CO, 7000); there = lambda pg: pg.input_value("#input") == "yes, do it"
+    ok("an answer whose question has gone meanwhile (answered elsewhere) is not sent as a message", not msgs(AN) and not count(AN) and there(AN)); say_(AN, " and more"); ok("…nor where the page does not see questions: behind the terminal, in a Codex conversation", not msgs(TM) and there(TM) and not msgs(CX) and there(CX))
+    ok("words that arrive behind a hidden page: neither counted down nor sent", not msgs(HI) and not count(HI) and there(HI)); HI.evaluate("SP.show('visible')"); t0 = time.time(); HI.wait_for_function("document.querySelector('.vb-count')", timeout=4000); back_ = time.time() - t0; ok(f"…back in front the pause starts anew ({back_:.1f} s)", 2.3 < back_ < 3.6)
+    ok("composing starts during the countdown: put off, nothing unfinished is sent", off_ and not count(CO) and not msgs(CO) and there(CO)); CO.evaluate("document.querySelector('#input').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))"); CO.wait_for_function("!document.querySelector('#input').value", timeout=8000); HI.wait_for_function("!document.querySelector('#input').value", timeout=8000); pause(CO, 200)
+    ok("…and both go out then, once; the answer still does not, with more words either", msgs(CO) == msgs(HI) == ["yes, do it"] and not msgs(AN) and not count(AN) and AN.input_value("#input") == "yes, do it and more")
+
+    print("both looks, phone, Chinese"); looks = [(lk, at(390, 844, look_=lk, lang=ln, extra=SEND, ua={"userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", "maxTouchPoints": 5})) for lk, ln in (("classic", "en"), ("soft", "zh"))]; old_ = at(390, 844, on=False)
+    for lk, pg in looks:
+        pg.evaluate("SP.mode = 'not-allowed'"); tell(pg, msg("Hello.")); calm = bar(pg); say_(pg, "hello"); pause(pg, 2700)
+        fits = pg.evaluate("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#voiceBar button')].every(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.height >= 40 && r.width >= 40 })"); ok(f"phone, {lk}: everything fits, and a finger can hit it", fits and pg.evaluate("(e => e && e.offsetHeight < 30)(document.querySelector('.vb-count'))") and pg.locator(".vb-refused").count() == 1)
+        if os.environ.get("QD_SHOTS"): pg.screenshot(path=f"{os.environ['QD_SHOTS']}/voice-phone-{lk}.png")
+    Z = looks[1][1]; ok(f"Chinese: {bar(Z)!r}", "秒后发送" in bar(Z) and "停顿后发送" in calm and "需要你点一下" in bar(Z) and "口述" in bar(Z) and not any(w in bar(Z) or w in calm for w in ("Send", "Voice", "Read", "Cancel")))
+    if os.environ.get("QD_SHOTS"): B = at(look_="soft"); tell(B, msg("One.")); tell(B, msg("Two.")); tell(B, msg("Three.")); end(B); pause(B, 100); B.screenshot(path=f"{os.environ['QD_SHOTS']}/voice-desktop.png")
+    ok("off: the page is as it was, no bar and no place kept for it", old_.evaluate("(() => { const b = document.querySelector('#voiceBar'); return b.offsetHeight === 0 && !b.innerHTML })()"))
+    return [AN, TM, HI, CO, CX, *pages.values(), N, D, K, X, T, C, Q, P, R, H, Y, V, old_, *(pg for _, pg in looks)]
+
+PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

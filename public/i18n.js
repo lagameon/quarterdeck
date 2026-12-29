@@ -111,6 +111,11 @@ const zh = {
   "← does nothing here: Claude's session overview is the Quarterdeck home page": "这里按 ← 不起作用：会话总览就是 Quarterdeck 首页", "Notifications reach no device since {d} ({n} not delivered): the phone's subscription ended. Open Quarterdeck on the phone and tap 🔔.": "从 {d} 起通知发不到任何设备（已有 {n} 条没送达）：手机上的订阅失效了。在手机上打开 Quarterdeck，点一下 🔔。",
   "updating…": "更新中…", "A new version is ready — tap to reload": "有新版本——点这里刷新",
   "global": "全局", "global rules": "全局规则", "parent": "上级", "parent rules": "上级规则", "this folder": "本文件夹", "this folder rules": "本文件夹规则", "auto-memory": "自动记忆",
+  // voice mode
+  "Voice mode": "语音模式", "on": "开", "Voice mode is on": "语音模式已打开", "Turn voice mode off": "关闭语音模式", "Reading…": "正在朗读…", "Stop reading": "停止朗读", "{n} earlier skipped": "跳过了前面 {n} 条",
+  "Reads on when you have finished writing": "等你写完再继续朗读", "Send after a pause": "停顿后发送", "Sending in {n}…": "{n} 秒后发送…", "Read it now": "现在朗读", "Do not show this again": "不再显示",
+  "The browser did not let the page speak. It has to be started by a tap:": "浏览器没有让页面出声，需要你点一下才能开始：", "The device's voice did not work ({why}).": "设备的语音没有工作（{why}）。", "If you hear nothing, check silent mode and the volume": "如果听不到声音，请检查静音模式和音量",
+  "To dictate: press Fn (🌐) twice, or the microphone key": "口述：连按两下 Fn（🌐）键，或按麦克风键", "To dictate: tap the microphone on the keyboard": "口述：点键盘上的麦克风", "To dictate: press Win + H": "口述：按 Win + H",
   // a thread's report
   "machine offline": "机器离线", "Result:": "结果：", "Needs you:": "需要你决定：", "Not verified:": "没验证：", "Show all": "显示全部", "Show less": "收起", "Files ({n})": "文件（{n}）",
   // the previous home page beside the sidebar: project cards, the statistics in one line
