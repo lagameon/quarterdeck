@@ -12,8 +12,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // External images in transcripts could be tracking beacons: keep them as text, load nothing.
 // The two switches in the top bar: the Soft look draws them, classic keeps the system's emoji.
-const LINE = { sound: ["M3 7v4h2.5L9 14V4L5.5 7z", "M11.5 6.5a3.5 3.5 0 0 1 0 5M13.5 4.5a6.4 6.4 0 0 1 0 9"], bell: ["M4.5 12.5V8a4.5 4.5 0 0 1 9 0v4.5l1 1h-11zM7.5 15.5a1.6 1.6 0 0 0 3 0", ""] };
-const lineIcon = (name, on) => `<svg class="look-icon" data-icon="${name}" data-on="${on ? 1 : 0}" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LINE[name][0]}"/>${on ? (LINE[name][1] ? `<path d="${LINE[name][1]}"/>` : "") : `<path stroke="var(--panel)" stroke-width="5" d="M2.5 2.5l13 13"/><path class="look-slash" d="M2.5 2.5l13 13"/>`}</svg>`;
+const LINE = { sound: ["M3.5 6.75v4.5h3L11 15V3L6.5 6.75z", "M13 6.75a3.4 3.4 0 0 1 0 4.5M14.8 4.75a6.2 6.2 0 0 1 0 8.5"], bell: ["M4.5 12.5V8a4.5 4.5 0 0 1 9 0v4.5l1 1h-11zM7.5 15.5a1.6 1.6 0 0 0 3 0", ""] };
+const lineIcon = (name, on) => `<svg class="look-icon" data-icon="${name}" data-on="${on ? 1 : 0}" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LINE[name][0]}"/>${on ? (LINE[name][1] ? `<path d="${LINE[name][1]}"/>` : "") : `<path stroke="var(--panel)" stroke-width="3" d="M2.5 2.5l13 13"/><path class="look-slash" d="M2.5 2.5l13 13"/>`}</svg>`;
 const drawSwitch = (el, name, on, emoji) => { if (soft()) el.innerHTML = lineIcon(name, on); else el.textContent = emoji; };
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   if (node.tagName === "IMG") {
