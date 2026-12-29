@@ -96,6 +96,19 @@ test("a question on the screen, also one that comes during the countdown, ends i
   await sleep(75); expect([a.p.left, c.p.left, d.p.left]).toEqual([0, 0, 0]); expect(b.p.left).toBeGreaterThan(0); asked = true; await sleep(125); expect([a, b, c, d].map((x) => x.sent.length)).toEqual([0, 0, 0, 0]);
   c.p.composing(false); busy = false; asked = false; await sleep(200); expect([a, b, c, d].map((x) => x.sent.length)).toEqual([0, 0, 1, 1]);
 });
+test("a text that came while a question waited never goes by itself, also when the question has gone before the pause is over; once the box was emptied the next one does", async () => {
+  let asked = true; const a = box({ blocked: () => asked }); a.p.input("insertText", "yes"); await sleep(20); asked = false; await sleep(200); a.p.input("insertText", "yes and more"); await sleep(200); expect(a.sent.length).toBe(0);
+  a.p.input("deleteContentBackward", ""); a.p.input("insertText", "a new one"); await sleep(200); expect(a.sent.length).toBe(1);
+});
+test("a hidden page neither starts nor completes a sending; back in front the pause starts anew, but not for a text that was cancelled", async () => {
+  let seen = false; const opt = { visible: () => seen }, a = box(opt), b = box(opt), c = box(opt); a.p.input("insertText", "x"); seen = true; b.p.input("insertText", "x"); c.p.input("insertText", "x"); await sleep(75); expect(b.p.left).toBeGreaterThan(0); c.p.cancel(); seen = false; b.p.hide(); expect(b.p.left).toBe(0);
+  await sleep(200); expect([a, b, c].map((x) => x.sent.length)).toEqual([0, 0, 0]); seen = true; for (const x of [a, b, c]) x.p.show(); await sleep(45); expect([a.p.left, b.p.left]).toEqual([0, 0]); await sleep(155); expect([a, b, c].map((x) => x.sent.length)).toEqual([1, 1, 0]);
+  seen = false; const d = box(opt); d.p.input("insertText", "x"); await sleep(40); seen = true; d.p.show(); await sleep(45); expect(d.p.left).toBe(0); await sleep(25); expect(d.p.left).toBeGreaterThan(0); d.p.cancel();
+});
+test("composing that starts during the countdown puts it off, also when the box was empty in between; after its end the pause starts anew", async () => {
+  const a = box(), b = box(); for (const x of [a, b]) x.p.input("insertText", "x"); b.p.composing(true); b.p.input("deleteCompositionText", ""); b.p.input("insertCompositionText", "ni"); await sleep(75); expect(a.p.left).toBeGreaterThan(0); a.p.composing(true); expect(a.p.left).toBe(0);
+  await sleep(200); expect([a, b].map((x) => x.sent.length)).toEqual([0, 0]); for (const x of [a, b]) x.p.composing(false); await sleep(45); expect([a.p.left, b.p.left]).toEqual([0, 0]); await sleep(155); expect([a, b].map((x) => x.sent.length)).toEqual([1, 1]);
+});
 test("every module the page loads is in the copy for slow links, and a new version of it is noticed", () => {
   const read = (f: string) => readFileSync(join(import.meta.dir, "../public", f), "utf8"), sw = read("sw.js"); expect(read("app.js")).toContain('from "/voice.js"'); expect((sw.match(/voice\\\.js/g) || []).length).toBe(2);
 });

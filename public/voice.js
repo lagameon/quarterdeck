@@ -73,31 +73,38 @@ export function reader({ speak, cancel, idle, hold = () => false, changed = () =
 }
 
 /** "Send after a pause": a text that came into the box without key presses, unchanged for `quiet` ms, goes out after a countdown.
- *  A text of any other or of unknown origin (keys, paste, a draft brought back) never does, nor one whose countdown was cancelled. */
-export function pauseSend({ active, blocked, busy, fire, changed = () => {}, quiet = 2500, secs = 3, second = 1000 }) {
-  let other = false, off = false, key = false, composing = false, timer = 0;
+ *  A text of any other or of unknown origin (keys, paste, a draft brought back) never does, nor one that came while a question waited
+ *  (`blocked`): it may be the answer, also when the question has gone since. Nor one whose countdown was cancelled. */
+export function pauseSend({ active, blocked, busy, fire, visible = () => true, changed = () => {}, quiet = 2500, secs = 3, second = 1000 }) {
+  let other = false, off = false, key = false, composing = false, armed = false, timer = 0;
+  const halt = () => { clearTimeout(timer); timer = 0; if (me.left) { me.left = 0; changed(); } };
   const me = {
     left: 0,
-    clear() { clearTimeout(timer); timer = 0; if (me.left) { me.left = 0; changed(); } },
+    clear() { armed = false; halt(); },
+    /** The page is hidden, and in front again: nothing goes out behind it, and the pause starts anew. */
+    hide() { halt(); }, show() { if (armed && !timer) wait(); },
     /** The box was emptied, or filled by the page (`filled`). */
-    reset(filled) { me.clear(); other = !!filled; off = key = composing = false; },
-    keydown(modifier) { if (!modifier) key = true; }, keyup() { key = false; }, composing(on) { composing = on; },
+    reset(filled) { me.clear(); other = !!filled; off = key = false; },
+    keydown(modifier) { if (!modifier) key = true; }, keyup() { key = false; },
+    /** The input method has begun or finished a word: a countdown is put off, and the pause starts anew. */
+    composing(on) { composing = on; if (timer) { halt(); wait(); } },
     /** An input event of the box. `echo`: the page was reading aloud, so this may be its own voice, picked up by the microphone. */
     input(type, value, echo) {
       if (!value) return me.reset(false);
-      me.clear(); if (key || echo || !/^(insert|delete)/.test(type || "") || /^insertFrom(Paste|Drop|Yank)|^deleteByDrag/.test(type)) other = true;
+      me.clear(); if (key || echo || blocked() || !/^(insert|delete)/.test(type || "") || /^insertFrom(Paste|Drop|Yank)|^deleteByDrag/.test(type)) other = true;
       wait();
     },
     /** A key or a tap anywhere. A modifier alone ends only a countdown: on some machines it starts the dictation. */
     cancel(modifier) { if (timer && (me.left || !modifier)) { off = true; me.clear(); } },
   };
   const ok = () => active() && !other && !off;
-  function wait() { if (ok()) timer = setTimeout(count, quiet); }
+  function wait() { armed = ok(); if (armed && visible()) timer = setTimeout(count, quiet); }
   function count() {
     if (!ok()) return me.clear();
+    if (!visible()) return halt();
     if (blocked()) { off = true; return me.clear(); }
-    if (!me.left && (composing || busy())) return wait();      // the last words are not settled yet, or a message is still on its way
-    if (me.left === 1) { me.clear(); return fire(); }
+    if (composing || (!me.left && busy())) { halt(); return wait(); }      // the last words are not settled yet, or a message is still on its way
+    if (me.left === 1) { off = true; me.clear(); return fire(); }          // once: the box is emptied by sending
     me.left = me.left ? me.left - 1 : secs; changed(); timer = setTimeout(count, second);
   }
   return me;

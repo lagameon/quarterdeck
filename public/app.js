@@ -2294,9 +2294,12 @@ const say = reader({
   hold: () => document.activeElement === input && !!input.value.trim(),
   changed: () => drawVoice(),
 });
+const codexAsks = () => { const c = cur?.codex && (data.codex || []).find((x) => x.id === cur.id && (x.node || "") === (cur.node || "")), s = c && cxTmux(c); return !!s && !!tmuxNeeds(s); };
 const pauser = pauseSend({
   active: () => voiceHere() && store.get("voiceSend") === "1" && !$("#composer").hidden,
-  blocked: () => !!cur?.promptWant || !$("#promptCard").hidden,      // an answer to a question is never sent by itself
+  // An answer to a question is never sent by itself. Behind the terminal the page does not hear of questions, and Codex asks only there.
+  blocked: () => !!cur?.promptWant || !$("#promptCard").hidden || $("#chat").hidden || codexAsks(),
+  visible: () => document.visibilityState === "visible",
   busy: () => $("#send").disabled,
   fire: () => $("#send").click(),
   changed: () => drawVoice(),
@@ -2354,8 +2357,8 @@ document.addEventListener("input", (e) => {                        // before the
 input.addEventListener("keydown", (e) => pauser.keydown(isModifier(e))); input.addEventListener("keyup", () => pauser.keyup());
 input.addEventListener("compositionstart", () => pauser.composing(true)); input.addEventListener("compositionend", () => pauser.composing(false));
 input.addEventListener("blur", () => setTimeout(() => say.pump()));
-const voiceHide = () => { if (cur) cur.voiceAway = true; say.stop(); pauser.cancel(); };
-document.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? voiceHide() : voiceAsk())); addEventListener("pagehide", voiceHide);
+const voiceHide = () => { if (cur) cur.voiceAway = true; say.stop(); pauser.hide(); };
+document.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? voiceHide() : (voiceAsk(), pauser.show()))); addEventListener("pagehide", voiceHide);
 
 // A Codex session that is not open anywhere: `codex resume <id>` in a new tmux session on its machine.
 async function codexResume(ctx, prompt) {

@@ -522,6 +522,17 @@ def dictate(b):
     ok("never while a question waits, neither the box nor the answer field; one that comes ends the countdown", not msgs(Q) and not sent(Q, "/api/keys") and not msgs(Y) and not count(Y) and Y.input_value("#input") == "hello there"); ok("never what may be the page's own voice", not msgs(H) and not talking(H))
     say_(C, "!"); pause(C, 300); C.fill("#input", ""); say_(C, "a new one"); C.wait_for_function("document.querySelector('.vb-count')", timeout=4000); C.evaluate("SP.show('hidden')"); gone = not count(C); ok("the page is hidden during the countdown: ended", gone and not msgs(C))
 
+    # the reviewer's cases: an answer whose question has gone meanwhile; words that arrive behind a hidden page; an input method that starts composing during the countdown
+    AN, TM, HI, CO = (at(extra=SEND) for _ in range(4)); CX = at(extra={**SEND, "tab:codex:w": "chat"}); d_ = CX.st["api"]["/api/sessions"]; c_ = next(c for c in d_["codex"] if not c.get("node")); c_["tmux"] = "cxterm"; term_ = {"kind": "tmux", "name": "cxterm", "attached": 0, "activity": 0, "ask": {"title": "Run it?"}}; d_["tmux"] = [term_]; CX.evaluate("l => location.hash = l", f"#/cx/{c_['id']}"); pause(CX, 4300); quiet(CX)
+    menu(AN, F.ASK_SYN); quiet(AN); TM.click('#tabs .tab[data-tab="term"]'); menu(TM, F.ASK_SYN); HI.evaluate("SP.show('hidden')"); pause(AN, 1200)      # longer than what may still be the page's own voice
+    for pg in (TM, HI, CO, CX, AN): say_(pg, "yes, do it")
+    pause(AN, 500); menu(AN, None); menu(TM, None); term_["ask"] = None; CO.wait_for_function("document.querySelector('.vb-count')", timeout=4000); CO.evaluate("document.querySelector('#input').dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))"); off_ = not count(CO)
+    pause(CO, 7000); there = lambda pg: pg.input_value("#input") == "yes, do it"
+    ok("an answer whose question has gone meanwhile (answered elsewhere) is not sent as a message", not msgs(AN) and not count(AN) and there(AN)); say_(AN, " and more"); ok("…nor where the page does not see questions: behind the terminal, in a Codex conversation", not msgs(TM) and there(TM) and not msgs(CX) and there(CX))
+    ok("words that arrive behind a hidden page: neither counted down nor sent", not msgs(HI) and not count(HI) and there(HI)); HI.evaluate("SP.show('visible')"); t0 = time.time(); HI.wait_for_function("document.querySelector('.vb-count')", timeout=4000); back_ = time.time() - t0; ok(f"…back in front the pause starts anew ({back_:.1f} s)", 2.3 < back_ < 3.6)
+    ok("composing starts during the countdown: put off, nothing unfinished is sent", off_ and not count(CO) and not msgs(CO) and there(CO)); CO.evaluate("document.querySelector('#input').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))"); CO.wait_for_function("!document.querySelector('#input').value", timeout=8000); HI.wait_for_function("!document.querySelector('#input').value", timeout=8000); pause(CO, 200)
+    ok("…and both go out then, once; the answer still does not, with more words either", msgs(CO) == msgs(HI) == ["yes, do it"] and not msgs(AN) and not count(AN) and AN.input_value("#input") == "yes, do it and more")
+
     print("both looks, phone, Chinese"); looks = [(lk, at(390, 844, look_=lk, lang=ln, extra=SEND, ua={"userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", "maxTouchPoints": 5})) for lk, ln in (("classic", "en"), ("soft", "zh"))]; old_ = at(390, 844, on=False)
     for lk, pg in looks:
         pg.evaluate("SP.mode = 'not-allowed'"); tell(pg, msg("Hello.")); calm = bar(pg); say_(pg, "hello"); pause(pg, 2700)
@@ -530,7 +541,7 @@ def dictate(b):
     Z = looks[1][1]; ok(f"Chinese: {bar(Z)!r}", "秒后发送" in bar(Z) and "停顿后发送" in calm and "需要你点一下" in bar(Z) and "口述" in bar(Z) and not any(w in bar(Z) or w in calm for w in ("Send", "Voice", "Read", "Cancel")))
     if os.environ.get("QD_SHOTS"): B = at(look_="soft"); tell(B, msg("One.")); tell(B, msg("Two.")); tell(B, msg("Three.")); end(B); pause(B, 100); B.screenshot(path=f"{os.environ['QD_SHOTS']}/voice-desktop.png")
     ok("off: the page is as it was, no bar and no place kept for it", old_.evaluate("(() => { const b = document.querySelector('#voiceBar'); return b.offsetHeight === 0 && !b.innerHTML })()"))
-    return [*pages.values(), N, D, K, X, T, C, Q, P, R, H, Y, V, old_, *(pg for _, pg in looks)]
+    return [AN, TM, HI, CO, CX, *pages.values(), N, D, K, X, T, C, Q, P, R, H, Y, V, old_, *(pg for _, pg in looks)]
 
 PARTS = {"dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate}
 def main():
