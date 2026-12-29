@@ -11,7 +11,7 @@ export type Shown = {
   token?: string;           // the same for everything one card does about one question: several ticks, the keys of a typed answer
 };
 /** What was last put into the session's terminal through this server, and when. */
-export type Last = { at: number; token: string };
+export type Last = { at: number; token: string; menu?: string };   // `menu`: the menu that write was an answer to, as menuSig() ("" = it was not for a menu)
 
 /** A report or notice that Quarterdeck typed into a coordinator's conversation: nobody has answered anything by it. */
 const fromUs = (e: any) => { const c = e.message?.content, t = typeof c === "string" ? c : Array.isArray(c) ? String(c.find((b: any) => b?.type === "text")?.text || "") : ""; return e.type === "user" && /^\[(?:report from thread |from Quarterdeck\])/.test(unwrap(t)); };
@@ -29,7 +29,11 @@ export const JUST_MS = 4000;
 export function askedElse(shown: Shown, now: { menu: Menu | null; act: number; tail: () => string; last?: Last; time?: number }): "" | "menu" | "moved" {
   if (typeof shown.menu === "string" && menuSig(now.menu && { ...now.menu, input: shown.input === undefined ? now.menu.input : shown.input }) !== shown.menu) return "menu";
   if (typeof shown.act !== "number" || !shown.act) return "";
-  if (now.last && now.last.at > shown.act && (now.time ?? Date.now()) - now.last.at < JUST_MS && now.last.token !== (shown.token || "-")) return "moved";      // another answer or message has just gone in: the record does not show it yet
+  // Another answer or message has just gone in, which the record does not show yet. Not so when this answer is for a menu and the one just
+  // written was for a DIFFERENT menu: then the screen has moved on to this one and the page has seen it — the next question of a dialog with
+  // several questions, answered right after the first. (Refusing that made every such dialog need several clicks, four seconds apart.)
+  const next = !!shown.menu && now.last?.menu !== undefined && now.last.menu !== shown.menu;
+  if (now.last && !next && now.last.at > shown.act && (now.time ?? Date.now()) - now.last.at < JUST_MS && now.last.token !== (shown.token || "-")) return "moved";
   if (!now.act || now.act === shown.act) return "";
   // With a menu, the menu is the question: it is still on the screen, word for word (checked above), and nothing else has just been typed
   // into the session (checked above). The record is no witness here — while a menu waits it still gets lines (the text the agent wrote just

@@ -1088,7 +1088,7 @@ async function elseAsked(key: string, p: Pty, shown: Shown | undefined) {
   if (!why) return null;
   console.log(`[act] ${key}: not sent, it was meant for another question (${why})`); return json({ error: "the question has changed", changed: true }, 409);
 }
-const wrote = (p: Pty, body: any) => { p.last = { at: Date.now(), token: String(body.shown?.token || "") }; };
+const wrote = (p: Pty, body: any) => { p.last = { at: Date.now(), token: String(body.shown?.token || ""), ...(typeof body.shown?.menu === "string" ? { menu: body.shown.menu } : {}) }; };
 async function actKeys(body: any) {
   const key = normKey(String(body.target || ""));
   const p = getPty(key); if (!p) return json({ error: "bad target" }, 400);

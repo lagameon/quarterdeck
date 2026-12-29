@@ -30,6 +30,13 @@ describe("the rule", () => {
     expect(spokenSince(typed("<pasted_content id=\"a\">\n[report from thread x (claude)] It has stopped.\n</pasted_content id=\"a\">"), 1000)).toBe(false); expect(spokenSince(typed("see [report from thread x"), 1000)).toBe(true);
     expect(spokenSince(line("user", 4000, { isMeta: true }) + "\n" + line("assistant", 4000, { isSidechain: true }) + "\nnot json", 1000)).toBe(false);
   });
+  test("the next question of a dialog, answered right after the first, is not 'something else has just gone in'", () => {
+    const first = menuSig(menu("Yes", "No"));                                                                                  // what the write a second ago was an answer to
+    expect(askedElse(shown, now({ last: { at: 1500, token: "t0", menu: first } }))).toBe("");                               // the screen shows this menu now, and the page has seen it
+    expect(askedElse(shown, now({ last: { at: 1500, token: "t0", menu: shown.menu } }))).toBe("moved");                     // the SAME menu was just answered by someone else: do not answer it twice
+    expect(askedElse(shown, now({ last: { at: 1500, token: "t0", menu: "" } }))).toBe("");                                  // a message went in, then this menu came up
+    expect(askedElse({ menu: "", act: 1000, token: "t1" }, now({ menu: null, last: { at: 1500, token: "t0", menu: first } }))).toBe("moved");   // in words there is no screen to go by: still refused
+  });
   test("something else has just gone in, which the record does not show yet; the next key of the same answer is not something else", () => {
     expect(askedElse(shown, now({ last: { at: 1500, token: "t2" } }))).toBe("moved"); expect(askedElse({ ...shown, token: undefined }, now({ last: { at: 1500, token: "" } }))).toBe("moved");
     expect(askedElse(shown, now({ last: { at: 1500, token: "t1" } }))).toBe(""); expect(askedElse(shown, now({ last: { at: 900, token: "t2" } }))).toBe("");
