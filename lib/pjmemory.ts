@@ -7,11 +7,14 @@
 export type Entry = { n: number; text: string; by: string; who?: string; at: number; pinned?: true };   // by: the thread's name, "" = the coordinator, only to be shown · who: the thread itself (Author.id) · at: written or replaced, 0 = not known
 /** The thread that speaks; null = the coordinator. A name can be given again when a project is created anew, the id is this one thread's. */
 export type Author = { name: string; id: string } | null;
-export type Memory = { top: number; rev: number; list: Entry[] };                           // top: the last number given out, none is used twice · rev: goes up with every change
+export type Memory = { top: number; rev: number; list: Entry[];                             // top: the last number given out, none is used twice · rev: goes up with every change
+  tidied?: number; told?: number };                                                          // top when the coordinator last tidied (absent = never) · when it was last reminded to
 
 export const ENTRY_MAX = 2000, ENTRIES_MAX = 300;
 /** Characters of entries in a starting text. Pinned ones are always there, so they may take half of it at most. */
 export const START_MAX = 12_000, PINNED_MAX = START_MAX / 2;
+/** The coordinator is reminded to tidy after so many new entries, or when not all fit into a starting text; once in this time at most. */
+export const TIDY_AFTER = 10, TIDY_EVERY = 24 * 3600_000;
 /** What a thread may do with the memory. Pinning is the coordinator's. */
 export const THREAD_COMMANDS = ["note", "notes", "replace", "forget"], MEMORY_COMMANDS = [...THREAD_COMMANDS, "pin", "unpin"];
 
@@ -30,8 +33,12 @@ const line = (e: Entry) => `- #${e.n} (${e.by ? `thread ${e.by}` : "coordinator"
 const size = (l: Entry[]) => l.reduce((s, e) => s + line(e).length + 1, 0);
 
 export type Done = { text: string; changed: boolean; added?: number };
-/** One command. `argv` as it was typed: an entry may contain what elsewhere is a flag. */
-export function memoryCommand(m: Memory, who: Author, argv: string[], now = Date.now()): Done {
+/** One command. `argv` as it was typed: an entry may contain what elsewhere is a flag. When the coordinator replaces, forgets or pins an entry it
+ *  has been through the memory (`tidied`); the user, who may do what it may (`user`), and a thread that corrects its own have not. */
+export function memoryCommand(m: Memory, who: Author, argv: string[], now = Date.now(), user = false): Done {
+  const r = carryOut(m, who, argv, now); if (r.changed && !who && !user && ["replace", "forget", "pin"].includes(argv[0])) m.tidied = m.top; return r;
+}
+function carryOut(m: Memory, who: Author, argv: string[], now: number): Done {
   const [cmd = "", ...rest] = argv, no = (text: string): Done => ({ text, changed: false });
   if (cmd === "notes") return no(m.list.length ? newestFirst(m.list).map(line).join("\n") : "(the project memory is empty)");
   const writes = cmd === "note" || cmd === "replace", usage = no(writes ? `NOT saved. usage: ${cmd === "note" ? "note" : "replace <number>"} 'text'` : `Nothing was changed. usage: ${cmd} <number> — see: notes`);
@@ -61,17 +68,33 @@ export function memoryCommand(m: Memory, who: Author, argv: string[], now = Date
   return usage;
 }
 
+/** What a starting text holds of it, and how many entries do not fit. */
+function fitting(m: Memory): { shown: Entry[]; left: number } {
+  const l = newestFirst(m.list), shown = l.filter((e) => e.pinned), rest = l.filter((e) => !e.pinned); let room = START_MAX - size(shown), i = 0;
+  for (; i < rest.length && size([rest[i]]) <= room; i++) room -= size([rest[i]]);
+  return { shown: [...shown, ...rest.slice(0, i)], left: rest.length - i };
+}
+const leftOut = new WeakMap<Memory, { rev: number; left: number }>();
+/** Does it want tidying? `fresh`: entries added since the coordinator last did (those that are gone again do not count), `left`: entries left out of starting texts. null = no. Asked with every listing, so `left` is worked out once per change. */
+export function untidy(m: Memory): { fresh: number; left: number } | null {
+  const fresh = m.list.filter((e) => e.n > (m.tidied || 0)).length; let c = leftOut.get(m); if (c?.rev !== m.rev) leftOut.set(m, (c = { rev: m.rev, left: fitting(m).left })); const { left } = c; return fresh >= TIDY_AFTER || left ? { fresh, left } : null;
+}
+/** The line that goes with a report or notice to the coordinator when it is time, else "". It has to be enough for one that has never heard of these commands. `qd`: its command. */
+export function tidyLine(m: Memory, qd: string, now = Date.now()): string {
+  const u = untidy(m), all = m.list.length; if (!u || now - (m.told || 0) < TIDY_EVERY) return "";
+  return `[from Quarterdeck] The project memory, which every new thread is given when it starts, wants tidying: it has ${all} ${all === 1 ? "entry" : "entries"}, ${u.fresh} of them new since ${m.tidied === undefined ? "the project began (no tidying is on record)" : "you last tidied it"}; ${u.left ? `${u.left} ${u.left === 1 ? "does" : "do"} not fit into the starting text of a new thread any more and ${u.left === 1 ? "is" : "are"} left out there` : "all of them still fit into the starting text of a new thread"}. Do it when what you are at allows, with Bash, exactly as written:  ${qd} notes  shows all entries with their numbers;  ${qd} replace <number> 'text'  corrects one;  ${qd} forget <number>  removes one;  ${qd} pin <number>  makes sure every new thread is given it. ${TIDY_HOW}`;
+}
 /** The memory as a new thread is given it: the pinned entries and the newest, each in full, and a line about those that did not fit. `qd`: the thread's command, "" = it has none. */
 export function memoryStart(m: Memory, qd: string): string {
-  const l = newestFirst(m.list), shown = l.filter((e) => e.pinned), rest = l.filter((e) => !e.pinned); let left = START_MAX - size(shown), i = 0;
-  for (; i < rest.length && size([rest[i]]) <= left; i++) left -= size([rest[i]]);
-  shown.push(...rest.slice(0, i)); const more = rest.length - i;
+  const l = m.list, { shown, left: more } = fitting(m);
   if (!l.length) return "Project memory: empty so far.";
   return `Project memory — what the coordinator and earlier threads left for you (${l.length} ${l.length === 1 ? "entry" : "entries"}, ${shown.some((e) => e.pinned) ? "pinned ones first, then " : ""}newest first). Read it before you begin; it can be out of date, so check what your work depends on:
 ${shown.map(line).join("\n")}${more ? `\n[${more} older ${more === 1 ? "entry is" : "entries are"} not shown here. ${qd ? `To read all of them, run:  ${qd} notes` : "The coordinator can read them to you."}]` : ""}`;
 }
 
 const WHAT = "what a later thread needs to know and cannot see at a glance: a decision and its reason, a trap, where something is, how to verify";
+/** How the coordinator keeps the memory: in its instructions, and in the line that reminds it. */
+export const TIDY_HOW = `Merge entries that say the same (replace one, forget the other), forget what no longer holds, pin the few that every thread must read. Never change what an entry means unless you know it is so, and never remove what the user decided on a thread's word alone.`;
 /** How a thread writes into the memory: part of its starting text. */
 export const memoryHow = (qd: string) => (qd ? `To leave something in the project memory (run it exactly as written, the text in single quotes):
 

@@ -6,7 +6,7 @@
 // This file holds what can be tested without a server: the record shapes, the texts given to the coordinator and
 // to threads, argument parsing for `qd`, thread states, and the round-trip limiter.
 
-import { memoryHow, memoryOf, memoryReminder, memoryStart, type Memory } from "./pjmemory";
+import { TIDY_HOW, memoryHow, memoryOf, memoryReminder, memoryStart, type Memory } from "./pjmemory";
 import { OPENING, cutMiddle } from "./reports";
 
 export type Root = { node: string; cwd: string };                          // node "" = the hub itself
@@ -102,6 +102,7 @@ export function coordinatorPrompt(p: Project, qd: string, label: (node: string) 
 ${many ? `The project is on these machines: ${machineList(p, label)}. A thread runs on one of them; choose with --on (default: ${label(p.roots[0].node)}).\n\n` : ""}Rules:
 - A new, separate piece of work gets a new thread, named after the task. Work that belongs to what an existing thread is doing — a follow-up, a correction, the next step of the same thing — goes to that thread with "send"; look at "threads" first.
 - A thread is for a task, not for ever. When its task is finished and nothing waits to be merged, mark it with "done". Do not keep giving unrelated work to an old thread because it is there: its conversation only grows, and a fresh thread with a well-written task does better. Threads write what a later one needs to know into the project memory, and each new one reads it at its start; "reports" shows how many entries a thread has added. Add what only you know with "note" — decisions and their reason, traps, where things are, how to verify; not status — and correct or remove what is wrong.
+- The project memory is yours to keep true: nothing else tidies it. ${TIDY_HOW}
 - Before you call work that matters ready to merge — anything a wrong result would be costly for — have it looked at with "review": a thread's own word that its tests pass is not evidence. Pass the reviewer's findings to the thread with "send"; tell the user the verdict.
 - At most ${p.maxThreads} threads at a time; finished ones do not count. Threads cannot start threads.
 - Write each task so that it can be understood without this conversation.
@@ -139,6 +140,7 @@ From now on:
 - When a thread stops, a message beginning with "[report from thread …]" arrives here by itself with its last words. ${HOW_REPORTS_ARRIVE} Do not poll for it.
 - Give a follow-up to the thread it belongs to with "send"; a new, separate piece of work gets a new thread, named after the task. Write tasks so they can be understood without this conversation.
 - A thread is for a task, not for ever: when its task is finished and nothing waits to be merged, mark it with "done" (finished threads do not count towards the limit). Do not keep giving unrelated work to an old thread because it is there — its conversation only grows. Threads write what a later one needs to know into the project memory, and each new one reads it at its start; "reports" shows how many entries a thread has added. Add what only you know with "note" — decisions and their reason, traps, where things are, how to verify; not status — and correct or remove what is wrong.
+- The project memory is yours to keep true: nothing else tidies it. ${TIDY_HOW}
 - A thread that works on a branch of its own has its work merged by the user with a button in Quarterdeck, not by you.
 - Before you call work that matters ready to merge, have it looked at with "review": a thread's own word that its tests pass is not evidence. Pass the reviewer's findings to the thread with "send"; tell the user the verdict.
 - When a thread asks a question: answer it yourself with "send" if the way forward is obvious or ordinary good practice, and mention it in your next summary. If it is a real decision — it changes what the user asked for, deletes or overwrites something, costs something, or is a matter of taste the user would care about — do not answer: tell the user here, in a paragraph that begins with "NEEDS YOU:".

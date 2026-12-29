@@ -2,10 +2,10 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ENTRIES_MAX, ENTRY_MAX, PINNED_MAX, START_MAX, memoryCommand, memoryOf, memoryStart, type Memory } from "../lib/pjmemory";
+import { ENTRIES_MAX, ENTRY_MAX, PINNED_MAX, START_MAX, TIDY_EVERY, memoryCommand, memoryOf, memoryStart, tidyLine, untidy, type Memory } from "../lib/pjmemory";
 import { boxReady, parseAsk, putAnswer, takeAsks } from "../lib/qdbox";
 import { replaceFile } from "../lib/replacefile";
-import { threadBrief, type Project } from "../lib/projects";
+import { adoptPrompt, coordinatorPrompt, threadBrief, type Project } from "../lib/projects";
 
 const empty = (): Memory => ({ top: 0, rev: 0, list: [] }), DAY = 86_400_000, T0 = Date.parse("2026-12-01T12:00:00");
 const say = (m: Memory, who: string, ...a: string[]) => memoryCommand(m, who ? { name: who, id: `id-${who}` } : null, a, T0 + m.rev * DAY), texts = (m: Memory) => m.list.map((e) => e.text);
@@ -49,6 +49,26 @@ test("a thread is given the memory before its task, told how to write before it 
   const none = threadBrief(p, "new", "Count."); expect(none).toContain("under the heading PROJECT MEMORY"); expect(none).not.toContain(" note 'text'");       // a machine with an older Quarterdeck: no command that would not work
 });
 
+const filled = (n: number, len = 0) => { const m = empty(); for (let i = 1; i <= n; i++) say(m, "t", "note", `entry ${i}` + "x".repeat(len)); return m; };
+test("the memory wants tidying after ten new entries, until the coordinator replaces, forgets or pins one", () => {
+  expect(untidy(filled(9))).toBeNull(); expect(untidy(filled(10))).toEqual({ fresh: 10, left: 0 });
+  for (const c of [["replace", "1", "better"], ["forget", "1"], ["pin", "1"]]) { const m = filled(12); expect(say(m, "", ...c).changed).toBe(true); expect(untidy(m)).toBeNull(); for (let i = 0; i < 9; i++) say(m, "", "note", `later ${i}`); expect(untidy(m)).toBeNull(); say(m, "t", "note", "the tenth"); expect(untidy(m)).toEqual({ fresh: 10, left: 0 }); }
+  const m = filled(13); say(m, "", "notes"); say(m, "", "note", "more"); say(m, "", "forget", "99"); say(m, "", "pin", "all"); say(m, "", "unpin", "3"); say(m, "t", "replace", "1", "by the thread"); say(m, "t", "forget", "2"); expect(memoryCommand(m, null, ["forget", "3"], T0, true).changed).toBe(true);       // looking, adding, what was refused, a thread's own, the user's
+  expect(m.tidied).toBeUndefined(); expect(untidy(m)).toEqual({ fresh: 12, left: 0 });                         // of 14 two are gone again
+});
+test("it wants tidying, too, when entries are left out of a starting text, however few are new", () => {
+  const m = filled(7, 1900); expect(memoryStart(m, "QD")).toContain("[1 older entry is not shown here."); expect(untidy(m)).toEqual({ fresh: 7, left: 1 }); say(m, "", "pin", "1"); expect(untidy(m)).toEqual({ fresh: 0, left: 1 }); expect(tidyLine(m, "QD", T0)).toContain("0 of them new since you last tidied it; 1 does not fit into the starting text of a new thread any more");
+  say(m, "", "forget", "2"); expect(untidy(m)).toBeNull(); expect(tidyLine(m, "QD", T0)).toBe("");
+});
+test("the reminder is one line with the numbers and every command in full, once in 24 hours", () => {
+  const m = filled(11), s = tidyLine(m, "QD -p ab", T0); expect(s).toStartWith("[from Quarterdeck] "); expect(s).not.toContain("\n"); expect(s).toContain("it has 11 entries, 11 of them new since the project began"); expect(s).toContain("all of them still fit"); expect(s).toContain("with Bash");
+  for (const c of ["notes", "replace <number> 'text'", "forget <number>", "pin <number>"]) expect(s).toContain(`  QD -p ab ${c}  `); expect(s).toContain("never remove what the user decided on a thread's word alone");
+  expect(tidyLine(filled(9), "QD", T0)).toBe(""); m.told = T0; expect(tidyLine(m, "QD", T0 + TIDY_EVERY - 1)).toBe(""); expect(tidyLine(m, "QD", T0 + TIDY_EVERY)).not.toBe(""); expect(TIDY_EVERY).toBe(DAY);
+});
+test("both kinds of coordinator are told that the memory is theirs to keep true, and how", () => {
+  const p = { id: "ab", name: "P", instructions: "", roots: [{ node: "", cwd: "/p" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: [], memory: empty(), created: 0 } as Project;
+  for (const f of [coordinatorPrompt, adoptPrompt]) { const s = f(p, "QD", () => "here"); for (const x of ["The project memory is yours to keep true", "(replace one, forget the other)", "forget what no longer holds", "pin the few that every thread must read", "Never change what an entry means unless you know it is so", "never remove what the user decided on a thread's word alone"]) expect(s).toContain(x); }
+});
 test("a file is replaced as a whole; one that is in the way is neither written to nor removed", () => {
   const f = join(B, "record"), way = join(B, "in-the-way"); writeFileSync(f, "old"); writeFileSync(way, "somebody's"); expect(() => replaceFile(f, "new", way)).toThrow(); expect([f, way].map((x) => readFileSync(x, "utf8"))).toEqual(["old", "somebody's"]);
   replaceFile(f, "new"); expect(readFileSync(f, "utf8")).toBe("new"); mkdirSync(join(B, "folder")); expect(() => replaceFile(join(B, "folder"), "x", join(B, "own"))).toThrow(); expect(existsSync(join(B, "own"))).toBe(false);

@@ -18,7 +18,7 @@ import { activity } from "./public/home.js";
 import { addHours, dayHours, hasHours } from "./lib/hours";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
-import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, type Memory } from "./lib/pjmemory";
+import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, tidyLine, untidy, type Memory } from "./lib/pjmemory";
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
 import { replaceFile } from "./lib/replacefile";
 import { isSelfCheck } from "./lib/selfname";
@@ -1770,7 +1770,7 @@ function pjView() {
   const snap = pjSnapshot();
   return pj.projects.map((p) => {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
-    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, checkMinutes: p.checkMinutes ?? CHECK_MINUTES_DEFAULT, paused: p.paused || "", notes: memoryOf(p).list.length, notesRev: memoryOf(p).rev, reportLimit: reportLimitOf(p), unwritten: p.threads.flatMap((t) => (pjUnwritten.has(`${p.id}/${t.name}`) ? [{ thread: t.name, why: pjUnwritten.get(`${p.id}/${t.name}`)! }] : [])), undelivered: ledger.list(p.id).filter((r) => r.delivery.state === "failed").length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
+    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, checkMinutes: p.checkMinutes ?? CHECK_MINUTES_DEFAULT, paused: p.paused || "", notes: memoryOf(p).list.length, notesRev: memoryOf(p).rev, notesNew: untidy(memoryOf(p))?.fresh, reportLimit: reportLimitOf(p), unwritten: p.threads.flatMap((t) => (pjUnwritten.has(`${p.id}/${t.name}`) ? [{ thread: t.name, why: pjUnwritten.get(`${p.id}/${t.name}`)! }] : [])), undelivered: ledger.list(p.id).filter((r) => r.delivery.state === "failed").length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap); const mine = pjLandCache.get(`${p.id}/${t.name}`)?.info;
         // files this thread's unmerged work shares with another thread's unmerged work: merging both will need care
@@ -1951,6 +1951,9 @@ async function coordSend(p: Project, cj: Job, text: string, preferTyped: boolean
 /** Short notices (merged, still working): in memory, sent when the coordinator is clear, before the reports that wait. */
 const pjNotices = new Map<string, { text: string; tries: number; blind?: number }[]>();
 const tellCoordinator = (p: Project, text: string) => { pjNotices.set(p.id, [...(pjNotices.get(p.id) || []), { text, tries: 0 }]); };
+/** The reminder to tidy the project memory: a last line of what is sent anyway, never a message of its own. "" = not due, or on its way with a report that has not been seen yet. */
+const tidyWith = (p: Project, r?: Report) => { const s = ledger.open(p.id).some((x) => x !== r && x.delivery.tidy) ? "" : tidyLine(memoryOf(p), qdPrefix(p.id)); return s && `\n\n${s}`; };
+const tidyTold = (p: Project) => { memoryOf(p).told = Date.now(); try { pjSave(); } catch (e: any) { console.warn(`[project] ${p.name}: ${e?.message || e}`); } };
 /** Is this report in the coordinator's own transcript, from where it ended when the report was sent? */
 function reportSeen(cj: Job, r: Report): "read" | "queued" | "" {
   const f = findSessionFile(cj.sessionId); if (!f) return ""; let out: "queued" | "" = "";
@@ -1963,7 +1966,7 @@ async function pjDeliver(p: Project) {
   if (pjDelivering.has(p.id) || p.paused || !p.coordinator || !(notices.length || ledger.open(p.id).length)) return;
   const cj = listJobs().find((j) => j.id === p.coordinator!.id); if (!cj || cj.fresh) return; pjDelivering.add(p.id);
   try {
-    while (notices.length) { const n = notices[0]; const s = await coordSend(p, cj, n.text, n.tries > 0);
+    while (notices.length) { const n = notices[0], tidy = tidyWith(p); const s = await coordSend(p, cj, n.text + tidy, n.tries > 0); if (tidy && s.via) tidyTold(p);
       if (s.held) { if (s.refused) n.tries++; if (s.why === UNREADABLE) { n.blind ||= Date.now(); if (Date.now() - n.blind >= paced(BLIND_MS)) { notices.shift(); console.warn(`[project] ${p.name}: a notice was NOT delivered: ${s.why}`); continue; } } else delete n.blind; return; } if (s.via && !(s.via === "typed" && s.why === "it stayed in the input box")) { notices.shift(); console.log(`[project] ${p.name}: told the coordinator: ${n.text.slice(0, 80)}`); } else if (++n.tries >= 3) notices.shift(); else return; }
     const r = ledger.open(p.id)[0]; if (!r) return; const d = r.delivery;
     const seen = d.state === "sent" ? reportSeen(cj, r) : "", typed = d.typed || d.tries > 0 || Date.now() <= courier.offUntil, why = seen === "read" ? "" : inTheWay(await coordScreen(cj), typed);
@@ -1971,7 +1974,7 @@ async function pjDeliver(p: Project) {
     const step = deliveryStep(d, { now: Date.now(), seen, clear: !why, busy: cj.phase === "working" });
     if (step === "wait") { if (d.state === "waiting" && why && d.why !== why) { ledger.mark(r, { ...d, why }); console.log(`[project] ${p.name}: report #${r.n} held: ${why}`); } return; }
     if (step === "delivered") {
-      ledger.mark(r, { state: "delivered", tries: d.tries, sentAt: d.sentAt, at: Date.now(), via: d.via, to: d.to, ...(d.why ? { why: d.why } : {}) }); console.log(`[project] ${p.name}: report #${r.n} of ${r.thread} delivered (${d.via})`);
+      ledger.mark(r, { state: "delivered", tries: d.tries, sentAt: d.sentAt, at: Date.now(), via: d.via, to: d.to, ...(d.why ? { why: d.why } : {}) }); console.log(`[project] ${p.name}: report #${r.n} of ${r.thread} delivered (${d.via})`); if (d.tidy) tidyTold(p);
       if (!limiterOf(p).hit()) pjSpinning(p);
       const t = p.threads.find((x) => x.name === r.thread);
       // A reviewer has one thing to say: once its verdict has arrived, it is out of the way — unless it asks the user to decide something (a finished thread is not in the list), and if that is still the last thing it did. An old report
@@ -1990,8 +1993,9 @@ async function pjDeliver(p: Project) {
     // "sent" is written down first: after a crash in between it is looked for before it is sent again
     const f = findSessionFile(cj.sessionId); let from = 0; try { from = f ? statSync(f).size : 0; } catch {}
     const before = { ...d }, again = d.tries > 0 && d.to === cj.id && d.first; if (again) from = d.from || 0;       // an earlier try may still arrive
-    { const { why: _, ...was } = d; ledger.mark(r, { ...was, state: "sent", tries: d.tries + 1, sentAt: Date.now(), to: cj.id, from, first: again || Date.now() }); }
-    let s: Awaited<ReturnType<typeof coordSend>>; try { s = await coordSend(p, cj, reportText(r, reportLimitOf(p), qdPrefix(p.id)), typed); } catch (e: any) { s = { why: e?.message || String(e) }; }
+    const tidy = tidyWith(p, r);
+    { const { why: _, ...was } = d; ledger.mark(r, { ...was, ...(tidy ? { tidy: true as const } : {}), state: "sent", tries: d.tries + 1, sentAt: Date.now(), to: cj.id, from, first: again || Date.now() }); }
+    let s: Awaited<ReturnType<typeof coordSend>>; try { s = await coordSend(p, cj, reportText(r, reportLimitOf(p), qdPrefix(p.id)) + tidy, typed); } catch (e: any) { s = { why: e?.message || String(e) }; }
     ledger.mark(r, s.held ? { ...before, why: s.why, ...(s.refused ? { typed: true } : {}) } : { ...r.delivery, via: s.via, sentAt: Date.now(), ...(s.why ? { why: s.why } : {}) });
   } finally { pjDelivering.delete(p.id); }
 }
@@ -2012,9 +2016,9 @@ function qdOfThread(p: Project, t: Thread): string {
 }
 const pjStarting = new Map<string, Thread>();                  // "<project>/<name>": being started, so that it can write before its start is confirmed
 /** Change the memory and save it. All in one go, nothing is awaited: two that write at the same moment come one after the other. `t`: the thread that
- *  speaks, null = the coordinator or the user. `heard`: the key of a request from another machine, saved in the same moment as what it did. */
-function pjMemory(p: Project, t: Thread | null, argv: string[], heard = ""): string {
-  const before = structuredClone(memoryOf(p)), noted = t?.noted, r = memoryCommand(p.memory!, t && { name: t.name, id: t.key! }, argv); if (!r.changed) return r.text;
+ *  speaks, null = the coordinator or, with `user`, the user. `heard`: the key of a request from another machine, saved in the same moment as what it did. */
+function pjMemory(p: Project, t: Thread | null, argv: string[], heard = "", user = false): string {
+  const before = structuredClone(memoryOf(p)), noted = t?.noted, r = memoryCommand(p.memory!, t && { name: t.name, id: t.key! }, argv, Date.now(), user); if (!r.changed) return r.text;
   if (t && r.added) t.noted = [...(t.noted || []), r.added]; if (heard) (pj.heard ||= {})[heard] = r.text;
   try { pjSave(); } catch (e: any) { p.memory = before; if (t) t.noted = noted; if (heard) delete pj.heard![heard]; console.warn(`[project] ${p.name}: the project memory could not be saved: ${e?.message || e}`); return `NOT saved: the project memory could not be written to disk (${e?.message || e}). Nothing was changed.`; }
   console.log(`[project] ${p.name}: memory: ${t?.name || "coordinator"}: ${argv[0]} #${r.added ?? argv[1]}`); return r.text;
@@ -2251,7 +2255,7 @@ async function pjDo(b: any) {
   }
   if (b.op === "forget") {                                    // an entry of the project memory, sent as it was shown: only that is removed
     const e = memoryOf(p).list.find((x) => x.n === Number(b.n)); if (!e || e.at !== b.at || e.text !== b.text || e.by !== b.by || !!e.pinned !== b.pinned) return json({ error: tr("This has changed since it was shown — look again") }, 409);
-    const out = pjMemory(p, null, ["forget", String(e.n)]); return out.startsWith("removed") ? json({ ok: true }) : json({ error: out }, 500);
+    const out = pjMemory(p, null, ["forget", String(e.n)], "", true); return out.startsWith("removed") ? json({ ok: true }) : json({ error: out }, 500);
   }
   if (b.op === "pause") { p.paused = "paused by you"; pjSave(); return json({ ok: true }); }
   if (b.op === "resume") {

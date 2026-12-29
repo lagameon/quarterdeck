@@ -34,7 +34,7 @@ const qd = async (p: string, ...a: string[]) => { const x = Bun.spawn([process.e
 const g = (dir: string, ...a: string[]) => { const p = Bun.spawnSync(["git", "-C", dir, ...a], { env, stdout: "pipe", stderr: "pipe" }); if (p.exitCode) throw new Error(p.stderr.toString()); return p.stdout.toString().trim(); };
 
 // project id → its coordinator and its thread
-const ids = { a1: ["aaaa0001", "bbbb0001"], a2: ["aaaa0002", "bbbb0002"], a3: ["aaaa0003", "bbbb0003"], a4: ["aaaa0004", "bbbb0004"], a5: ["aaaa0005", "bbbb0005"], a6: ["aaaa0006", "bbbb0006"], a7: ["aaaa0007", "bbbb0007"], a8: ["aaaa0008", "bbbb0008"], a9: ["aaaa0009", "bbbb0009"], b1: ["aaaa0010", "bbbb0010"], b2: ["aaaa0012", "bbbb0012"], d1: ["aaaa0013", "bbbb0013"], d2: ["aaaa0014", "bbbb0014"], d3: ["aaaa0015", "bbbb0015"], c2: ["aaaa0016", "bbbb0016"], d4: ["aaaa0017", "bbbb0017"], e1: ["aaaa0018", "bbbb0018"], e2: ["aaaa0019", "bbbb0019"], e3: ["aaaa0020", "bbbb0020"], f1: ["aaaa0021", "bbbb0021"] } as const;
+const ids = { a1: ["aaaa0001", "bbbb0001"], a2: ["aaaa0002", "bbbb0002"], a3: ["aaaa0003", "bbbb0003"], a4: ["aaaa0004", "bbbb0004"], a5: ["aaaa0005", "bbbb0005"], a6: ["aaaa0006", "bbbb0006"], a7: ["aaaa0007", "bbbb0007"], a8: ["aaaa0008", "bbbb0008"], a9: ["aaaa0009", "bbbb0009"], b1: ["aaaa0010", "bbbb0010"], b2: ["aaaa0012", "bbbb0012"], d1: ["aaaa0013", "bbbb0013"], d2: ["aaaa0014", "bbbb0014"], d3: ["aaaa0015", "bbbb0015"], c2: ["aaaa0016", "bbbb0016"], d4: ["aaaa0017", "bbbb0017"], e1: ["aaaa0018", "bbbb0018"], e2: ["aaaa0019", "bbbb0019"], e3: ["aaaa0020", "bbbb0020"], f1: ["aaaa0021", "bbbb0021"], g1: ["aaaa0022", "bbbb0022"], g2: ["aaaa0023", "bbbb0023"], g3: ["aaaa0024", "bbbb0024"], g4: ["aaaa0025", "bbbb0025"] } as const;
 const boot = async () => {
   const out = Bun.file(log); server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { ...env, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_BOX: join(T, "box") }, stdout: out, stderr: out });
   if (!(await until(() => fetch(url("/api/hello")).then((r) => r.ok, () => false), 15_000))) throw new Error("the test server did not start:\n" + read(log));
@@ -88,6 +88,9 @@ if (a[0] === "attach") { const id = a[1]; process.stdin.setRawMode(true); let bu
   const rows: any[] = Object.entries(ids).map(([id, x]) => one(id, x)); const row = (id: string) => rows.find((r) => r.id === id);
   delete row("a8").threads[0].said; row("a8").threads[0].state = "idle"; row("b2").threads[0].name = "review-y"; row("b2").threads.push({ name: "review-z", agent: "claude", node: "", at: 1, id: "cccc0003", state: "working", said: "" }, { name: "z", agent: "claude", node: "", at: 1, id: "cccc0004", state: "idle" }); for (const x of ["cccc0003", "cccc0004"]) { state(x); put(talk(x), ""); asked(x, "do it"); } said("cccc0004", "did it"); row("b2").threads.push({ name: "far", agent: "claude", node: "n1", at: 1, id: "cccc0001", state: "idle", said: "" }); row("a9").threads.push(...REVIEWERS.map((r) => ({ name: r.name, agent: "codex", node: "", at: 1, tmux: r.tmux, codexId: r.id, state: "idle" })));
   Object.assign(row("d4"), { maxThreads: 1, threads: [{ name: "far", agent: "claude", node: "n1", at: 1, id: "cccc0002", state: "idle", said: "" }] }); Object.assign(row("c2"), { roots: [{ node: "", cwd: R2 }], maxThreads: 4 });
+  // g1 to g4: a project memory that wants tidying (g3: one entry short of it); in g2, and in g4 as soon as it is allowed to, a thread that has been at work for long
+  for (const [id, n] of [["g1", 10], ["g2", 10], ["g3", 9], ["g4", 10]] as const) row(id).memory = { top: n, rev: n, list: Array.from({ length: n }, (_, i) => ({ n: i + 1, text: `entry ${i + 1}`, by: "", at: 1 })) };
+  screen(ids.g2[0], MENU); state(ids.g2[1], { state: "working", tempo: "active" }); row("g2").threads[0].since = 1; state("cccc0005", { state: "working", tempo: "active" }); put(talk("cccc0005"), ""); asked("cccc0005", "do it"); row("g4").checkMinutes = 0; row("g4").threads.push({ name: "slow", agent: "claude", node: "", at: 1, id: "cccc0005", state: "working", since: 1, said: "" });
   put(join(conf, "reports", "d1"), "a file where the folder should be");
   reports("d2", 1, { text: "for a box nobody can read", delivery: { state: "waiting", tries: 0, typed: true, blind: 1 } });
   rows.push({ ...one("c1", ["aaaa0011", ""]), roots: [{ node: "", cwd: R1 }], threads: [{ name: "x", agent: "codex", node: "", at: 1, tmux: "cx-cd34", codexId: CX1, state: "working", said: "" }] });
@@ -231,7 +234,34 @@ portTest.concurrent("a question that comes up while a report is being typed hold
   expect(typed(c)).not.toContain("\r"); expect(typed(c).split("finished E3").length).toBe(2); expect(record("e3", 1).delivery).toMatchObject({ state: "sent", tries: 1, why: "it stayed in the input box" });
   asked(c, typed(c).replace(/\x1b\[20[01]~/g, "")); expect(await until(() => record("e3", 1).delivery.state === "delivered")).toBe(true);     // the user sends off what stands in the box
 }, 60_000);
-// last, by itself: it restarts the server
+const TIDY = "The project memory, which every new thread is given", memory = (id: string) => JSON.parse(read(join(conf, "projects.json"))).projects.find((p: any) => p.id === id).memory;
+const notices = (id: string) => read(talk(id)).split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((d) => d.type === "user" && /^\S*\[from Quarterdeck\]|\n\[from Quarterdeck\] Thread/.test(d.message.content)).map((d) => String(d.message.content));
+portTest.concurrent("the reminder to tidy the memory is the last line of a report, not typed or sent while a question is open, and not repeated with the next one", async () => {
+  const [c, t] = ids.g1; screen(c, MENU); said(t, "finished G1"); expect(await until(() => record("g1", 1)?.delivery.why === "a menu is open at the coordinator")).toBe(true); await nap(4000); expect([heard(c).length, couriers(c), typed(c), memory("g1").told, record("g1", 1).delivery.tidy]).toEqual([0, 0, "", undefined, undefined]);
+  screen(c, CLEAR); expect(await until(() => memory("g1").told)).toBe(true); expect(heard(c).length).toBe(1); expect(heard(c)[0]).toMatch(/\(report #1, project g1\)\nfinished G1\n\n\[from Quarterdeck\] The project memory, .* it has 10 entries, 10 of them new since the project began .*scripts\/qd" --port \d+ -p g1 notes  shows/); expect(record("g1", 1).text).toBe("finished G1");
+  asked(t, "more"); said(t, "again G1"); expect(await until(() => record("g1", 2)?.delivery.state === "delivered")).toBe(true); expect(heard(c)[1]).toContain("again G1"); expect(heard(c)[1]).not.toContain(TIDY);
+}, 60_000);
+portTest.concurrent("…or of a notice, which waits while a question is open, and then not of the report after it", async () => {
+  const [c, t] = ids.g2; await nap(16_000); expect(memory("g2").tidied).toBeUndefined(); expect(read(log)).not.toContain("g2: told the coordinator"); expect([notices(c).length, couriers(c), typed(c), memory("g2").told]).toEqual([0, 0, "", undefined]); screen(c, CLEAR);
+  expect(await until(() => read(log).includes("g2: told the coordinator"))).toBe(true); expect(memory("g2").told).toBeGreaterThan(1);      // on disk by the time it counts as sent
+  expect(notices(c).length).toBe(1); expect(notices(c)[0]).toContain("Thread x has been working for"); expect(notices(c)[0].split(TIDY).length).toBe(2);
+  state(t); said(t, "finished G2"); expect(await until(() => heard(c).length === 1)).toBe(true); expect(heard(c)[0]).not.toContain(TIDY);
+}, 60_000);
+portTest.concurrent("no reminder below ten new entries; it never comes by itself; the page has the number until the coordinator tidies, not when the user deletes one", async () => {
+  const [c, t] = ids.g3, shown = async () => (await project("g3")).notesNew; expect(await shown()).toBeUndefined(); said(t, "finished G3"); expect(await until(() => record("g3", 1)?.delivery.state === "delivered")).toBe(true); expect(heard(c)[0]).not.toContain(TIDY); expect(memory("g3").told).toBeUndefined();
+  await qd("g3", "--as", "x.kx", "note", "the tenth"); expect(await shown()).toBe(10); await qd("g3", "note", "the eleventh"); const n = read(talk(c)).length, sent = couriers(c); await nap(8000); expect([read(talk(c)).length, couriers(c), typed(c)]).toEqual([n, sent, ""]);
+  expect(await post("/api/project", { op: "forget", id: "g3", n: 1, at: 1, by: "", text: "entry 1", pinned: false })).toEqual({ ok: true }); expect(await shown()).toBe(10); expect(await qd("g3", "pin", "2")).toStartWith("pinned #2"); expect(await shown()).toBeUndefined();
+}, 60_000);
+portTest.concurrent("a report that did not arrive has the reminder again when it is sent again; no other message has it meanwhile", async () => {
+  const [c, t] = ids.g4; courier(c, "lost"); said(t, "finished G4"); expect(await until(() => record("g4", 1)?.delivery.state === "sent" && couriers(c) === 1)).toBe(true); expect(memory("g4").told).toBeUndefined(); courier(c, "ok");
+  await post("/api/project", { op: "update", id: "g4", checkMinutes: 1 }); expect(await until(() => notices(c).length === 1)).toBe(true); expect(notices(c)[0]).toContain("Thread slow has been working"); expect(record("g4", 1).delivery.state).toBe("sent"); expect(notices(c)[0]).not.toContain(TIDY);
+  expect(await until(() => record("g4", 1).delivery.state === "delivered", 35_000)).toBe(true); expect(heard(c)[0]).toContain(TIDY); expect(await until(() => memory("g4").told)).toBe(true);
+}, 60_000);
+// last, by themselves: they restart the server
+portTest("when the coordinator was reminded survives a restart; after 24 hours it is reminded again", async () => {
+  const [c1, t1] = ids.g1, [c2, t2] = ids.g2, a = heard(c1).length, b = heard(c2).length; server.kill(); await server.exited; const f = join(conf, "projects.json"), d = JSON.parse(read(f)); d.projects.find((p: any) => p.id === "g2").memory.told -= 24 * 3600_000; put(f, JSON.stringify(d)); await boot();
+  for (const t of [t1, t2]) { asked(t, "more"); said(t, "after the restart"); } expect(await until(() => heard(c1).length > a && heard(c2).length > b)).toBe(true); expect(heard(c1).at(-1)).toContain("after the restart"); expect(heard(c1).at(-1)).not.toContain(TIDY); expect(heard(c2).at(-1)).toContain(TIDY);
+}, 60_000);
 portTest("what was not delivered survives a restart and is sent then, in order; so is what waited for a paused project", async () => {
   const [c, t] = ids.a2, before = heard(c).length; screen(c, MENU); asked(t, "more"); said(t, "report before the restart"); expect(await until(() => record("a2", 2))).toBe(true); await post("/api/project", { op: "pause", id: "a2" });
   asked(t, "more"); said(t, "a second one"); expect(await until(() => record("a2", 3))).toBe(true); server.kill(); await server.exited; screen(c, CLEAR); await boot(); await nap(4000);

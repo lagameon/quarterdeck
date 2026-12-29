@@ -25,7 +25,8 @@ export type Report = {
   block: Block | null; review?: Review;
   delivery: { state: "waiting" | "sent" | "delivered" | "failed"; tries: number; sentAt?: number; at?: number; via?: "message" | "typed"; why?: string;
     to?: string; from?: number; first?: number;                             // the coordinator it was sent to · how long its transcript was, and what time it was, before the first try
-    typed?: boolean; blind?: number };                                       // messages were refused, so it has to be typed · since when the coordinator's input box cannot be read
+    typed?: boolean; blind?: number;                                         // messages were refused, so it has to be typed · since when the coordinator's input box cannot be read
+    tidy?: true };                                                           // it was sent with the reminder to tidy the project memory
 };
 
 // ───────────────────────────── the opening block of a final message ─────────────────────────────
