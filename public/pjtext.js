@@ -46,7 +46,7 @@ export function parseQdOps(input) {
   const vars = {}; for (const m of s.matchAll(/(?:^|[;\n]\s*)(?:export\s+)?([A-Za-z_]\w*)=(?:'([^']*)'|"((?:[^"\\]|\\.)*)")/g)) vars[m[1]] = m[2] ?? m[3].replace(/\\(.)/g, "$1");
   const toolVars = Object.keys(vars).filter((k) => /scripts\/qd/.test(vars[k]));
   const callers = ['scripts\\/qd"?', ...toolVars.map((v) => `\\$\\{?${v}\\}?`), ...fns.map((f) => `(?:^|[;&|\\n])\\s*${f}`)];   // a function is called at the start of a statement (no look-behind: older Safari has none)
-  const re = new RegExp(`(?:${callers.join("|")})((?:\\s+(?:--port\\s+\\d+|-p\\s+\\w+))*)\\s+(threads|start|send|reports|report|read|note|rename|done|reopen|review)\\b`, "gm"); let m;
+  const re = new RegExp(`(?:${callers.join("|")})((?:\\s+(?:--port\\s+\\d+|-p\\s+\\w+|--as\\s+\\S+|--box\\s+(?:"[^"]*"|\\S+)))*)\\s+(threads|start|send|reports|report|read|notes|note|replace|forget|pin|unpin|rename|done|reopen|review)\\b`, "gm"); let m;
   const expand = (t) => t.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, k) => (k in vars && !toolVars.includes(k) ? vars[k] : all));
   while ((m = re.exec(s))) {
     let [w] = words(s.slice(m.index + m[0].length)); const op = { cmd: m[2] }; const rest = [];

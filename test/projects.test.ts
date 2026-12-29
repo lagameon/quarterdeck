@@ -50,7 +50,7 @@ test("the coordinator is told its command, its limits and who answers what", () 
 });
 test("a thread gets the project's instructions, its notes and its task", () => {
   const s = threadBrief(p, "tests", "Write tests for count_words.");
-  expect(s).toContain('worker thread "tests"'); expect(s).toContain("- tests use unittest"); expect(s).toContain("Your task:\nWrite tests for count_words.");
+  expect(s).toContain('worker thread "tests"'); expect(s).toContain("- #1 (coordinator, date not known): tests use unittest"); expect(s).toContain("Your task:\nWrite tests for count_words.");
   expect(s).toContain("do not use a question tool");
 });
 test("only a message that asks for the user is worth a push", () => {

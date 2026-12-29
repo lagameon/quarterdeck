@@ -733,7 +733,27 @@ function coordBlock(pj) {
       ${c ? `<a class="btnlink primary" href="${hrefOf("job", c.id, r.home)}">${t("Open the conversation")}</a>` : ""}<button class="mini" id="pjEdit">${t("Settings")}</button>${r.paused ? `<button class="mini primary" id="pjResume">${t("Resume")}</button>` : `<button class="mini" id="pjPause">${t("Pause")}</button>`}<button class="mini" id="pjRemove" title="${t("Forget the coordinator set-up; the sessions stay")}">×</button></div>
     ${r.paused ? `<div class="hint warn">⏸ ${t("Paused")}: ${esc(t(r.paused))}. ${t("Nothing is started or sent, and reports wait, until you resume.")}</div>` : ""}
     ${c?.last ? `<a class="clast2 ${asks ? "need" : ""}" href="${hrefOf("job", c.id, r.home)}">${esc(((c.last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || c.last).replace(/[*`#>]/g, "").replace(/\s+/g, " ").trim().slice(0, 260))}</a>` : `<div class="empty">${t("the coordinator has not said anything yet")}</div>`}
-    ${rows ? `<div class="threads">${rows}</div>` : ""}</div>`;
+    ${rows ? `<div class="threads">${rows}</div>` : ""}${memoryBlock(r)}</div>`;
+}
+// The project's memory: folded, and fetched only when it is opened (the listing has the number of entries, and one that goes up with every change).
+const pjMem = new Map(), pjMemOf = (r) => { const k = `${r.home || ""}/${r.id}`; if (!pjMem.has(k)) pjMem.set(k, { open: false }); return pjMem.get(k); };
+const memoryDay = (at) => (at ? new Date(at).toLocaleDateString(getLang(), { year: "numeric", month: "short", day: "numeric" }) : t("date not known"));
+const memoryEntry = (r, e) => `<div class="pjmem-e"><div class="pjmem-h"><b>${esc(e.by || t("Coordinator"))}</b><span>${memoryDay(e.at)}</span>${e.pinned ? `<span>${t("Pinned")}</span>` : ""}<button class="mini" data-memdel="${e.n}" data-at="${e.at}"${target(r)}>${t("Delete")}</button></div><div class="pjmem-t">${esc(e.text)}</div></div>`;
+const memoryList = (r, m) => (m.list ? m.list.map((e) => memoryEntry(r, e)).join("") || `<div class="dim">${t("Nothing yet. Threads write here what a later one needs to know.")}</div>` : `<div class="dim">${esc(m.error || t("loading…"))}</div>`);
+const memoryBlock = (r) => (r.notesRev === undefined ? "" : `<details class="pjmem" ${pjMemOf(r).open ? "open" : ""}><summary>${t("Project memory")} · ${r.notes}</summary><div class="pjmem-l">${memoryList(r, pjMemOf(r))}</div></details>`);
+function wireMemory(root, r) {
+  const box = root.querySelector("details.pjmem"); if (!box) return; const m = pjMemOf(r), list = box.querySelector(".pjmem-l");
+  const press = () => list.querySelectorAll("[data-memdel]").forEach((b) => (b.onclick = async () => {
+    const tg = targetOf(b), n = Number(b.dataset.memdel), at = Number(b.dataset.at), e = m.list.find((x) => x.n === n && x.at === at); if (!e || !stillThere(tg)) return;
+    if (!confirm(`${t("Delete this entry from the project memory? New threads will not be given it any more.")}\n\n${e.text.length > 300 ? e.text.slice(0, 300) + "…" : e.text}`)) return;
+    b.disabled = true; if (!(await projectOp(tg, "forget", { n, at, by: e.by, text: e.text, pinned: !!e.pinned }))) { b.disabled = false; await poll(); }
+  }));
+  const load = async () => {
+    if (!m.open || m.busy || m.rev === r.notesRev) return; m.busy = true;
+    try { const d = await api(`${nb(r.home)}/api/project-memory?project=${encodeURIComponent(r.id)}`); m.list = d.list; m.rev = d.rev; m.error = ""; } catch (e) { m.error = e.message; } finally { m.busy = false; }
+    if (list.isConnected) { list.innerHTML = memoryList(r, m); press(); } else if (projNow() && !m.error) renderDash();   // drawn anew meanwhile
+  };
+  box.addEventListener("toggle", () => { m.open = box.open; load(); }); press(); load();
 }
 function openPjDlg(pj, rec) {
   const nodes = (fleet.nodes || []);
@@ -1143,7 +1163,7 @@ function renderDash() {
   if ($("#pjPause")) $("#pjPause").onclick = () => pjOp("pause");
   if ($("#pjResume")) $("#pjResume").onclick = () => pjOp("resume");
   if ($("#pjRemove")) $("#pjRemove").onclick = () => { if (confirm(t("Remove the coordinator set-up of this project?\nIts sessions stay as ordinary sessions; nothing is deleted."))) pjOp("remove"); };
-  wireWork($("#dash"));
+  wireWork($("#dash")); if (rec) wireMemory($("#dash"), rec);
   $("#dash").querySelectorAll("[data-done], [data-reopen]").forEach((b) => (b.onclick = async () => { const tg = targetOf(b); if (!stillThere(tg)) return; b.disabled = true; await projectOp(tg, b.matches("[data-done]") ? "done" : "reopen", { thread: tg.thread }); }));
   $("#dash").querySelector("details.tgrp.done")?.addEventListener("toggle", (e) => store.set("pjDoneOpen", e.target.open ? "1" : "0"));
   if ($("#projNew")) $("#projNew").onclick = () => { openNew(); if (pj.node && [...$("#newHost").options].some((o) => o.value === pj.node)) $("#newHost").value = pj.node; else if (!pj.node) $("#newHost").value = ""; fillNewHost(true); $("#newCwd").value = pj.cwd; renderProjects(); loadMemory(); };
@@ -2025,7 +2045,7 @@ function addEvent(e) {
     if (ops.length) {
       det.className = "tool dispatch";
       const line = (o) => o.cmd === "send" ? `<span class="dq">→ <b>${esc(o.name)}</b></span> ${esc((o.text || "").slice(0, 220))}` : o.cmd === "start" ? `<span class="dq">＋ <b>${esc(o.name || "")}</b>${o.agent ? ` (${esc(o.agent)})` : ""}</span> ${esc((o.text || "").slice(0, 220))}`
-        : o.cmd === "read" ? `<span class="dq dim">${t("reads")} <b>${esc(o.name)}</b></span>` : o.cmd === "note" ? `<span class="dq dim">${t("notes")}</span> ${esc((o.text || "").slice(0, 160))}` : o.cmd === "review" ? `<span class="dq">⚖ <b>${esc(o.name)}</b></span> <span class="dim">${t("asks for a review")}</span>` : o.cmd === "done" || o.cmd === "reopen" ? `<span class="dq dim">${t(o.cmd === "done" ? "marks finished" : "opens again")} <b>${esc(o.name)}</b></span>` : o.cmd === "rename" ? `<span class="dq dim">${t("renames")} <b>${esc(o.name)}</b></span> ${esc((o.text || "").slice(0, 80))}` : `<span class="dq dim">${t("looks at its threads")}</span>`;
+        : o.cmd === "read" ? `<span class="dq dim">${t("reads")} <b>${esc(o.name)}</b></span>` : o.cmd === "note" ? `<span class="dq dim">${t("notes")}</span> ${esc((o.text || "").slice(0, 160))}` : ["notes", "replace", "forget", "pin", "unpin"].includes(o.cmd) ? `<span class="dq dim">${t("Project memory")}</span> ${o.cmd === "notes" ? "" : esc(`${o.cmd} ${o.text || ""}`.slice(0, 160))}` : o.cmd === "review" ? `<span class="dq">⚖ <b>${esc(o.name)}</b></span> <span class="dim">${t("asks for a review")}</span>` : o.cmd === "done" || o.cmd === "reopen" ? `<span class="dq dim">${t(o.cmd === "done" ? "marks finished" : "opens again")} <b>${esc(o.name)}</b></span>` : o.cmd === "rename" ? `<span class="dq dim">${t("renames")} <b>${esc(o.name)}</b></span> ${esc((o.text || "").slice(0, 80))}` : `<span class="dq dim">${t("looks at its threads")}</span>`;
       det.querySelector("summary").innerHTML = `<span class="dlines">${ops.map((o) => `<span class="dl">${line(o)}</span>`).join("")}</span><span class="st pending">…</span>`;
     }
     const pre = document.createElement("pre"); pre.textContent = e.input; det.appendChild(pre);
