@@ -8,9 +8,16 @@ import { canListen, portTest } from "./port";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-land-server-"))), H = join(T, "home"), P = join(H, "proj"), conf = join(T, "conf");
 const env: Record<string, string> = { PATH: process.env.PATH || "", HOME: H, TMUX_TMPDIR: T, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-const g = (...a: string[]) => { const p = Bun.spawnSync(["git", "-C", P, ...a], { env, stdout: "pipe", stderr: "pipe" }); return p.stdout.toString().trim(); };
+// (the server looks at the same folder meanwhile: when it holds the index, git gives up at once — tried again here)
+const g = (...a: string[]): string => { for (let i = 0; ; i++) { const p = Bun.spawnSync(["git", "-C", P, ...a], { env, stdout: "pipe", stderr: "pipe" }); if (i < 40 && p.stderr.toString().includes("index.lock")) { Bun.sleepSync(25); continue; } return p.stdout.toString().trim(); } };
 const put = (f: string, s: string) => writeFileSync(f, s);
 let port = 0, server: ReturnType<typeof Bun.spawn>;
+// Another machine, played by the test: its sessions, what was handed over there, and answers about a branch that come when the test says so.
+const there = { jobs: [{ kind: "job", id: "ffff0001", sessionId: "", name: "ffff0001", state: "done", tempo: "idle", detail: "", updatedAt: "", cwd: "/x" }] as any[], replaced: {} as Record<string, { by: string; at: number }>, asked: [] as string[], hold: null as Promise<void> | null, land: { ahead: 1, head: "01d01d0" } as any, merge: {} as any, status: 200 };
+const slow = canListen ? Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 60, fetch: async (r) => {
+  const u = new URL(r.url); if (u.pathname === "/api/sessions") return Response.json({ jobs: there.jobs, marks: { replaced: there.replaced } }); if (u.pathname !== "/api/land") return Response.json({});
+  const post = r.method === "POST", id = post ? ((await r.json()) as any).id : u.searchParams.get("id"), answer = post ? there.merge : there.land, status = post ? there.status : 200; there.asked.push(`${r.method} ${id}`); await there.hold; return Response.json(answer, { status });
+} }) : null;
 const landed = () => JSON.parse(readFileSync(join(conf, "projects.json"), "utf8")).projects[0].threads[1].landed;
 const told = () => readFileSync(join(T, "log"), "utf8").split("local /api/send job:aaaa1111").length - 1;
 const until = async (what: () => unknown, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await what()) return true; return false; };
@@ -28,14 +35,14 @@ beforeAll(async () => {
   job("aaaa1111"); job("cccc3333", { worktreePath: P, worktreeBranch: "thread-b" });
   const rule = "─".repeat(30);                                                       // attach: a screen with an empty input box
   put(join(T, "claude"), `#!/bin/sh\ncase "$1" in agents) echo "[]";; attach) printf '%s\\r\\n❯ \\r\\n%s\\r\\n' ${rule} ${rule}; exec cat >/dev/null;; -p) exit 1;; esac\n`); chmodSync(join(T, "claude"), 0o755);
-  put(join(conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "demo", instructions: "", roots: [{ node: "", cwd: P }], maxThreads: 4, mode: "auto", coordinator: { id: "aaaa1111", at: 1 }, notes: [], created: 1, threads: [{ name: "far", agent: "claude", node: "away", at: 1, id: "dddd4444", state: "idle" }, { name: "ready", agent: "claude", node: "", at: 1, id: "cccc3333", state: "idle" }] }] }));
+  put(join(conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "demo", instructions: "", roots: [{ node: "", cwd: P }], maxThreads: 4, mode: "auto", coordinator: { id: "aaaa1111", at: 1 }, notes: [], created: 1, threads: [{ name: "far", agent: "claude", node: "away", at: 1, id: "dddd4444", state: "idle" }, { name: "ready", agent: "claude", node: "", at: 1, id: "cccc3333", state: "idle" }, { name: "moving", agent: "claude", node: "slow", at: 1, id: "ffff0001", state: "idle" }] }] }));
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
-  put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(T, "claude"), nodes: [{ id: "away", label: "Away", url: "http://127.0.0.1:9" }] }));
+  put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(T, "claude"), nodes: [{ id: "away", label: "Away", url: "http://127.0.0.1:9" }, { id: "slow", label: "Slow", url: `http://127.0.0.1:${slow!.port}` }] }));
   const log = Bun.file(join(T, "log"));
   server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { ...env, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_TEST_SPEED: "4" }, stdout: log, stderr: log });
   if (!(await until(() => fetch(`http://127.0.0.1:${port}/api/hello`).then((r) => r.ok, () => false)))) throw new Error("the test server did not start:\n" + readFileSync(join(T, "log"), "utf8"));
 }, 20_000);
-afterAll(async () => { server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });
+afterAll(async () => { slow?.stop(true); server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });
 
 portTest("not merged, not marked, nobody told — then merged, marked and told once", async () => {
   const hook = join(P, ".git/hooks/post-merge"), start = g("rev-parse", "HEAD"), tip = g("rev-parse", "refs/heads/thread-b");
@@ -70,3 +77,23 @@ portTest("a refused merge is kept with the thread until the branch moves or a me
   commit(); expect(await until(() => !kept(), 12_000)).toBe(true); expect((await seen()).refused).toBeNull(); expect(await qd()).not.toContain("REFUSED");
   await press(); expect(kept()).toBeDefined(); attach(); const ok = await press(); expect(ok.d.ok).toBe(true); expect(kept()).toBeUndefined();
 }, 40_000);
+
+portTest("a merge's answer belongs to the session it was asked for: one that was handed over meanwhile leaves nothing with its successor", async () => {
+  const saved = () => JSON.parse(readFileSync(join(conf, "projects.json"), "utf8")).projects[0].threads[2], seen = async () => ((await (await fetch(`http://127.0.0.1:${port}/api/sessions`)).json()) as any).projects[0].threads[2];
+  const job = (id: string, wt = true) => ({ kind: "job", id, sessionId: "", name: id, state: "done", tempo: "idle", detail: "", updatedAt: "", cwd: "/x", ...(wt ? { wt: { path: "/x", branch: "b", origin: "/x" } } : {}) });
+  const held = () => { let go = () => {}; there.hold = new Promise((r) => (go = () => { there.hold = null; r(); })); return () => go(); }, asked = (what: string) => until(() => there.asked.includes(what), 8000);
+  const handover = async (from: string, to: string) => { there.jobs = [job(to, false)]; there.replaced[`:${from}`] = { by: to, at: Date.now() }; return until(() => saved().id === to, 12_000); };
+  // refused, after the handover
+  let go = held(), answer = press({ thread: "moving" }); there.merge = { ok: false, error: "conflicts in a.txt", head: "01d01d0" }; there.status = 409; expect(await asked("POST ffff0001")).toBe(true);
+  expect(await handover("ffff0001", "ffff0002")).toBe(true); go(); expect((await answer).d.error).toContain("conflicts"); expect([saved().id, saved().refused]).toEqual(["ffff0002", undefined]);
+  // merged, after the handover
+  const n = told(); there.merge = { ok: true, branch: "b", head: "01d01d0" }; there.status = 200; go = held(); answer = press({ thread: "moving" }); expect(await asked("POST ffff0002")).toBe(true);
+  expect(await handover("ffff0002", "ffff0003")).toBe(true); go(); expect((await answer).d.ok).toBe(true); await Bun.sleep(1500); expect([saved().landed, told() - n]).toEqual([undefined, 0]);
+  // what there was to merge, read before the handover
+  go = held(); there.jobs = [job("ffff0003")]; expect(await asked("GET ffff0003")).toBe(true); expect(await handover("ffff0003", "ffff0004")).toBe(true); go(); await Bun.sleep(1500); expect((await seen()).land).toBeNull();
+  // pressed on a page that still showed the session before
+  const old = await press({ thread: "moving", session: "ffff0003" }); expect(old.status).toBe(409); expect(there.asked).not.toContain("POST ffff0004"); expect(saved().refused).toBeUndefined();
+  // …and with no handover in between, all of it is kept and told
+  there.merge = { ok: false, error: "conflicts in a.txt", head: "01d01d0" }; there.status = 409; await press({ thread: "moving", session: "ffff0004" }); expect(saved().refused.why).toBe("conflicts in a.txt");
+  there.merge = { ok: true, branch: "b", head: "01d01d0" }; there.status = 200; await press({ thread: "moving", session: "ffff0004" }); expect([saved().landed, saved().refused]).toEqual(["01d01d0", undefined]); expect(await until(() => told() === n + 1, 8000)).toBe(true);
+}, 60_000);

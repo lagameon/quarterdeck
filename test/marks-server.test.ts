@@ -43,18 +43,20 @@ beforeAll(async () => {
     mkdirSync(join(m.home, "proj"), { recursive: true });
     // attach: an empty input box; what is sent to it is answered with a note. --bg: a new session.
     put(join(T, m.id, "claude"), `#!${process.execPath}
-const { appendFileSync, mkdirSync, writeFileSync } = require("node:fs"), a = process.argv.slice(2), H = ${JSON.stringify(m.home)}, now = () => new Date().toISOString();
+const { appendFileSync, existsSync, mkdirSync, writeFileSync } = require("node:fs"), a = process.argv.slice(2), H = ${JSON.stringify(m.home)}, now = () => new Date().toISOString();
 if (a[0] === "attach") { process.stdin.setRawMode(true); let buf = ""; const rule = "\\u2500".repeat(60); process.stdout.write("\\x1b[H\\x1b[2J" + rule + "\\r\\n\\u276f \\r\\n" + rule + "\\r\\n");
   const say = (type, message) => appendFileSync(H + "/.claude/projects/p/" + a[1] + "-0000-4000-8000-000000000000.jsonl", JSON.stringify({ type, timestamp: now(), message }) + "\\n");
   process.stdin.on("data", (d) => { buf += d; if (buf.endsWith("\\r") && buf.length > 1) { buf = ""; say("user", { role: "user", content: "the request" }); say("assistant", { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Goal: ship the shop. ".repeat(30) }] }); } });
-} else if (a[0] === "--bg") { mkdirSync(H + "/.claude/jobs/dddd0001", { recursive: true }); writeFileSync(H + "/.claude/jobs/dddd0001/state.json", JSON.stringify({ sessionId: "", name: a[a.indexOf("-n") + 1], state: "done", tempo: "idle", cwd: H + "/proj", createdAt: now(), updatedAt: now() })); console.log("started dddd0001"); }
+} else if (a[0] === "--bg") { let n = 1; while (existsSync(H + "/.claude/jobs/dddd000" + n)) n++; const id = "dddd000" + n; mkdirSync(H + "/.claude/jobs/" + id, { recursive: true }); writeFileSync(H + "/.claude/jobs/" + id + "/state.json", JSON.stringify({ sessionId: "", name: a[a.indexOf("-n") + 1], state: "done", tempo: "idle", cwd: H + "/proj", createdAt: now(), updatedAt: now() })); console.log("started " + id); }
 else console.log("[]");
 `); chmodSync(join(T, m.id, "claude"), 0o755);
     put(join(m.conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port: m.port, bindTailscale: false, claude: join(T, m.id, "claude"), nodeId: m.id, nodeLabel: m.id, ...(m === hub ? { nodes: [{ id: "box", label: "Box", url: `http://127.0.0.1:${box.port}` }] } : {}) }));
     put(join(m.home, ".claude.json"), JSON.stringify({ projects: { [join(m.home, "proj")]: { hasTrustDialogAccepted: true } } }));
-    state(m, "bbbb0001"); put(talk(m, "cccc0001"), ""); said(m, "cccc0001", "NEEDS YOU: keep 72 hours?"); waiting(m, "cccc0001");
+    state(m, "bbbb0001"); put(talk(m, "cccc0001"), ""); said(m, "cccc0001", "NEEDS YOU: keep 72 hours?"); waiting(m, "cccc0001"); put(talk(m, "eeee0001"), ""); said(m, "eeee0001", "ready"); state(m, "eeee0001");
   }
-  put(join(hub.conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: { id: "cccc0001", at: 1 }, notes: [], created: 1, threads: [] }] }));
+  put(join(hub.conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: { id: "cccc0001", at: 1 }, notes: [], created: 1, threads: [] },
+    // two threads whose sessions have the same id, one on each machine
+    { id: "eee111", name: "Garden", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") + "/garden" }, { node: "box", cwd: join(box.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: null, notes: [], created: 1, threads: [{ name: "far", agent: "claude", node: "box", at: 1, id: "eeee0001", state: "idle", refused: { time: 1, why: "x", head: "abc1234" } }, { name: "near", agent: "claude", node: "", at: 1, id: "eeee0001", state: "idle" }] }] }));
   // on the other machine it is a thread, whose last merge was refused
   put(join(box.conf, "projects.json"), JSON.stringify({ projects: [{ id: "def456", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(box.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: null, notes: [], created: 1, threads: [{ name: "wires", agent: "claude", node: "", at: 1, id: "cccc0001", state: "idle", refused: { time: 1, why: "x", head: "abc1234" } }] }] }));
   await Promise.all([boot(hub), boot(box)]);
@@ -91,6 +93,16 @@ portTest("a handover, here and on the other machine: the old session is handled 
   const wires = (await get(box, "/api/sessions")).projects[0].threads[0]; expect([wires.id, wires.refused]).toEqual(["dddd0001", null]);      // the new session has a branch of its own
   await post(hub, "/api/marks", { items: [{ key: ":cccc0001", handled: false }, { key: "box:cccc0001", handled: false }] }); await stop(hub); await boot(hub); expect(await until(async () => (await get(hub, "/api/fleet")).nodes[0].online)).toBe(true); await Bun.sleep(4500);
   expect([await shown("", "cccc0001"), await shown("box", "cccc0001")]).toEqual(["needs", "needs"]); expect((await marks()).replaced["box:cccc0001"].by).toBe("dddd0001");
+}, 60_000);
+portTest("a project's threads follow a handover, wherever they run: the one that was handed over, not another machine's with the same id", async () => {
+  const [far, near] = [0, 1].map((n) => async () => (await get(hub, "/api/sessions")).projects.find((p: any) => p.id === "eee111").threads[n]);
+  expect(await post(hub, "/api/handoff", { id: "eeee0001" })).toEqual({ ok: true }); expect(await until(async () => (await get(hub, "/api/sessions")).marks.replaced[":eeee0001"], 25_000)).toBe(true);
+  const next = (await get(hub, "/api/sessions")).marks.replaced[":eeee0001"].by; await Bun.sleep(2500); /* a round of the hub's own look at the marks */ expect((await near()).id).toBe(next); expect([(await far()).id, (await far()).refused?.head]).toEqual(["eeee0001", "abc1234"]);
+  // the project is the hub's, the session the other machine's: the hub is what `qd` asks
+  expect(await post(hub, "/n/box/api/handoff", { id: "eeee0001" })).toEqual({ ok: true }); expect(await until(async () => (await get(hub, "/api/sessions")).marks.replaced["box:eeee0001"], 25_000)).toBe(true);
+  const there = (await get(hub, "/api/sessions")).marks.replaced["box:eeee0001"].by; expect(await until(async () => (await far()).id === there, 5000)).toBe(true); expect((await far()).refused).toBeNull(); expect((await near()).id).toBe(next);
+  const sends = () => (readFileSync(join(T, "box", "log"), "utf8").match(/\/api\/send job:\w+/g) || []), before = sends().length;
+  expect(JSON.parse(readFileSync(join(hub.conf, "projects.json"), "utf8")).projects[1].threads[0].id).toBe(there); expect((await post(hub, "/api/pj", { project: "eee111", argv: ["send", "far", "go on"] })).text).toContain("sent to far"); expect(sends().slice(before)).toEqual([`/api/send job:${there}`]);
 }, 60_000);
 portTest("a machine that does not answer: the hub says which one and why, for the page to put in words", async () => {
   await stop(box); const r = await fetch(`http://127.0.0.1:${hub.port}/n/box/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), d: any = await r.json();

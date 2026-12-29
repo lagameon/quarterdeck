@@ -239,7 +239,7 @@ Anything in tmux can report "needs you" or "finished" through its own hook.
 
 - **Where:** *handing a session over*: `actHandoff` asks for a note, `handoffTick` (every 3 s) waits for it and starts the new session; texts in `lib/context.ts`.
 - **Endpoint:** `POST /api/handoff`. **State:** `handoffs`, in memory: a restart in between forgets the request.
-- In a coordinated project the new session replaces the old one in the project's record.
+- In a coordinated project the new session replaces the old one in the project's record (`threadMoved`). Where project and thread are on different machines, the project's machine learns of it from the marks (`replaced`), within a few seconds. A thread is known by machine *and* session id.
 - The old session is left as it is; `replaceMark` (`lib/marks.ts`) marks it handled and notes its successor in `replaced`. On the page such a session, while handled, does not count as waiting although `state.json` still has its old question (`listState`, `stillHandled` in `home.js`: only a new message ends that), and `replacedTag` leads to the successor. The server's `jobStateOf` does not look at marks.
 
 ### Coordinated projects
@@ -304,7 +304,7 @@ and a tracked file that becomes a folder or the other way round: those are merge
 folder's branch and HEAD are still what was checked, does the real merge run, with autostash off and `branch.<name>.mergeoptions` emptied.
 **Success is read from the folder, not from the exit code**: same branch as before, no open merge, the thread's commit contained in HEAD. Only
 then does `pjAct` mark the thread as merged and tell the coordinator. Otherwise the folder stays as git left it and the error says what was found,
-and `pjAct` keeps it as `refused` (time, reason, the branch's head) with the thread, until a merge succeeds, the branch moves or its commits are in the folder (`refusalOver`, asked when `pjTick` reads the merge information). Not kept: "nothing to merge", and a machine that did not answer, as nobody knows then whether it merged.
+and `pjAct` keeps it as `refused` (time, reason, the branch's head) with the thread, until a merge succeeds, the branch moves or its commits are in the folder (`refusalOver`, asked when `pjTick` reads the merge information). Not kept: "nothing to merge", and a machine that did not answer, as nobody knows then whether it merged. An answer that comes after the thread was handed over is about the session before: nothing is noted with the successor.
 **Nothing here ever aborts or resets in the user's folder**: whose merge state it is cannot be told afterwards. One gap is accepted: a file that
 appears in the folder in the instant between the last check and git's own merge. `pjNodeWatch` sends the push for projects that live on other machines.
 

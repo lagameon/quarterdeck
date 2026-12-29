@@ -106,6 +106,7 @@ const ZH: Record<string, string> = {
   "not sent: it is waiting at a question — answer that first": "没有发出：它正停在一个问题上，请先回答那个问题",
   "not sent: it began to ask something just then. The text may still be in the session's input box — look there first": "没有发出：它刚好开始问问题。文字可能还留在那个会话的输入框里，请先去看一下",
   "{branch} has changed since it was shown (now {now}). Nothing was merged: look at it again.": "{branch} 在显示之后又变了（现在是 {now}）。没有合并，请再看一下。",
+  "This thread was continued in a new session since it was shown. Nothing was merged: look at it again.": "这条对话串在显示之后已经由新会话接续。没有合并，请再看一下。",
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
   "Paused": "已暂停",
@@ -1554,7 +1555,11 @@ setInterval(() => {
   if (dropLater(marks, [...busy("", listJobs()), ...FLEET.nodes.flatMap((n) => busy(n.id, nodeState.get(n.id)?.data?.jobs || []))])) confWrite("marks.json", marks);
 }, 2000);
 // A handover happens on the machine of its session and is noted there; the page looks here.
-setInterval(() => { let any = false; for (const n of FLEET.nodes) any = takeReplaced(marks, n.id, nodeState.get(n.id)?.data?.marks) || any; if (any) confWrite("marks.json", marks); }, 2000);
+setInterval(() => { let any = false; for (const n of FLEET.nodes) any = takeReplaced(marks, n.id, nodeState.get(n.id)?.data?.marks) || any; if (any) confWrite("marks.json", marks);
+  // A project's record lives here, its thread there: it follows its session. Asked of the marks every time, so that nothing is missed when one of the two could not be written.
+  let moved = false; for (const p of pj.projects) for (const t of p.threads) { const by = t.agent === "claude" && t.node && t.id ? marks.replaced[`${t.node}:${t.id}`]?.by : ""; if (by) { console.log(`[handoff] ${t.node}/${t.id} → ${by}: thread ${t.name} of project ${p.name}`); threadMoved(p, t, by); moved = true; } }
+  if (moved) pjSave();
+}, 2000);
 function setNotifyPrefs(b: any) {
   if (typeof b?.key === "string" && /^[\w-]{0,24}:[0-9a-f]{6,12}$/.test(b.key) && ["all", "needs", "mute"].includes(b.mode)) {
     if (b.mode === "all") delete notifyPrefs.sessions[b.key]; else notifyPrefs.sessions[b.key] = b.mode;
@@ -1640,6 +1645,8 @@ function staticFile(path: string): Response | null {
 // the new session takes the old one's place. The old session is left as it is, marked handled and as replaced (lib/marks.ts).
 type Handoff = { state: "asking" | "starting" | "done" | "failed"; at: number; name: string; newId?: string; error?: string; stamp?: number };
 const handoffs = new Map<string, Handoff>();
+/** A thread goes on in another session: what was noted about the one before does not hold for it. */
+function threadMoved(p: Project, t: Thread, id: string) { t.id = id; t.at = Date.now(); t.state = "starting"; t.said = ""; delete t.landed; delete t.refused; pjLandCache.delete(`${p.id}/${t.name}`); }
 async function actHandoff(b: any) {
   const id = String(b.id || ""); const j = listJobs().find((x) => x.id === id); if (!j) return json({ error: "no such session on this machine" }, 404);
   const h = handoffs.get(id); if (h && (h.state === "asking" || h.state === "starting")) return json({ error: "a handover of this session is under way" }, 409);
@@ -1662,13 +1669,14 @@ async function handoffTick() {
     try {
       const prof = PROFILES.find((p) => p.id === j.profile) || PROFILES[0];
       const flags: string[] = (readJson(join(prof.dir, "jobs", id, "state.json")) || {}).respawnFlags || []; const flag = (k: string) => { const i = flags.indexOf(k); return i >= 0 ? String(flags[i + 1] || "") : ""; };
-      const p = pj.projects.find((x) => x.coordinator?.id === id || x.threads.some((t) => t.agent === "claude" && t.node === "" && t.id === id));
+      const own = (t: Thread) => t.agent === "claude" && t.node === "" && t.id === id;      // a session on another machine can have the same id
+      const p = pj.projects.find((x) => x.coordinator?.id === id || x.threads.some(own));
       const extra = [j.wt ? `The earlier session worked in the git worktree ${j.wt.path} on branch ${j.wt.branch}. Work that is not merged or not committed is there, not in the folder you start in.` : "",
-        p && p.coordinator?.id === id ? adoptPrompt(p, qdPrefix(p.id), nodeLabel) : p ? threadBrief(p, p.threads.find((t) => t.id === id)!.name, "Carry on from the handoff note below.").split("\nYour task:")[0] : ""].filter(Boolean).join("\n\n");
+        p && p.coordinator?.id === id ? adoptPrompt(p, qdPrefix(p.id), nodeLabel) : p ? threadBrief(p, p.threads.find(own)!.name, "Carry on from the handoff note below.").split("\nYour task:")[0] : ""].filter(Boolean).join("\n\n");
       const r = await machine("", "/api/new", { cwd: j.wt?.origin || j.cwd, name: j.name, profile: j.profile, ...(flag("--model") ? { model: flag("--model") } : {}), ...(p && p.coordinator?.id !== id ? { permissionMode: pjMode(p.mode), trustFallback: true } : flag("--permission-mode") ? { permissionMode: flag("--permission-mode") } : {}), prompt: handoffPrompt(j.name, note, extra) });
       if (!r.id) throw new Error(String(r.out || "the new session did not start").slice(0, 300));
       h.newId = r.id; h.state = "done"; h.at = Date.now();
-      if (p) { if (p.coordinator?.id === id) p.coordinator = { id: r.id, at: Date.now() }; const t = p.threads.find((x) => x.id === id); if (t) { t.id = r.id; t.at = Date.now(); t.state = "starting"; t.said = ""; delete t.landed; delete t.refused; } pjSave(); }
+      if (p) { if (p.coordinator?.id === id) p.coordinator = { id: r.id, at: Date.now() }; const t = p.threads.find(own); if (t) threadMoved(p, t, r.id); pjSave(); }
       replaceMark(marks, "", id, r.id, Date.now()); confWrite("marks.json", marks);
       console.log(`[handoff] ${id} → ${r.id} (${j.name})${p ? ` in project ${p.name}` : ""}`);
     } catch (e: any) { fail(e?.message || String(e)); }
@@ -1808,7 +1816,7 @@ async function pjTick() {
         // (also of a thread at work whose last merge was refused: that is over as soon as its branch moves)
         if (j?.wt && (st !== "working" || t.refused)) {
           const lk = `${j.updatedAt}|${j.activityAt}|${t.landed || ""}`, lc = pjLandCache.get(key);
-          if (!lc || (lc.key !== lk && st !== "working") || (lc.info?.ahead > 0 && Date.now() - lc.at > paced(20_000))) { pjLandCache.set(key, { key: lk, at: Date.now(), info: lc?.info || null }); const from = Date.now(); machine(t.node, `/api/land?id=${t.id}`).then((info) => { pjLandCache.set(key, { key: lk, at: Date.now(), info }); if (t.refused && from > t.refused.time && refusalOver(t.refused, info)) { delete t.refused; pjSave(); } }).catch(() => {}); }
+          if (!lc || (lc.key !== lk && st !== "working") || (lc.info?.ahead > 0 && Date.now() - lc.at > paced(20_000))) { pjLandCache.set(key, { key: lk, at: Date.now(), info: lc?.info || null }); const from = Date.now(), id = t.id; machine(t.node, `/api/land?id=${id}`).then((info) => { if (t.id !== id) return; pjLandCache.set(key, { key: lk, at: Date.now(), info }); if (t.refused && from > t.refused.time && refusalOver(t.refused, info)) { delete t.refused; pjSave(); } }).catch(() => {}); }
         }
         // Something to report? Only what has stayed as it is for a while (settleMs), and only once per message.
         const sig = `${st}|${j?.activityAt ?? c?.mtime ?? 0}`, steady = pjSteady.get(key);
@@ -2148,13 +2156,17 @@ async function pjAct(b: any) {
   if (b.op === "remove") { pj.projects = pj.projects.filter((x) => x !== p); pjSave(); return json({ ok: true }); }   // the sessions stay; they are ordinary sessions
   if (b.op === "land") {
     const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t || t.agent !== "claude" || !t.id) return json({ error: "no such Claude thread" }, 404);
-    let r: any; try { r = await machine(t.node, "/api/land", { id: t.id, head: b.head }); } catch (e: any) {
+    if (b.session !== undefined && b.session !== t.id) return json({ error: tr("This thread was continued in a new session since it was shown. Nothing was merged: look at it again.") }, 409);
+    // The answer can take a while. If the thread has been handed over by then, it is about the session before, and nothing is noted with the new one.
+    const id = t.id, still = () => t.id === id; let r: any; try { r = await machine(t.node, "/api/land", { id, head: b.head }); } catch (e: any) {
+      if (!still()) return json({ error: e?.message || String(e) }, 409);
       const why = e?.message || String(e), k = `${p.id}/${t.name}`, was = pjLandCache.get(k); if (was) pjLandCache.set(k, { ...was, key: "", at: 0 });      // looked at again at once
       // Kept with the thread. Only what the machine itself has refused: when it did not answer, nobody knows whether it merged.
       if (e?.status === 409 && why !== NOTHING_TO_MERGE) { t.refused = { time: Date.now(), why: why.slice(0, 1000), head: String(e.head || was?.info?.head || "") }; pjSave(); console.log(`[project] ${p.name}: merging ${t.name} refused`); }
       return json({ error: why }, 409);
     }
-    if (r.ok) {
+    if (r.ok && !still()) console.log(`[project] ${p.name}: merged ${r.branch} of session ${id}; ${t.name} has gone on in ${t.id} meanwhile`);
+    else if (r.ok) {
       delete t.refused; t.landed = r.head || "merged"; pjLandCache.delete(`${p.id}/${t.name}`); pjSave(); console.log(`[project] ${p.name}: merged ${t.name} (${r.branch})`);
       if (p.coordinator && !p.paused) tellCoordinator(p, `[from Quarterdeck] The user merged thread ${t.name}'s branch (${r.branch}, ${r.head}) into the project folder. If that thread's task is finished, mark it with: done ${t.name}`);
     }
