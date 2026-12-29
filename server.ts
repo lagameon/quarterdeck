@@ -1368,7 +1368,7 @@ async function pollNode(n: NodeConf) {
   try {
     const r = await fetch(`${n.url}/api/sessions`, { signal: AbortSignal.timeout(6000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}${r.status === 403 ? " (the node does not accept this machine: check its owner / Tailscale login)" : ""}`);
-    nodeState.set(n.id, { online: true, at: Date.now(), lastOk: Date.now(), error: "", data: await r.json(), fails: 0 });
+    const data: any = await r.json(); nodeState.set(n.id, { online: true, at: Date.now(), lastOk: Date.now(), error: "", data, fails: 0 }); takeHandovers(n.id, data?.marks);
     if (!prev?.online) console.log(`[fleet] ${n.label} online${prev ? ` (was unreachable for ${Math.round((Date.now() - (prev.lastOk || prev.at)) / 1000)} s)` : ""}`);
   } catch (e: any) {
     const fails = (prev?.fails || 0) + 1; const error = String(e?.message || e).slice(0, 200);
@@ -1554,12 +1554,16 @@ setInterval(() => {
   const busy = (node: string, jobs: any[]) => jobs.filter((j) => jobStateOf(j) === "working").map((j) => `${node}:${j.id}`);
   if (dropLater(marks, [...busy("", listJobs()), ...FLEET.nodes.flatMap((n) => busy(n.id, nodeState.get(n.id)?.data?.jobs || []))])) confWrite("marks.json", marks);
 }, 2000);
-// A handover happens on the machine of its session and is noted there; the page looks here.
-setInterval(() => { let any = false; for (const n of FLEET.nodes) any = takeReplaced(marks, n.id, nodeState.get(n.id)?.data?.marks) || any; if (any) confWrite("marks.json", marks);
-  // A project's record lives here, its thread there: it follows its session. Asked of the marks every time, so that nothing is missed when one of the two could not be written.
-  let moved = false; for (const p of pj.projects) for (const t of p.threads) { const by = t.agent === "claude" && t.node && t.id ? marks.replaced[`${t.node}:${t.id}`]?.by : ""; if (by) { console.log(`[handoff] ${t.node}/${t.id} → ${by}: thread ${t.name} of project ${p.name}`); threadMoved(p, t, by); moved = true; } }
-  if (moved) pjSave();
-}, 2000);
+// A handover happens on the machine of its session and is noted there; the page and the projects look here. Called by pollNode in the same step in which
+// that machine's answer is stored, with nothing to wait for in between: no command may still find the old session in a project once the hub knows better.
+function takeHandovers(node: string, theirs: any) {
+  try {
+    if (takeReplaced(marks, node, theirs)) confWrite("marks.json", marks);
+    // A project's record lives here, its thread there: it follows its session. Asked of the marks every time, so that nothing is missed when one of the two could not be written.
+    let moved = false; for (const p of pj.projects) for (const t of p.threads) { const by = t.agent === "claude" && t.node === node && t.id ? marks.replaced[`${node}:${t.id}`]?.by : ""; if (by) { console.log(`[handoff] ${node}/${t.id} → ${by}: thread ${t.name} of project ${p.name}`); threadMoved(p, t, by); moved = true; } }
+    if (moved) pjSave();
+  } catch (e: any) { console.warn(`[handoff] from ${node}: ${e?.message || e}`); }      // not a reason to call that machine offline
+}
 function setNotifyPrefs(b: any) {
   if (typeof b?.key === "string" && /^[\w-]{0,24}:[0-9a-f]{6,12}$/.test(b.key) && ["all", "needs", "mute"].includes(b.mode)) {
     if (b.mode === "all") delete notifyPrefs.sessions[b.key]; else notifyPrefs.sessions[b.key] = b.mode;

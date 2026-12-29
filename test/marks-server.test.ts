@@ -9,7 +9,7 @@ import { canListen, portTest } from "./port";
 import { listRows, listState, stillHandled } from "../public/home.js";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-marks-server-")));
-const until = async (what: () => unknown, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await what()) return true; return false; };
+const until = async (what: () => unknown, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(15)) if (await what()) return true; return false; };
 const put = (f: string, s: string) => { mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, s); };
 const freePort = () => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }), p = s.port!; s.stop(true); return p; };
 type Machine = { id: string; port: number; home: string; conf: string; proc?: ReturnType<typeof Bun.spawn> };
@@ -97,12 +97,13 @@ portTest("a handover, here and on the other machine: the old session is handled 
 portTest("a project's threads follow a handover, wherever they run: the one that was handed over, not another machine's with the same id", async () => {
   const [far, near] = [0, 1].map((n) => async () => (await get(hub, "/api/sessions")).projects.find((p: any) => p.id === "eee111").threads[n]);
   expect(await post(hub, "/api/handoff", { id: "eeee0001" })).toEqual({ ok: true }); expect(await until(async () => (await get(hub, "/api/sessions")).marks.replaced[":eeee0001"], 25_000)).toBe(true);
-  const next = (await get(hub, "/api/sessions")).marks.replaced[":eeee0001"].by; await Bun.sleep(2500); /* a round of the hub's own look at the marks */ expect((await near()).id).toBe(next); expect([(await far()).id, (await far()).refused?.head]).toEqual(["eeee0001", "abc1234"]);
+  const next = (await get(hub, "/api/sessions")).marks.replaced[":eeee0001"].by; await Bun.sleep(3500); /* the other machine's next answer is in */ expect((await near()).id).toBe(next); expect([(await far()).id, (await far()).refused?.head]).toEqual(["eeee0001", "abc1234"]);
   // the project is the hub's, the session the other machine's: the hub is what `qd` asks
-  expect(await post(hub, "/n/box/api/handoff", { id: "eeee0001" })).toEqual({ ok: true }); expect(await until(async () => (await get(hub, "/api/sessions")).marks.replaced["box:eeee0001"], 25_000)).toBe(true);
-  const there = (await get(hub, "/api/sessions")).marks.replaced["box:eeee0001"].by; expect(await until(async () => (await far()).id === there, 5000)).toBe(true); expect((await far()).refused).toBeNull(); expect((await near()).id).toBe(next);
-  const sends = () => (readFileSync(join(T, "box", "log"), "utf8").match(/\/api\/send job:\w+/g) || []), before = sends().length;
-  expect(JSON.parse(readFileSync(join(hub.conf, "projects.json"), "utf8")).projects[1].threads[0].id).toBe(there); expect((await post(hub, "/api/pj", { project: "eee111", argv: ["send", "far", "go on"] })).text).toContain("sent to far"); expect(sends().slice(before)).toEqual([`/api/send job:${there}`]);
+  expect(await post(hub, "/n/box/api/handoff", { id: "eeee0001" })).toEqual({ ok: true }); const sends = () => (readFileSync(join(T, "box", "log"), "utf8").match(/\/api\/send job:\w+/g) || []), before = sends().length;
+  // from the moment the other machine's answer is in: nothing is waited for here
+  let there = ""; expect(await until(async () => (there = (await get(hub, "/api/fleet")).nodes[0].data.marks.replaced[":eeee0001"]?.by || ""), 25_000)).toBe(true);
+  expect((await post(hub, "/api/pj", { project: "eee111", argv: ["send", "far", "go on"] })).text).toContain("sent to far"); expect(sends().slice(before)).toEqual([`/api/send job:${there}`]);
+  expect((await get(hub, "/api/sessions")).marks.replaced["box:eeee0001"].by).toBe(there); expect(JSON.parse(readFileSync(join(hub.conf, "projects.json"), "utf8")).projects[1].threads[0].id).toBe(there); expect([(await far()).id, (await far()).refused, (await near()).id]).toEqual([there, null, next]);
 }, 60_000);
 portTest("a machine that does not answer: the hub says which one and why, for the page to put in words", async () => {
   await stop(box); const r = await fetch(`http://127.0.0.1:${hub.port}/n/box/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), d: any = await r.json();

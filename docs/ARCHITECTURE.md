@@ -239,7 +239,7 @@ Anything in tmux can report "needs you" or "finished" through its own hook.
 
 - **Where:** *handing a session over*: `actHandoff` asks for a note, `handoffTick` (every 3 s) waits for it and starts the new session; texts in `lib/context.ts`.
 - **Endpoint:** `POST /api/handoff`. **State:** `handoffs`, in memory: a restart in between forgets the request.
-- In a coordinated project the new session replaces the old one in the project's record (`threadMoved`). Where project and thread are on different machines, the project's machine learns of it from the marks (`replaced`), within a few seconds. A thread is known by machine *and* session id.
+- In a coordinated project the new session replaces the old one in the project's record (`threadMoved`). Where project and thread are on different machines, the project's machine learns of it from the marks (`replaced`) in that machine's next answer, and takes it over in the same step (`takeHandovers`, called by `pollNode`). A thread is known by machine *and* session id.
 - The old session is left as it is; `replaceMark` (`lib/marks.ts`) marks it handled and notes its successor in `replaced`. On the page such a session, while handled, does not count as waiting although `state.json` still has its old question (`listState`, `stillHandled` in `home.js`: only a new message ends that), and `replacedTag` leads to the successor. The server's `jobStateOf` does not look at marks.
 
 ### Coordinated projects
