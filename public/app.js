@@ -733,7 +733,7 @@ function wireMemory(root, r) {
   const press = () => list.querySelectorAll("[data-memdel]").forEach((b) => (b.onclick = async () => {
     const tg = targetOf(b), n = Number(b.dataset.memdel), at = Number(b.dataset.at), e = m.list.find((x) => x.n === n && x.at === at); if (!e || !stillThere(tg)) return;
     if (!confirm(`${t("Delete this entry from the project memory? New threads will not be given it any more.")}\n\n${e.text.length > 300 ? e.text.slice(0, 300) + "…" : e.text}`)) return;
-    b.disabled = true; if (!(await projectOp(tg, "forget", { n, at }))) { b.disabled = false; await poll(); }
+    b.disabled = true; if (!(await projectOp(tg, "forget", { n, at, by: e.by, text: e.text, pinned: !!e.pinned }))) { b.disabled = false; await poll(); }
   }));
   const load = async () => {
     if (!m.open || m.busy || m.rev === r.notesRev) return; m.busy = true;

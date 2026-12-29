@@ -12,10 +12,12 @@ const NAME = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.(ask|answer)$/, MA
 const uid = () => process.getuid?.() ?? -1;
 export const boxPath = (port: number | string, base = "/tmp") => join(base, `quarterdeck-${uid()}-${port}`);
 
-/** Is the folder there, a real one, ours, and closed to others? Made when it is missing. */
+/** Is the folder there, a real one, ours, and closed to others? Both sides ask this before they touch anything in it. */
+export function boxGood(dir: string): boolean { try { const s = lstatSync(dir); return s.isDirectory() && s.uid === uid() && (s.mode & 0o077) === 0; } catch { return false; } }
+/** …made when it is missing. */
 export function boxReady(dir: string): boolean {
   try { mkdirSync(dir, { mode: 0o700 }); } catch (e: any) { if (e?.code !== "EEXIST") return false; }
-  try { const s = lstatSync(dir); return s.isDirectory() && s.uid === uid() && (s.mode & 0o077) === 0; } catch { return false; }
+  return boxGood(dir);
 }
 /** An ask as it was sent, null for anything else. */
 export function parseAsk(s: string): Ask | null {

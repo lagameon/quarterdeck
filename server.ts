@@ -1,6 +1,6 @@
 // quarterdeck — remote control for Claude Code over Tailscale.
 // One Bun process: HTTP API + static UI + WebSocket PTY hub + transcript tail.
-import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync, renameSync, unlinkSync } from "node:fs";
+import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync, unlinkSync } from "node:fs";
 import webpush from "web-push";
 import { Terminal as HeadlessTerm } from "@xterm/headless";
 import { parseMenu } from "./menu";
@@ -20,6 +20,7 @@ import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, 
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, type Memory } from "./lib/pjmemory";
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
+import { replaceFile } from "./lib/replacefile";
 import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
 import { mergeBranch } from "./lib/land";
@@ -1682,12 +1683,13 @@ setInterval(() => handoffTick().catch((e) => console.warn(`[handoff] ${e?.messag
 //   questions   a thread's menu or permission prompt goes to the user as always; the coordinator is only told
 //   landing     a Claude thread works on a branch of its own; merging it into the folder is the user's click (/api/land)
 // `kept`: the memory of projects that were removed, by folder. To remove a project and create it again is the way out when its coordinator is gone.
-const pj: { projects: Project[]; kept?: Record<string, Memory> } = { projects: [], ...(confRead("projects.json", {}) || {}) };
+// `heard`: what was answered to the requests of other machines, "<machine>/<id>", as long as they are still asked (relayAnswers).
+const pj: { projects: Project[]; kept?: Record<string, Memory>; heard?: Record<string, string> } = { projects: [], ...(confRead("projects.json", {}) || {}) };
 for (const p of pj.projects) memoryOf(p);                                   // notes from before there was a memory become entries of it
-// Beside it and moved into place: with a full disk the old record stays, and what was to be saved is reported as not saved.
+// With a full disk the old record stays, and what was to be saved is reported as not saved.
 function pjSave() {
   let f = join(CONF_DIR, "projects.json"); try { f = realpathSync(f); } catch {}                                          // it may be a link into the user's own collection of settings
-  try { writeFileSync(f + ".new", JSON.stringify(pj, null, 2), { mode: 0o600 }); renameSync(f + ".new", f); } catch (e) { try { unlinkSync(f + ".new"); } catch {} throw e; }
+  replaceFile(f, JSON.stringify(pj, null, 2));
 }
 // The hourly limit is a guard against a project that spins (coordinator and thread answering each other without end), not a
 // budget for honest work: four busy threads reach 40 reports and instructions in an hour easily. So it grows with the number
@@ -1875,7 +1877,7 @@ async function pjRecord(p: Project, t: Thread, st: "idle" | "asking" | "gone", m
     const use = { ...(j?.use ? { today: j.use.d, week: j.use.w } : {}), ...(j?.ctx?.used ? { context: j.ctx.used } : {}), ...(tokens ? { total: tokens } : {}) }; if (Object.keys(use).length) more.use = use;
   }
   const b = st === "idle" ? parseBlock(msg.text) : null, review = st === "idle" && /^review-/.test(t.name) ? parseReview(msg.text) : null;
-  let r: Report; try { r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(st !== "asking" ? { noted: t.noted?.length || 0 } : {}), ...(review ? { review } : {}) }); }
+  let r: Report; try { r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(st !== "asking" ? { noted: (t.noted || []).filter((n) => memoryOf(p).list.some((e) => e.n === n)).length } : {}), ...(review ? { review } : {}) }); }
   catch (e: any) {
     const why = String(e?.message || e).slice(0, 200), key = `${p.id}/${t.name}`; if (!pjUnwritten.has(key)) sendAll({ title: `⚠ ${p.name}`, body: tr("The report of {name} could not be saved ({why}). It is tried again.", { name: t.name, why }), url: "/", tag: `pjwrite:${p.id}` });
     pjUnwritten.set(key, why); console.warn(`[project] ${p.name}: the report of ${t.name} could not be written down: ${why}`); return false;
@@ -1988,26 +1990,26 @@ function qdOfThread(p: Project, t: Thread): string {
   const cmd = t.node ? nodeState.get(t.node)?.data?.machine?.qd : `${QD} --box "${BOX}"`; return typeof cmd === "string" && cmd ? `${cmd} -p ${p.id} --as ${t.name}` : "";
 }
 const pjStarting = new Map<string, Thread>();                  // "<project>/<name>": being started, so that it can write before its start is confirmed
-/** Change the memory and save it. All in one go, nothing is awaited: two that write at the same moment come one after the other. */
-function pjMemory(p: Project, who: string, argv: string[]): string {
-  const before = structuredClone(memoryOf(p)), t = who ? p.threads.find((x) => x.name === who) || pjStarting.get(`${p.id}/${who}`) : undefined, all = t && !p.threads.includes(t) ? [...p.threads, t] : p.threads, noted = all.map((x) => x.noted);
-  const r = memoryCommand(p.memory!, who, argv); if (!r.changed) return r.text;
-  if (t && r.added) t.noted = [...(t.noted || []), r.added];
-  if (r.removed) for (const x of all) if (x.noted?.includes(r.removed)) x.noted = x.noted.filter((n) => n !== r.removed);
-  try { pjSave(); } catch (e: any) { p.memory = before; all.forEach((x, i) => (x.noted = noted[i])); console.warn(`[project] ${p.name}: the project memory could not be saved: ${e?.message || e}`); return `NOT saved: the project memory could not be written to disk (${e?.message || e}). Nothing was changed.`; }
-  console.log(`[project] ${p.name}: memory: ${who || "coordinator"}: ${argv[0]} #${r.added ?? r.removed ?? argv[1]}`); return r.text;
+/** Change the memory and save it. All in one go, nothing is awaited: two that write at the same moment come one after the other. `t`: the thread that
+ *  speaks, null = the coordinator or the user. `heard`: the key of a request from another machine, saved in the same moment as what it did. */
+function pjMemory(p: Project, t: Thread | null, argv: string[], heard = ""): string {
+  const before = structuredClone(memoryOf(p)), noted = t?.noted, r = memoryCommand(p.memory!, t && { name: t.name, id: (t.key ||= crypto.randomUUID()) }, argv);
+  if (!r.changed && (!heard || argv[0] === "notes")) return r.text;          // a refusal is kept too: later it might not be one any more
+  if (t && r.added) t.noted = [...(t.noted || []), r.added]; if (heard) (pj.heard ||= {})[heard] = r.text;
+  try { pjSave(); } catch (e: any) { p.memory = before; if (t) t.noted = noted; if (heard) delete pj.heard![heard]; console.warn(`[project] ${p.name}: the project memory could not be saved: ${e?.message || e}`); return `NOT saved: the project memory could not be written to disk (${e?.message || e}). Nothing was changed.`; }
+  console.log(`[project] ${p.name}: memory: ${t?.name || "coordinator"}: ${argv[0]} #${r.added ?? argv[1]}`); return r.text;
 }
 /** A thread speaks: `from` is the machine it was heard on. It may use the memory and nothing else. */
-function pjThreadSays(p: Project, as: string, argv: string[], from: string): string {
+function pjThreadSays(p: Project, as: string, argv: string[], from: string, heard = ""): string {
   const t = p.threads.find((x) => x.name === as) || pjStarting.get(`${p.id}/${as}`);
   if (!t || t.node !== from) return `Nothing was done: there is no thread ${as} on this machine in the project ${p.name}`;
   if (!THREAD_COMMANDS.includes(argv[0])) return `Nothing was done: a thread can only use ${THREAD_COMMANDS.join(", ")}`;
-  return pjMemory(p, as, argv);
+  return pjMemory(p, t, argv, heard);
 }
 // The memory is on the machine of the coordinator. A thread elsewhere speaks to the Quarterdeck of its own machine, which cannot call the
 // hub: the hub finds the request in the listing it fetches every few seconds anyway (pollNode) and brings the answer.
 type Relay = { id: string; project: string; as: string; argv: string[]; shown?: boolean; done: (text: string) => void };
-const relays = new Map<string, Relay>(), relayed = new Map<string, string>(), RELAY_MS = 30_000;
+const relays = new Map<string, Relay>(), relaying = new Set<string>(), RELAY_MS = 30_000;
 /** What waits here for the hub; from then on it may have been carried out. */
 const relaysShown = () => [...relays.values()].slice(0, 20).map((r) => { r.shown = true; return { id: r.id, project: r.project, as: r.as, argv: r.argv }; });
 async function pjAsk(project: string, argv: string[], as: string): Promise<string> {
@@ -2021,11 +2023,17 @@ async function pjAsk(project: string, argv: string[], as: string): Promise<strin
     relays.set(id, { id, project, as, argv, done });
   });
 }
+/** Carry out what threads on another machine ask, once each: also when the answer is lost, or this server is started again, before it has arrived. */
 async function relayAnswers(node: string, asks: any[]) {
-  for (const a of asks.slice(0, 20)) {
+  if (relaying.has(node)) return; relaying.add(node);                          // one listing at a time: an older one must not bring back what a newer one has settled
+  try { await relayOnce(node, asks.slice(0, 20)); } finally { relaying.delete(node); }
+}
+async function relayOnce(node: string, asks: any[]) {
+  const open = new Set(asks.map((a) => `${node}/${a?.id}`)); for (const k of Object.keys(pj.heard || {})) if (k.startsWith(node + "/") && !open.has(k)) delete pj.heard![k];   // it has its answer, or has given up
+  for (const a of asks) {
     const key = `${node}/${a?.id}`, ask = parseAsk(JSON.stringify(a)); if (!ask || typeof a.id !== "string") continue;
-    if (!relayed.has(key)) { const p = pj.projects.find((x) => x.id === ask.project); relayed.set(key, p ? pjThreadSays(p, ask.as, ask.argv, node) : "unknown project"); if (relayed.size > 500) relayed.delete(relayed.keys().next().value!); }   // carried out once, however often it is seen
-    await machine(node, "/api/pj-answer", { id: a.id, text: relayed.get(key) }).catch(() => {});                       // it is still in the next listing then
+    const p = pj.projects.find((x) => x.id === ask.project), text = pj.heard?.[key] ?? (p ? pjThreadSays(p, ask.as, ask.argv, node, key) : "unknown project");
+    await machine(node, "/api/pj-answer", { id: a.id, text }).catch(() => {});                       // it is still in the next listing then
   }
 }
 setInterval(() => {
@@ -2048,7 +2056,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
       if (t.done) return `${t.name}  [${t.agent}]  finished (does not count; "send" brings it back)`;
       return `${t.name}${j && j.name && j.name !== t.name && j.name !== `${p.name} · ${t.name}` ? ` ("${j.name}")` : ""}  [${t.agent}${p.roots.length > 1 ? " on " + nodeLabel(t.node) : ""}]  ${st === "offline" ? `offline (${nodeLabel(t.node)} cannot be reached, so nothing is known about it)` : st}${land?.ahead ? `  (ready to merge: ${land.ahead} commit${land.ahead > 1 ? "s" : ""} on its branch)` : ""}${j?.detail ? "  — " + String(j.detail).slice(0, 100) : ""}`; }).join("\n");
   }
-  if (MEMORY_COMMANDS.includes(cmd)) return pjMemory(p, "", argv);
+  if (MEMORY_COMMANDS.includes(cmd)) return pjMemory(p, null, argv);
   if (cmd === "read") { const t = find(rest[0] || ""); if (!t) return "no such thread — see: threads"; const tx = await threadLast(t, snap); return tx.length ? tx.join("\n---\n") : "(nothing written yet)"; }
   if (cmd === "report") {                                    // printed exactly as the thread wrote it, nothing added
     const t = find(rest[0] || ""), n = Number(String(rest[1] || "").replace(/^#/, "")); if (!rest[0]) return "usage: report <thread-name> [number] — see: reports";
@@ -2114,6 +2122,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
   const name = threadName(flags.name || ""), task = rest.join(" ").trim(), agent = flags.agent === "codex" ? "codex" : "claude";
   if (!name || !task) return 'usage: start --agent claude|codex --name <short-name> "task"';
   if (find(name)) return `a thread named ${name} exists already — use: send ${name} "…"`;
+  if (pjStarting.has(`${p.id}/${name}`)) return `a thread named ${name} is being started already — nothing was started`;
   if (p.threads.filter((t) => threadOpen(t, stateOf(t, snap))).length >= p.maxThreads) return `limit reached: ${p.maxThreads} open threads in this project. Mark a thread whose task is finished with "done <name>", or give the work to an existing thread.`;
   const node = flags.on ? nodeByName(flags.on) : p.roots[0].node; if (node === null) return `unknown machine "${flags.on}". This project is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
   const root = p.roots.find((r) => r.node === node); if (!root) return `this project has no folder on ${nodeLabel(node)}. It is on: ${p.roots.map((r) => nodeLabel(r.node)).join(", ")}`;
@@ -2201,9 +2210,9 @@ async function pjAct(b: any) {
     if (Array.isArray(b.roots)) p.roots = [p.roots[0], ...cleanRoots(b.roots).filter((r) => r.node !== "")];
     pjSave(); return json({ ok: true });                       // new threads get the new instructions; the coordinator is not told by itself
   }
-  if (b.op === "forget") {                                    // an entry of the project memory; `at` says which form of it was shown
-    const e = memoryOf(p).list.find((x) => x.n === Number(b.n)); if (!e || e.at !== b.at) return json({ error: tr("This has changed since it was shown — look again") }, 409);
-    const out = pjMemory(p, "", ["forget", String(e.n)]); return out.startsWith("removed") ? json({ ok: true }) : json({ error: out }, 500);
+  if (b.op === "forget") {                                    // an entry of the project memory, sent as it was shown: only that is removed
+    const e = memoryOf(p).list.find((x) => x.n === Number(b.n)); if (!e || e.at !== b.at || e.text !== b.text || e.by !== b.by || !!e.pinned !== b.pinned) return json({ error: tr("This has changed since it was shown — look again") }, 409);
+    const out = pjMemory(p, null, ["forget", String(e.n)]); return out.startsWith("removed") ? json({ ok: true }) : json({ error: out }, 500);
   }
   if (b.op === "pause") { p.paused = "paused by you"; pjSave(); return json({ ok: true }); }
   if (b.op === "resume") {

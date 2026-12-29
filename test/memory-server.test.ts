@@ -1,7 +1,7 @@
 // The project memory through real servers: a hub with a project and a second machine, `scripts/qd` as threads run it, with and without a
 // network. Invented home folders; stand-ins for `claude` and `tmux` keep the text a session is started with.
 import { afterAll, beforeAll, expect } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canListen, portTest } from "./port";
@@ -13,7 +13,7 @@ const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { re
 const until = async (what: () => unknown, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await what()) return true; return false; };
 const url = (m: M, p: string) => `http://127.0.0.1:${m.port}${p}`, get = (p: string) => fetch(url(hub, p)).then((r) => r.json()) as Promise<any>;
 const post = async (p: string, b: object) => { const r = await fetch(url(hub, p), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); return { status: r.status, d: (await r.json()) as any }; };
-const sh = async (cmd: string[]) => { const x = Bun.spawn(cmd, { env: { PATH: process.env.PATH || "", HOME: join(T, "nobody") }, stdout: "pipe", stderr: "pipe" }); return (await new Response(x.stdout).text()).trim(); };
+const sh = async (cmd: string[]) => { const x = Bun.spawn(cmd, { env: { PATH: process.env.PATH || "", HOME: join(T, "nobody"), QUARTERDECK_TEST_SPEED: "10" }, stdout: "pipe", stderr: "pipe" }); return (await new Response(x.stdout).text()).trim(); };
 const qd = (as: string, ...a: string[]) => sh([process.execPath, QD, "--port", String(hub.port), "-p", "pm", ...(as ? ["--as", as] : []), ...a]);
 const boxed = (box: string, as: string, ...a: string[]) => sh([process.execPath, QD, "--port", "1", "--box", box, "-p", "pm", ...(as ? ["--as", as] : []), ...a]);     // nothing listens on port 1: as in Codex's sandbox
 const stored = (id = "pm") => JSON.parse(read(join(hub.conf, "projects.json"))).projects.find((p: any) => p.id === id), texts = () => stored().memory.list.map((e: any) => e.text);
@@ -22,7 +22,7 @@ const boot = async (m: M) => {
   if (!(await until(() => fetch(url(m, "/api/hello")).then((r) => r.ok, () => false)))) throw new Error("the test server did not start:\n" + read(join(m.dir, "log")));
 };
 // a third machine that asks the same thing again and again, as one does whose answer got lost on the way; and once in the name of a thread that does not run there
-const ASKS = [{ id: "ask-1", project: "pm", as: "lost", argv: ["note", "said once"] }, { id: "ask-2", project: "pm", as: "a", argv: ["note", "in the name of another"] }], answers: any[] = [];
+const ASKS: { id: string; project: string; as: string; argv: string[] }[] = [{ id: "ask-1", project: "pm", as: "lost", argv: ["note", "said once"] }, { id: "ask-2", project: "pm", as: "a", argv: ["note", "in the name of another"] }], answers: any[] = [];
 const old = canListen ? Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (r) => { if (new URL(r.url).pathname !== "/api/pj-answer") return Response.json({ jobs: [], pjAsks: ASKS }); answers.push(await r.json()); return new Response("lost", { status: 500 }); } }) : (null as any);
 const thread = (name: string, id: string, node = "") => ({ name, agent: "claude", node, at: 1, id, state: "idle", done: 1 });
 beforeAll(async () => {
@@ -82,13 +82,55 @@ portTest("a project that is removed and created again in its folder has its memo
   mkdirSync(join(hub.proj, "sub2")); const b = await create(join(hub.proj, "sub2")); expect(await say(b.d.id, "notes")).toBe("(the project memory is empty)");
   const a = await create(cwd); expect(a.status).toBe(200); expect(await say(a.d.id, "notes")).toContain("the port is 8123"); expect(await say(a.d.id, "note", "more")).toContain("noted as #2"); expect(JSON.parse(read(join(hub.conf, "projects.json"))).kept).toEqual({});
 }, 20_000);
-portTest("no letter box, or nobody who empties it: qd says that nothing was saved", async () => {
-  expect(await boxed(join(T, "missing"), "a", "note", "x")).toContain("NOT done, nothing was saved"); expect(await boxed(join(T, "missing"), "a", "note", "x")).toContain("PROJECT MEMORY");
+portTest("no letter box, or nobody who takes the letter: qd says that nothing was saved, and leaves nothing; taken without an answer: it says that this is not known", async () => {
+  const none = await boxed(join(T, "missing"), "a", "note", "x"); expect(none).toContain("NOT done, nothing was saved"); expect(none).toContain("PROJECT MEMORY"); expect(existsSync(join(T, "missing"))).toBe(false);
+  const quiet = join(T, "quiet"), taken = join(T, "taken"); for (const d of [quiet, taken]) mkdirSync(d, { mode: 0o700 }); const one = boxed(quiet, "a", "note", "x"), two = boxed(taken, "a", "note", "x"), letters = (d: string) => readdirSync(d).filter((f) => f.endsWith(".ask"));
+  expect(await until(() => letters(quiet).length === 1 && letters(taken).length === 1, 5000)).toBe(true); unlinkSync(join(taken, letters(taken)[0]));
+  const said = await one; expect(said).toContain("did not answer"); expect(said).toContain("nothing was saved"); expect(readdirSync(quiet)).toEqual([]); expect(await two).toContain("not known whether this was done");
+}, 20_000);
+// ── from here on: what a review reproduced
+const at = (project: string, as: string, ...argv: string[]) => post("/api/pj", { project, as, argv }).then((r) => r.d.text as string), folder = (n: string) => { const d = join(hub.proj, n); mkdirSync(d); return d; }, create = (cwd: string) => post("/api/project", { op: "create", cwd, name: "again" }).then((r) => r.d.id as string);
+portTest("a new thread with the name of an old one, after the project was removed and created again, cannot touch the old one's entry", async () => {
+  const cwd = folder("again"), one = await create(cwd); expect(await at(one, "", "start", "--name", "same", "do it")).toStartWith("started same"); expect(await at(one, "same", "note", "old data")).toStartWith("noted as #1");
+  await post("/api/project", { op: "remove", id: one }); const two = await create(cwd); expect(await at(two, "", "start", "--name", "same", "do it")).toStartWith("started same");
+  expect(await at(two, "same", "forget", "1")).toStartWith("Nothing was changed"); expect(await at(two, "same", "replace", "1", "mine")).toStartWith("Nothing was changed"); expect(stored(two).memory.list.map((e: any) => e.text)).toEqual(["old data"]);
+  expect(await at(two, "same", "note", "new data")).toStartWith("noted as #2"); expect(await at(two, "same", "replace", "2", "newer")).toStartWith("replaced #2"); expect(await at(two, "same", "forget", "2")).toStartWith("removed #2"); expect(await at(two, "", "forget", "1")).toStartWith("removed #1");
+}, 20_000);
+portTest("a request of another machine is carried out once, also when the hub is started again before the answer has arrived", async () => {
+  const of = (id: string) => answers.filter((x) => x.id === id).map((x) => x.text as string), ask = async (id: string, ...argv: string[]) => { ASKS.push({ id, project: "pm", as: "lost", argv }); expect(await until(() => of(id).length)).toBe(true); return of(id)[0]; }, drop = (id: string) => ASKS.splice(ASKS.findIndex((a) => a.id === id), 1);
+  const gone = await ask("r1", "note", "deleted later"), kept = await ask("r2", "note", "v1"), n = (s: string) => /#(\d+)/.exec(s)![1]; expect(await ask("r3", "replace", n(kept), "v2")).toStartWith("replaced"); drop("r2"); expect(await ask("r4", "replace", n(kept), "v3")).toStartWith("replaced"); drop("r4"); expect(await ask("r5", "forget", n(gone))).toStartWith("removed"); drop("r5");
+  hub.server!.kill(); await hub.server!.exited; const seen = answers.length; await boot(hub); const since = (id: string) => answers.slice(seen).filter((x) => x.id === id).map((x) => x.text); expect(await until(() => since("r1").length && since("r3").length)).toBe(true);
+  expect(texts()).not.toContain("deleted later"); expect(texts()).toContain("v3"); expect(texts()).not.toContain("v2"); expect(since("r1")[0]).toBe(gone); expect(since("r3")[0]).toBe(of("r3")[0]);       // …and the answer is the one of then
+  drop("r1"); drop("r3"); await until(async () => { await at("pm", "a", "note", "x" + Math.random()); return !Object.keys(JSON.parse(read(join(hub.conf, "projects.json"))).heard).some((k) => /r[1-5]$/.test(k)); }); expect(Object.keys(JSON.parse(read(join(hub.conf, "projects.json"))).heard).filter((k) => /r[1-5]$/.test(k))).toEqual([]);   // no longer asked: forgotten
+}, 60_000);
+portTest("the page removes an entry only as it was shown: pinned meanwhile, or with another text at the same time, it stays", async () => {
+  const n = Number(/#(\d+)/.exec(await at("pm", "a", "note", "shown like this"))![1]), now = async () => (await get("/api/project-memory?project=pm")).list.find((e: any) => e.n === n), forget = async (e: any) => (await post("/api/project", { op: "forget", id: "pm", n, at: e.at, by: e.by, text: e.text, pinned: !!e.pinned })).status;
+  const shown = await now(); await at("pm", "", "pin", String(n)); expect(await forget(shown)).toBe(409); const pinned = await now(); expect(await forget({ ...pinned, text: "said in the same millisecond" })).toBe(409); expect(await forget({ ...pinned, by: "b" })).toBe(409);
+  await at("pm", "", "unpin", String(n)); expect(await forget(pinned)).toBe(409); expect(await now()).toBeTruthy(); expect(await forget(await now())).toBe(200); expect(await now()).toBeUndefined();
+}, 20_000);
+portTest("saving leaves other files beside projects.json alone, and none of its own", async () => {
+  const mine = join(hub.conf, "projects.json.new"); writeFileSync(mine, "somebody's"); expect(await at("pm", "a", "note", "saved beside it")).toStartWith("noted"); expect(read(mine)).toBe("somebody's"); unlinkSync(mine); expect(readdirSync(hub.conf).filter((f) => f.startsWith("projects.json"))).toEqual(["projects.json"]);
 });
+portTest("qd writes nothing into a letter box that the server would refuse", async () => {
+  const real = join(T, "real"), link = join(T, "link"), open = join(T, "open"); mkdirSync(real, { mode: 0o700 }); symlinkSync(real, link); mkdirSync(open); chmodSync(open, 0o777);
+  for (const [d, looked] of [[link, real], [open, open]]) { const out = await Promise.race([boxed(d, "a", "note", "x"), Bun.sleep(2000).then(() => "still waiting")]); expect(readdirSync(looked)).toEqual([]); expect(out).toContain("NOT done, nothing was saved"); }
+}, 20_000);
+portTest("two starts of one name at the same moment: one thread, and the other start is refused", async () => {
+  const cwd = folder("twice"), id = await create(cwd), out = await Promise.all(["one", "two"].map((task) => at(id, "", "start", "--name", "twin", task))); expect(out.filter((s) => s.startsWith("started twin")).length).toBe(1); expect(out.filter((s) => s.includes("twin is being started already")).length).toBe(1);
+  expect(stored(id).threads.map((t: any) => t.name)).toEqual(["twin"]); expect(await at(id, "", "start", "--name", "twin", "three")).toContain("exists already");
+}, 20_000);
+portTest("an entry that was removed before the start was confirmed is not counted in the first report", async () => {
+  const cwd = folder("count"), id = await create(cwd), cmd = `"${process.execPath}" "${QD}" --port ${hub.port} -p ${id}`; writeFileSync(join(hub.dir, "early"), `${cmd} --as early note 'gone soon'\n${cmd} --as early note 'stays'\n${cmd} forget 1\n`);
+  expect(await at(id, "", "start", "--name", "early", "do it")).toStartWith("started early"); writeFileSync(join(hub.dir, "early"), ""); expect(stored(id).memory.list.map((e: any) => e.text)).toEqual(["stays"]);
+  const t = stored(id).threads[0].id, sid = `${t}-0000-4000-8000-000000000000`, now = new Date().toISOString(), dir = join(hub.dir, "home/.claude/projects/p"); mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, sid + ".jsonl"), [{ type: "user", message: { role: "user", content: "do it" } }, { type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "RESULT: finished" }] } }].map((d, i) => JSON.stringify({ timestamp: now, uuid: `u${i}`, ...d })).join("\n") + "\n");
+  writeFileSync(join(hub.dir, "home/.claude/jobs", t, "state.json"), JSON.stringify({ sessionId: sid, name: "early", state: "done", tempo: "idle", cwd, originCwd: cwd, createdAt: now, updatedAt: now, inFlight: { tasks: 0, queued: 0, kinds: [] } }));
+  let l = ""; expect(await until(async () => (l = await at(id, "", "reports")).startsWith("#1"))).toBe(true); expect(l).toContain("[project memory: 1 added]");
+}, 30_000);
 portTest("the page: newest first; an entry is removed only in the form that was shown, and only that one", async () => {
   await qd("a", "note", "wrong <b>one</b>"); const l = await get("/api/project-memory?project=pm"), e = l.list[0], n = l.list.length; expect(e).toMatchObject({ text: "wrong <b>one</b>", by: "a" }); expect(l.rev).toBe((await project()).notesRev);
-  const forget = (b: object) => post("/api/project", { op: "forget", id: "pm", n: e.n, at: e.at, ...b }); expect(await qd("a", "replace", String(e.n), "right now")).toContain("replaced"); expect((await forget({})).status).toBe(409); expect(texts()).toContain("right now");
-  const at = (await get("/api/project-memory?project=pm")).list[0].at; expect((await forget({ at, n: 9999 })).status).toBe(409); expect((await forget({ at })).status).toBe(200); expect(texts().length).toBe(n - 1); expect(texts()).not.toContain("right now"); expect((await forget({ at })).status).toBe(409); expect((await fetch(url(hub, "/api/project-memory?project=nope"))).status).toBe(404);
+  const forget = (b: object) => post("/api/project", { op: "forget", id: "pm", n: e.n, at: e.at, by: e.by, text: e.text, pinned: false, ...b }); expect(await qd("a", "replace", String(e.n), "right now")).toContain("replaced"); expect((await forget({})).status).toBe(409); expect(texts()).toContain("right now");
+  const last = (await get("/api/project-memory?project=pm")).list[0], now = { at: last.at, text: last.text }; expect((await forget({ ...now, n: 9999 })).status).toBe(409); expect((await forget(now)).status).toBe(200); expect(texts().length).toBe(n - 1); expect(texts()).not.toContain("right now"); expect((await forget(now)).status).toBe(409); expect((await fetch(url(hub, "/api/project-memory?project=nope"))).status).toBe(404);
 }, 20_000);
 portTest("what cannot be written to disk is reported as not saved, and is not there", async () => {
   const before = texts(); chmodSync(hub.conf, 0o500); let out = ""; try { out = await qd("a", "note", "for a full disk"); } finally { chmodSync(hub.conf, 0o700); }

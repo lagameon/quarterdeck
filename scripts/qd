@@ -7,6 +7,8 @@
 //   --box <folder>  where to leave the request when the server cannot be reached over the network, as in Codex's sandbox (lib/qdbox.ts)
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { boxGood } from "../lib/qdbox";
+import { paced } from "../lib/reports";
 const a = process.argv.slice(2), o: Record<string, string> = { "--port": process.env.QUARTERDECK_PORT || "7690", "-p": "", "--as": "", "--box": "" };
 while (a.length && Object.hasOwn(o, a[0])) { const k = a.shift()!; o[k] = a.shift() || ""; }
 const port = o["--port"], ask = { project: o["-p"], as: o["--as"], argv: a };
@@ -15,8 +17,8 @@ const LOST = `NOT done, nothing was saved. If this was for the project memory, p
 const UNSURE = `There was no answer in time, so it is not known whether this was done. Look with "notes" before you do it again.`;
 /** Leave the request as a file and wait for the answer. The file is there or gone as a whole, so it is known whether the server has taken it. */
 async function byBox(dir: string): Promise<string> {
-  const f = join(dir, crypto.randomUUID()); writeFileSync(f + ".tmp", JSON.stringify(ask), { mode: 0o600, flag: "wx" }); renameSync(f + ".tmp", f + ".ask");
-  for (const end = Date.now() + 40_000; Date.now() < end; await Bun.sleep(100)) if (existsSync(f + ".answer")) { const t = readFileSync(f + ".answer", "utf8"); try { unlinkSync(f + ".answer"); } catch {} return t; }
+  if (!boxGood(dir)) throw new Error("it is not there, or not a folder of this user alone"); const f = join(dir, crypto.randomUUID()); writeFileSync(f + ".tmp", JSON.stringify(ask), { mode: 0o600, flag: "wx" }); renameSync(f + ".tmp", f + ".ask");
+  for (const end = Date.now() + paced(40_000); Date.now() < end; await Bun.sleep(100)) { if (!boxGood(dir)) return fail(UNSURE) as never; if (existsSync(f + ".answer")) { const t = readFileSync(f + ".answer", "utf8"); try { unlinkSync(f + ".answer"); } catch {} return t; } }
   try { unlinkSync(f + ".ask"); } catch { return fail(UNSURE) as never; }
   return fail(`Quarterdeck did not answer. ${LOST}`) as never;
 }

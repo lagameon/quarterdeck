@@ -4,7 +4,9 @@
 //
 // Nothing is cut or dropped without a word: an entry that is too long and one too many are refused, and a starting text that cannot
 // hold all of it says how many are missing and how to read them.
-export type Entry = { n: number; text: string; by: string; at: number; pinned?: true };   // by: the thread's name, "" = the coordinator · at: written or replaced, 0 = not known
+export type Entry = { n: number; text: string; by: string; who?: string; at: number; pinned?: true };   // by: the thread's name, "" = the coordinator, only to be shown · who: the thread itself (Author.id) · at: written or replaced, 0 = not known
+/** The thread that speaks; null = the coordinator. A name can be given again when a project is created anew, the id is this one thread's. */
+export type Author = { name: string; id: string } | null;
 export type Memory = { top: number; rev: number; list: Entry[] };                           // top: the last number given out, none is used twice · rev: goes up with every change
 
 export const ENTRY_MAX = 2000, ENTRIES_MAX = 300;
@@ -27,9 +29,9 @@ export const newestFirst = (l: Entry[]) => [...l].sort((a, b) => b.at - a.at || 
 const line = (e: Entry) => `- #${e.n} (${e.by ? `thread ${e.by}` : "coordinator"}, ${day(e.at)}${e.pinned ? ", pinned" : ""}): ${e.text.replace(/\n/g, "\n  ")}`;
 const size = (l: Entry[]) => l.reduce((s, e) => s + line(e).length + 1, 0);
 
-export type Done = { text: string; changed: boolean; added?: number; removed?: number };
-/** One command. `who`: the thread's name, "" = the coordinator. `argv` as it was typed: an entry may contain what elsewhere is a flag. */
-export function memoryCommand(m: Memory, who: string, argv: string[], now = Date.now()): Done {
+export type Done = { text: string; changed: boolean; added?: number };
+/** One command. `argv` as it was typed: an entry may contain what elsewhere is a flag. */
+export function memoryCommand(m: Memory, who: Author, argv: string[], now = Date.now()): Done {
   const [cmd = "", ...rest] = argv, no = (text: string): Done => ({ text, changed: false });
   if (cmd === "notes") return no(m.list.length ? newestFirst(m.list).map(line).join("\n") : "(the project memory is empty)");
   const writes = cmd === "note" || cmd === "replace", usage = no(writes ? `NOT saved. usage: ${cmd === "note" ? "note" : "replace <number>"} 'text'` : `Nothing was changed. usage: ${cmd} <number> — see: notes`);
@@ -37,22 +39,23 @@ export function memoryCommand(m: Memory, who: string, argv: string[], now = Date
   if (cmd !== "note") {
     const n = /^#?(\d+)$/.exec(rest.shift() || "")?.[1]; if (!n || (!writes && rest.length)) return usage;
     e = m.list.find((x) => x.n === Number(n)); if (!e) return no(`Nothing was changed: there is no entry #${n} — see: notes`);
-    if (who && e.by !== who) return no(`Nothing was changed: #${n} was written by ${e.by ? `thread ${e.by}` : "the coordinator"}. You can change only your own entries; if it is wrong, say so in your report.`);
+    if (who && e.who !== who.id) return no(`Nothing was changed: #${n} was written by ${e.by ? `${e.by === who.name ? "an earlier thread" : "thread"} ${e.by}` : "the coordinator"}. You can change only your own entries; if it is wrong, say so in your report.`);
   }
   const full = () => no(`Nothing was changed: the pinned entries may have ${PINNED_MAX} characters together, as every new thread is given them whole. Unpin one, or make them shorter.`);
+  const mine = { by: who?.name || "", ...(who ? { who: who.id } : {}) };
   const pinnedWith = (x: Entry) => size([...m.list.filter((y) => y.pinned && y.n !== x.n), x]);
   if (writes) {
     const text = clean(rest.join(" ")); if (!text) return usage;
     if (text.length > ENTRY_MAX) return no(`NOT saved: the entry has ${text.length} characters, ${ENTRY_MAX} are allowed. Say it shorter, or make several entries of it.`);
     const same = m.list.find((x) => x.text === text); if (same) return no(`Nothing was added: #${same.n} says exactly this already.`);
     if (e) {
-      const next: Entry = { ...e, text, by: who, at: now }; if (e.pinned && pinnedWith(next) > PINNED_MAX) return full();
-      Object.assign(e, next); m.rev++; return { text: `replaced #${e.n}. It now says: ${text}`, changed: true };
+      const next: Entry = { n: e.n, text, ...mine, at: now, ...(e.pinned ? { pinned: true } : {}) }; if (e.pinned && pinnedWith(next) > PINNED_MAX) return full();
+      m.list[m.list.indexOf(e)] = next; m.rev++; return { text: `replaced #${e.n}. It now says: ${text}`, changed: true };
     }
     if (m.list.length >= ENTRIES_MAX) return no(`NOT saved: the project memory is full (${ENTRIES_MAX} entries). The coordinator can make room: forget <number>.`);
-    m.list.push({ n: ++m.top, text, by: who, at: now }); m.rev++; return { text: `noted as #${m.top}: ${text}`, changed: true, added: m.top };
+    m.list.push({ n: ++m.top, text, ...mine, at: now }); m.rev++; return { text: `noted as #${m.top}: ${text}`, changed: true, added: m.top };
   }
-  if (cmd === "forget") { m.list = m.list.filter((x) => x !== e); m.rev++; return { text: `removed #${e!.n}: ${e!.text}`, changed: true, removed: e!.n }; }
+  if (cmd === "forget") { m.list = m.list.filter((x) => x !== e); m.rev++; return { text: `removed #${e!.n}: ${e!.text}`, changed: true }; }
   if (cmd === "pin") { if (pinnedWith({ ...e!, pinned: true }) > PINNED_MAX) return full(); e!.pinned = true; m.rev++; return { text: `pinned #${e!.n}: every new thread is given it`, changed: true }; }
   if (cmd === "unpin") { delete e!.pinned; m.rev++; return { text: `unpinned #${e!.n}`, changed: true }; }
   return usage;

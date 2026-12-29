@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENTRIES_MAX, ENTRY_MAX, PINNED_MAX, START_MAX, memoryCommand, memoryOf, memoryStart, type Memory } from "../lib/pjmemory";
 import { boxReady, parseAsk, putAnswer, takeAsks } from "../lib/qdbox";
+import { replaceFile } from "../lib/replacefile";
 import { threadBrief, type Project } from "../lib/projects";
 
 const empty = (): Memory => ({ top: 0, rev: 0, list: [] }), DAY = 86_400_000, T0 = Date.parse("2026-12-01T12:00:00");
-const say = (m: Memory, who: string, ...a: string[]) => memoryCommand(m, who, a, T0 + m.rev * DAY), texts = (m: Memory) => m.list.map((e) => e.text);
+const say = (m: Memory, who: string, ...a: string[]) => memoryCommand(m, who ? { name: who, id: `id-${who}` } : null, a, T0 + m.rev * DAY), texts = (m: Memory) => m.list.map((e) => e.text);
 
 test("an entry has its text, its author and its time, and may contain what elsewhere is a flag", () => {
   const m = empty(); expect(say(m, "tests", "note", "use", "--name", "x\r\nsecond\x1b[31m line").text).toBe("noted as #1: use --name x\nsecond[31m line");
-  expect(m.list).toEqual([{ n: 1, text: "use --name x\nsecond[31m line", by: "tests", at: T0 }]); expect(say(m, "", "notes").text).toBe("- #1 (thread tests, 2026-12-01): use --name x\n  second[31m line");
+  expect(m.list).toEqual([{ n: 1, text: "use --name x\nsecond[31m line", by: "tests", who: "id-tests", at: T0 }]); expect(say(m, "", "notes").text).toBe("- #1 (thread tests, 2026-12-01): use --name x\n  second[31m line");
 });
 test("what cannot be stored is refused and said, never cut or dropped", () => {
   const m = empty(); expect(say(m, "a", "note", "x".repeat(ENTRY_MAX + 1)).text).toStartWith("NOT saved"); expect(say(m, "a", "note", "  ").text).toStartWith("NOT saved"); expect(m).toEqual(empty());
@@ -21,7 +22,7 @@ test("what cannot be stored is refused and said, never cut or dropped", () => {
 test("a thread changes only its own entries and cannot pin; the coordinator may change any", () => {
   const m = empty(); say(m, "a", "note", "from a"); say(m, "b", "note", "from b"); say(m, "", "note", "from the coordinator");
   for (const n of ["1", "3"]) for (const c of [["forget", n], ["replace", n, "mine now"]]) expect(say(m, "b", ...c).text).toStartWith("Nothing was changed"); expect(texts(m)).toEqual(["from a", "from b", "from the coordinator"]);
-  expect(say(m, "b", "replace", "#2", "better").changed).toBe(true); expect(say(m, "b", "forget", "2").removed).toBe(2); expect(say(m, "", "replace", "1", "corrected").changed).toBe(true); expect(m.list[0]).toMatchObject({ n: 1, text: "corrected", by: "" }); expect(say(m, "", "forget", "1").removed).toBe(1);
+  expect(say(m, "b", "replace", "#2", "better").changed).toBe(true); expect(say(m, "b", "forget", "2").text).toStartWith("removed #2"); expect(say(m, "", "replace", "1", "corrected").changed).toBe(true); expect(m.list[0]).toMatchObject({ n: 1, text: "corrected", by: "" }); expect(say(m, "", "forget", "1").text).toStartWith("removed #1");
   for (const bad of [["forget"], ["forget", "3", "4"], ["forget", "3x"], ["forget", "99"], ["replace", "3"], ["pin", "all"]]) expect(say(m, "", ...bad).changed).toBe(false); expect(texts(m)).toEqual(["from the coordinator"]);
   say(m, "a", "note", "new"); expect(m.list.at(-1)!.n).toBe(4); say(m, "a", "forget", "4"); say(m, "a", "note", "newer"); expect(m.list.at(-1)!.n).toBe(5);            // a number that was given out is not used again
 });
@@ -48,6 +49,10 @@ test("a thread is given the memory before its task, told how to write before it 
   const none = threadBrief(p, "new", "Count."); expect(none).toContain("under the heading PROJECT MEMORY"); expect(none).not.toContain(" note 'text'");       // a machine with an older Quarterdeck: no command that would not work
 });
 
+test("a file is replaced as a whole; one that is in the way is neither written to nor removed", () => {
+  const f = join(B, "record"), way = join(B, "in-the-way"); writeFileSync(f, "old"); writeFileSync(way, "somebody's"); expect(() => replaceFile(f, "new", way)).toThrow(); expect([f, way].map((x) => readFileSync(x, "utf8"))).toEqual(["old", "somebody's"]);
+  replaceFile(f, "new"); expect(readFileSync(f, "utf8")).toBe("new"); mkdirSync(join(B, "folder")); expect(() => replaceFile(join(B, "folder"), "x", join(B, "own"))).toThrow(); expect(existsSync(join(B, "own"))).toBe(false);
+});
 // ── the letter box
 const B = mkdtempSync(join(tmpdir(), "qd-box-test-")); afterAll(() => rmSync(B, { recursive: true, force: true }));
 const ID = "0f0e0d0c-1111-4222-8333-444455556666", ask = JSON.stringify({ project: "p", as: "a", argv: ["notes"] });

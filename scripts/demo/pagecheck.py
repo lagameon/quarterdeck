@@ -458,7 +458,7 @@ def memory(b):
     pause(W, 4300); ok("it stays open through the refreshes, without fetching again", W.locator(".pjmem-e").first.is_visible() and len(W.asks) == 1)
     W.locator("[data-memdel]").nth(1).tap(); pause(W, 200); ok("deleting asks first, and names the entry", W.asked and "TZ=UTC" in W.asked[-1] and not sent(W, "/api/project"))
     W.yes = True; W.st["api"]["/api/project-memory"] = {"rev": 8, "list": [entries[0], entries[2]]}; W.p.update({"notes": 2, "notesRev": 8}); W.locator("[data-memdel]").nth(1).tap(); pause(W, 700)
-    ok("confirmed: that entry, in the form that was shown", sent(W, "/api/project") == [{"op": "forget", "id": "5ea2c4", "n": 2, "at": T0}]); ok("the number and the list follow", "Project memory · 2" in W.inner_text(".pjmem") and W.locator(".pjmem-e").count() == 2 and "TZ=UTC" not in W.inner_text(".pjmem"))
+    ok("confirmed: that entry, in the form that was shown", sent(W, "/api/project") == [{"op": "forget", "id": "5ea2c4", "n": 2, "at": T0, "by": "", "text": entries[1]["text"], "pinned": True}]); ok("the number and the list follow", "Project memory · 2" in W.inner_text(".pjmem") and W.locator(".pjmem-e").count() == 2 and "TZ=UTC" not in W.inner_text(".pjmem"))
     Z.locator(".pjmem summary").tap(); pause(Z, 300); zh = Z.inner_text(".pjmem"); ok("Chinese", all(x in zh for x in ("项目记忆 · 3", "协调者", "日期不详", "置顶", "删除")) and not any(x in zh for x in ("Project memory", "Delete", "Pinned")))
     return [W, N, SW, SN, Z, O, ON, OS]
 
