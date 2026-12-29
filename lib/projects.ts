@@ -6,6 +6,7 @@
 // This file holds what can be tested without a server: the record shapes, the texts given to the coordinator and
 // to threads, argument parsing for `qd`, thread states, and the round-trip limiter.
 
+import { memoryHow, memoryOf, memoryReminder, memoryStart, type Memory } from "./pjmemory";
 import { OPENING, cutMiddle } from "./reports";
 
 export type Root = { node: string; cwd: string };                          // node "" = the hub itself
@@ -16,6 +17,7 @@ export type Thread = {
   state?: ThreadState; landed?: string;                                      // last state reported · branch head that was merged
   since?: number; nudged?: number;                                           // working since · when the coordinator was last told it is still at it
   said?: string;                                                             // the mark of the last message reported (msgMark); "" = it had none when it was started, absent = not looked at yet
+  noted?: number[];                                                           // the entries it has added to the project memory since its last report
   user?: string[];                                                           // what the user wrote to it directly since its last report
   done?: number;                                                             // when it was marked finished: out of the way and not counted, until it is given work again
 };
@@ -27,7 +29,7 @@ export type Project = {
   reportLimit?: number;                                                      // a report up to this many characters is sent whole (absent = "projectReportLimit" in config.json, 8000)
   dailyTokens?: number; quotaStop?: number;                                  // budget: tokens a day for the whole project · pause when the account's quota reaches this percent (0/absent = no limit)
   budgetDay?: string; quotaOver?: boolean;                                   // the user resumed past the budget today · …past the quota mark, until it falls below again
-  notes: string[]; created: number;
+  memory?: Memory; notes: string[]; created: number;                          // what later threads need to know (lib/pjmemory.ts) · its form up to 0.5.0, taken over when the server starts
 };
 export type ThreadState = "starting" | "working" | "idle" | "asking" | "gone" | "offline";   // offline: its machine cannot be reached, so nothing is known about it
 /** A thread that still counts: its session exists, or may exist (its machine cannot be asked), and it has not been marked finished. */
@@ -86,14 +88,18 @@ export function coordinatorPrompt(p: Project, qd: string, label: (node: string) 
   ${qd} read <name>                                        a thread's latest messages, whole
   ${qd} report <name> [number]                             a thread's report, whole: the last one, or the one with that number
   ${qd} reports                                            the last reports, with their numbers and whether they reached you
-  ${qd} note "text"                                        add a line to the project notes (every new thread is given them)
+  ${qd} note 'text'                                        add an entry to the project memory: every new thread is given it when it starts
+  ${qd} notes                                              the project memory, with the number of each entry and who wrote it
+  ${qd} replace <number> 'text'                            correct an entry
+  ${qd} forget <number>                                    remove an entry
+  ${qd} pin <number>                                       give an entry to every new thread also when the memory has grown too long for all of it ("unpin" takes that back)
   ${qd} rename <name>|coordinator "New name"               change what a thread, or this conversation, is called in the user's lists
   ${qd} review <name>                                      start a reviewer for a thread's finished work — the other agent, which did not write it; its verdict arrives as a report
   ${qd} done <name>                                        mark a thread finished: it leaves the user's lists and no longer counts; "send" brings it back
 
 ${many ? `The project is on these machines: ${machineList(p, label)}. A thread runs on one of them; choose with --on (default: ${label(p.roots[0].node)}).\n\n` : ""}Rules:
 - A new, separate piece of work gets a new thread, named after the task. Work that belongs to what an existing thread is doing — a follow-up, a correction, the next step of the same thing — goes to that thread with "send"; look at "threads" first.
-- A thread is for a task, not for ever. When its task is finished and nothing waits to be merged, mark it with "done". Do not keep giving unrelated work to an old thread because it is there: its conversation only grows, and a fresh thread with a well-written task does better. Put what later threads must know into the project notes with "note".
+- A thread is for a task, not for ever. When its task is finished and nothing waits to be merged, mark it with "done". Do not keep giving unrelated work to an old thread because it is there: its conversation only grows, and a fresh thread with a well-written task does better. Threads write what a later one needs to know into the project memory, and each new one reads it at its start; "reports" shows how many entries a thread has added. Add what only you know with "note" — decisions and their reason, traps, where things are, how to verify; not status — and correct or remove what is wrong.
 - Before you call work that matters ready to merge — anything a wrong result would be costly for — have it looked at with "review": a thread's own word that its tests pass is not evidence. Pass the reviewer's findings to the thread with "send"; tell the user the verdict.
 - At most ${p.maxThreads} threads at a time; finished ones do not count. Threads cannot start threads.
 - Write each task so that it can be understood without this conversation.
@@ -118,7 +124,11 @@ export function adoptPrompt(p: Project, qd: string, label: (node: string) => str
   ${qd} reports                                            the last reports, with their numbers and whether they reached you
   ${qd} start --agent claude|codex --name <short-name>${p.roots.length > 1 ? " --on <machine>" : ""} "task"
                                                            start a new thread (at most ${p.maxThreads} in all)
-  ${qd} note "text"                                        add a line to the project notes (new threads are given them)
+  ${qd} note 'text'                                        add an entry to the project memory: every new thread is given it when it starts
+  ${qd} notes                                              the project memory, with the number of each entry and who wrote it
+  ${qd} replace <number> 'text'                            correct an entry
+  ${qd} forget <number>                                    remove an entry
+  ${qd} pin <number>                                       give an entry to every new thread also when the memory has grown too long for all of it ("unpin" takes that back)
   ${qd} rename <name>|coordinator "New name"               change what a thread, or this conversation, is called in the user's lists
   ${qd} review <name>                                      start a reviewer for a thread's finished work — the other agent, which did not write it; its verdict arrives as a report
   ${qd} done <name>                                        mark a thread finished: it leaves the user's lists and no longer counts; "send" brings it back
@@ -126,7 +136,7 @@ export function adoptPrompt(p: Project, qd: string, label: (node: string) => str
 From now on:
 - When a thread stops, a message beginning with "[report from thread …]" arrives here by itself with its last words. ${HOW_REPORTS_ARRIVE} Do not poll for it.
 - Give a follow-up to the thread it belongs to with "send"; a new, separate piece of work gets a new thread, named after the task. Write tasks so they can be understood without this conversation.
-- A thread is for a task, not for ever: when its task is finished and nothing waits to be merged, mark it with "done" (finished threads do not count towards the limit). Do not keep giving unrelated work to an old thread because it is there — its conversation only grows. Put what later threads must know into the project notes with "note".
+- A thread is for a task, not for ever: when its task is finished and nothing waits to be merged, mark it with "done" (finished threads do not count towards the limit). Do not keep giving unrelated work to an old thread because it is there — its conversation only grows. Threads write what a later one needs to know into the project memory, and each new one reads it at its start; "reports" shows how many entries a thread has added. Add what only you know with "note" — decisions and their reason, traps, where things are, how to verify; not status — and correct or remove what is wrong.
 - A thread that works on a branch of its own has its work merged by the user with a button in Quarterdeck, not by you.
 - Before you call work that matters ready to merge, have it looked at with "review": a thread's own word that its tests pass is not evidence. Pass the reviewer's findings to the thread with "send"; tell the user the verdict.
 - When a thread asks a question: answer it yourself with "send" if the way forward is obvious or ordinary good practice, and mention it in your next summary. If it is a real decision — it changes what the user asked for, deletes or overwrites something, costs something, or is a matter of taste the user would care about — do not answer: tell the user here, in a paragraph that begins with "NEEDS YOU:".
@@ -169,13 +179,20 @@ After the three opening lines come the findings as a list, most serious first, e
 }
 
 /** What every thread is told before its task. */
-export function threadBrief(p: Project, name: string, task: string): string {
+/** …`qd`: the command prefix with which this thread writes into the project memory, "" = its machine has none. */
+export function threadBrief(p: Project, name: string, task: string, qd = ""): string {
   return `You are the worker thread "${name}" in the project "${p.name}". A coordinator gave you the task below and reads only your final message, so end with a short, complete report: what you did, what you checked, what is left open. Pictures and files you made are listed with your report by themselves. Stay inside your task — other threads work on other parts. Do not start sub-agents or background sessions. If you need a decision, do not use a question tool: write the question with its options as plain text and stop; the coordinator will answer.
 
 ${OPENING}
-${p.instructions.trim() ? `\nAbout this project:\n${p.instructions.trim()}\n` : ""}${p.notes.length ? `\nProject notes so far:\n${p.notes.slice(-30).map((n) => "- " + n).join("\n")}\n` : ""}
+${p.instructions.trim() ? `\nAbout this project:\n${p.instructions.trim()}\n` : ""}
+${memoryStart(memoryOf(p), qd)}
+
+${memoryHow(qd)}
+
 Your task:
-${task.trim()}`;
+${task.trim()}
+
+${memoryReminder(qd)}`;
 }
 
 /** Does the coordinator's latest message ask for the user? Only then is its "finished" worth a push. */

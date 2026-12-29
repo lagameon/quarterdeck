@@ -21,6 +21,7 @@ export type Report = {
   files: string[];                                                          // added or changed, relative to dir
   use?: { today?: number; week?: number; context?: number; total?: number }; // tokens: Claude Code by day and week, Codex in all
   user?: string[];                                                          // what the user wrote to the thread directly since its previous report
+  noted?: number;                                                            // entries it added to the project memory since its previous report; absent = from before they were counted
   block: Block | null; review?: Review;
   delivery: { state: "waiting" | "sent" | "delivered" | "failed"; tries: number; sentAt?: number; at?: number; via?: "message" | "typed"; why?: string;
     to?: string; from?: number; first?: number;                             // the coordinator it was sent to · how long its transcript was, and what time it was, before the first try

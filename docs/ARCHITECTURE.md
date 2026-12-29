@@ -54,13 +54,14 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | `vapid.json`, `subscriptions.json`, `push_state.json` | push | Push keys · subscribed devices · since when no device is reachable |
 | `notify_prefs.json` | push | Per-session setting and quiet hours |
 | `marks.json` | `setMarks`, `lib/marks.ts` | Pinned and handled sessions, and what is put off until later (with the time and what it was about) |
-| `projects.json` | coordinated projects | Projects, their threads, notes, limits |
+| `projects.json` | coordinated projects | Projects, their threads, memory, limits. Written beside and moved into place (`pjSave`) |
 | `codex_tmux.json` | Codex | Codex session id → the tmux session it runs in |
 | `selfcheck.json` | self-check | The last result |
 | data: `stats_cache.json` | `lib/stats.ts` | Token counts per day, hour and session, read offset per transcript; `v` is raised when its form changes, and it is then rebuilt from the transcripts |
 | data: `uploads/` | attachments | Files for sessions without a usable project folder |
 | data: `reports/<project>/<n>.json` | `Ledger` (`lib/reports.ts`) | One report of a thread each, in full, with its delivery state; kept when the project is removed |
 | data: `reports/<project>/files-<thread>.json` | `folderMark` | How the folder looked at the thread's last report, to tell what changed since |
+| `/tmp/quarterdeck-<uid>-<port>/` (`QUARTERDECK_BOX`) | `lib/qdbox.ts` | The letter box of sandboxed threads; made with the first Codex session, each file lives for a second |
 | data: `outbox/` | `peerSend` | The text on its way to a coordinator; each file lives for a second |
 
 The page keeps its own small state in `localStorage` through `store` (chosen tab, language, look, open groups, "seen until", and a snapshot of the last session lists).
@@ -247,7 +248,7 @@ A coordinator session hands work to threads (Claude Code or Codex, on any machin
 - **Where:** *coordinated projects* in `server.ts`; `lib/projects.ts` has the types, `threadState`, `Limiter`, and the
   texts a coordinator, thread or reviewer is given; `lib/reports.ts` has everything about a report that needs no server. A project's record lives on the machine its coordinator runs on.
 - **`scripts/qd`** is what the coordinator runs. It passes its arguments to `POST /api/pj` on the same machine; `pjCommand` carries them out and answers in plain text.
-- **`POST /api/project`** is the page's side (`pjAct`): `op` = `create`, `update`, `pause`, `resume`, `remove`, `land`, `review`, `done`, `reopen`.
+- **`POST /api/project`** is the page's side (`pjAct`): `op` = `create`, `update`, `pause`, `resume`, `remove`, `land`, `review`, `done`, `reopen`, `forget`.
 - **`/api/land`** works on the machine that has the branch: GET shows what would be merged (`diff=1` adds the diff), POST merges (`landInfo`, `actLand`; the merge itself is `mergeBranch` in `lib/land.ts`).
 - **`machine(node, path, body)`** is the one way to call any machine's API, this one included.
 - **`projectThreadModel`** in the config (`PJ_MODEL`) is the model of the Claude threads started by `pjCommand`, reviewers included; without it, the account's default.
@@ -287,6 +288,18 @@ It is on disk before anything is noted as dealt with (`settled` in `pjTick`, `Le
 Either way it waits while a menu is open at the coordinator. A report is `delivered` only when a message with its project, thread and number, later than the first sending, appears in the coordinator's own transcript (`isReport`), and only then does it count for the `Limiter`.
 Otherwise it is sent again, five times at most, then it is `failed`: shown by `qd reports` and `undelivered`, pushed to the user, and tried again when the project is resumed. *Known limit:* a report not delivered yet counts as delivered when the user pastes its heading line to the coordinator: a typed report looks the same.
 Notices (merged, still working) take the same way through `tellCoordinator`, but are kept in memory only.
+
+**Project memory** (`lib/pjmemory.ts`; what was `notes` up to 0.5.0, taken over by `memoryOf`): entries with number, text, author and time in the project's record. `memoryCommand` carries out
+`note`, `notes`, `replace`, `forget`, and for the coordinator `pin` and `unpin`; `pjMemory` saves, all in one go without an `await` in between, and takes the change back when the disk refuses. A thread uses `qd` with `--as <name>`
+(`qdOfThread`) and can do nothing else with it (`pjThreadSays`); who calls itself what is taken on trust, as everything on this machine is. `threadBrief` puts `memoryStart` (the pinned and the newest entries in full, at most `START_MAX`, and a line about the rest), how to write
+(`memoryHow`) and, at its very end, `memoryReminder` into the starting text; every `send` ends with the reminder too, except a line for the program itself (`/…`, `!…`, `#…`). A report keeps how many entries came since the one before (`noted`), shown by `qd reports`. Two ways lead to the memory when the thread cannot reach this server:
+
+- *Codex's sandbox* has no network, not even to this machine. `qd` then leaves the request as a file in the letter box (`lib/qdbox.ts`) and waits for the answer there. Whoever is in the sandbox can write there, so nothing but a thread's memory commands is ever carried out from it.
+- *A thread on another machine* asks its own Quarterdeck, which shows the request in `/api/sessions` (`pjAsks`); the hub finds it with its next poll and brings the answer (`relayAnswers`, `POST /api/pj-answer`). `machine.qd` in the same listing is the command of that machine; one too old to have it makes the thread put its entries into its report instead.
+
+A project that is removed leaves its memory under `kept` in `projects.json`, by folder; a project created there again takes it over.
+
+The page gets the number (`notes`) and a counter of changes (`notesRev`) with the listing and fetches the entries when they are unfolded: `GET /api/project-memory?project=`; `op: "forget"` of `/api/project` removes one, if it still is what was shown (`at`).
 
 **For the page:** `GET /api/report?project=&n=` is a report in full; `GET /api/report-picture?project=&n=&file=<index>` serves a picture among its files. The path comes from the record, never from the request,
 and `readPicture` opens it only when the real file is inside the thread's working copy or the project folder. Pictures on another machine are listed, not shown.

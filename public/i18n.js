@@ -128,6 +128,7 @@ const zh = {
   "This one has to be answered in the conversation.": "这个问题要到对话里回答。", "Usage": "用量", "Machines": "机器", "A machine needs a look": "有机器需要看一下", "Try the new home page": "试试新首页", "Back to the old home page": "回到旧首页",
   "no open threads": "没有进行中的对话串", "It did not answer in time.": "它没有及时回应。", "It refuses the connection: Quarterdeck is probably not running there.": "它拒绝了连接：那台机器上的 Quarterdeck 可能没有在运行。", "Its name was not found on the network.": "在网络上找不到它的名字。", "No connection: Quarterdeck may not be running there, or its name was not found.": "连接不上：那台机器上的 Quarterdeck 可能没有在运行，或者找不到它的名字。", "There is no way to it over the network.": "网络上没有通往它的路。", "The check was broken off before it answered.": "它还没回应，检查就中断了。", "It answers, but does not accept this machine: check its owner and its Tailscale login.": "它有回应，但不接受这台机器：请检查它的所有者设置和 Tailscale 登录。", "It could not be reached.": "连接不到它。",
   "move": "移动", "open": "打开", "choose": "选答案", "handled": "已处理", "later": "稍后", "undo": "撤销", "by project": "按项目",
+  "Project memory": "项目记忆", "date not known": "日期不详", "Delete": "删除", "Nothing yet. Threads write here what a later one needs to know.": "还没有内容。对话串会把后来者需要知道的事写在这里。", "Delete this entry from the project memory? New threads will not be given it any more.": "从项目记忆里删除这一条？之后的新对话串不会再看到它。",
 };
 // Where one English word needs two translations, the second use has a key of its own; this is what English shows for it.
 const en = { "stopped (thread)": "stopped" };

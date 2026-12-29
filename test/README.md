@@ -26,6 +26,7 @@ bullet blinks, a table drawn as a box. Each of those is now a test built on what
 
 | `codex-server.test.ts`, `keys-server.test.ts` | Which Codex record belongs to which terminal, notifications, `projectThreadModel`; the first keys to a terminal nobody had opened. Through a server of its own, with stand-ins for `claude`, `codex` and `tmux`. |
 | `reports.test.ts`, `reports-server.test.ts` | Reports of a project's threads: what is cut and how it says so, the three opening lines, when a thread counts as finished, holding, sending again, restart, pictures. The second through a server of its own, with a stand-in for `claude` that shows menus and takes messages. |
+| `pjmemory.test.ts`, `memory-server.test.ts` | The project memory: who may change what, what a new thread is given of it, two that write at once, a full disk, a sandbox without network, a thread on another machine. The second through two servers of its own. |
 | `home.test.ts` | The one list: what surfaces where, in which order, nothing twice, and how reports and reviews change it. |
 | `asked.test.ts` | An answer reaches only the question it was given to: the rule, and through a real server that writes into a terminal. |
 | `marks.test.ts` | What a page may store as pinned, handled and later. |

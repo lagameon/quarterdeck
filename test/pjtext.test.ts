@@ -9,6 +9,10 @@ test("a notice from Quarterdeck", () => {
   expect(parseNotice("[from Quarterdeck] The user merged thread fix's branch.")).toBe("The user merged thread fix's branch.");
   expect(parseNotice("hello")).toBeNull();
 });
+test("the project memory, also as a thread calls it", () => {
+  expect(parseQdOps(`${QD} notes; ${QD} forget 3`)).toEqual([{ cmd: "notes" }, { cmd: "forget", text: "3" }]);
+  expect(parseQdOps(`"/usr/local/bin/bun" "/srv/quarterdeck/scripts/qd" --port 7690 --box "/tmp/quarterdeck-501-7690" -p 39a538 --as 固件 note 'the port is 8123'`)).toEqual([{ cmd: "note", text: "the port is 8123" }]);
+});
 test("qd calls in a command", () => {
   expect(parseQdOps(`${QD} send 固件 "重跑过夜测试，用候选版 13；完成后报告 \\"通过\\" 或失败原因"`)).toEqual([{ cmd: "send", name: "固件", text: '重跑过夜测试，用候选版 13；完成后报告 "通过" 或失败原因' }]);
   expect(parseQdOps(`${QD} start --agent codex --name tests "Write unit tests for count_words"`)).toEqual([{ cmd: "start", agent: "codex", name: "tests", text: "Write unit tests for count_words" }]);

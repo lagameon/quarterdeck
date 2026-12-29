@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|memory]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -436,7 +436,33 @@ def look(b):
     W.evaluate("document.querySelector('[data-setlook=classic]').click()"); W.wait_for_load_state(); pause(W, 1500); ok("back to classic: as recorded again", W.evaluate(LOOK_READ, [LOOK_KEYS["home"].split(";"), LOOK_PROPS]) == was["home"])
     return [*V.values(), *A.values(), T, Zp, C0, M1, M2, SW, SN, SZ, TS, TC, PS, PN, PC, BL]
 
-PARTS = {"dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
+def memory(b):
+    """The project memory on a project's page: folded, newest first, plain text, removed only after a question; in both looks, English and Chinese, tablet and phone."""
+    print("project memory"); day = 86_400_000; T0 = 1766700000000
+    entries = [{"n": 3, "text": "The port is 8123.\n<img src=x onerror=\"window.hit = 1\"> <b>not bold</b>", "by": "ranking", "at": T0 + 2 * day}, {"n": 2, "text": "Run the tests with TZ=UTC: two of them compare dates. " + "x" * 300, "by": "", "at": T0, "pinned": True}, {"n": 1, "text": "from an older version", "by": "", "at": 0}]
+    def at(w, h, look_="classic", lang="en", shown=True):
+        pg = open_page(b, w, h, lang=lang); pg.evaluate("([k, l]) => { localStorage.setItem('look', k); localStorage.setItem('lang', l) }", [look_, lang]); pg.p = next(p for p in pg.st["api"]["/api/sessions"]["projects"] if p["name"] == "Search rewrite")
+        if shown: pg.p.update({"notes": 3, "notesRev": 7})
+        pg.st["api"]["/api/project-memory"] = {"rev": 7, "list": copy.deepcopy(entries)}; pg.asks = []; pg.on("request", lambda r: pg.asks.append(r.url) if "project-memory" in r.url else None)
+        pg.goto(S.BASE + "/#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"); pg.reload(); return pg
+    W, N, SW, SN, Z, O, ON, OS = at(1180, 820), at(390, 844), at(1180, 820, "soft"), at(390, 844, "soft"), at(1180, 820, "soft", "zh"), at(1180, 820, shown=False), at(390, 844, shown=False), at(1180, 820, "soft", shown=False); pause(OS, 1500)
+    places = "[...document.querySelectorAll('#dash .projhead > .prow, #dash .coord > .chead, #dash .coord > .clast2, #dash .trow, #dash .tgh')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })"
+    for name, pg, bare in (("tablet", W, O), ("phone", N, ON), ("Soft", SW, OS)): x = pg.evaluate(places); ok(f"{name}: nothing above it has moved ({len(x)} places)", len(x) > 5 and x == bare.evaluate(places))
+    ok("a machine whose Quarterdeck has no memory shows nothing", O.locator(".pjmem").count() == 0)
+    for name, pg in (("tablet", W), ("phone", N), ("Soft, tablet", SW), ("Soft, phone", SN)):
+        box = pg.locator("#dash .pjmem"); ok(f"{name}: folded, with the number, and not fetched yet", box.count() == 1 and box.inner_text().strip().endswith("Project memory · 3") and not pg.asks and not pg.locator(".pjmem-e").first.is_visible())
+        box.locator("summary").tap(); pause(pg, 300); got = pg.locator(".pjmem-e").all_inner_texts(); ok(f"{name}: newest first, with author and date", len(got) == 3 and "ranking" in got[0] and "Dec 27, 2025" in got[0] and "Coordinator" in got[1] and "Pinned" in got[1] and "date not known" in got[2])
+        ok(f"{name}: plain text, never markup", '<img src=x onerror="window.hit = 1"> <b>not bold</b>' in got[0] and pg.locator(".pjmem-t *").count() == 0 and pg.evaluate("window.hit") is None); ok(f"{name}: nothing sticks out", pg.evaluate("(() => { const c = document.querySelector('.coord').getBoundingClientRect(); return [...document.querySelectorAll('.pjmem *')].every(e => e.getBoundingClientRect().right <= c.right + .5) && document.documentElement.scrollWidth <= innerWidth })()"))
+    if os.environ.get("QD_SHOTS"):
+        for name, pg in (("w", W), ("n", N), ("sw", SW), ("sn", SN)): pg.locator("#dash .coord").screenshot(path=f"{os.environ['QD_SHOTS']}/memory-{name}.png")
+    pause(W, 4300); ok("it stays open through the refreshes, without fetching again", W.locator(".pjmem-e").first.is_visible() and len(W.asks) == 1)
+    W.locator("[data-memdel]").nth(1).tap(); pause(W, 200); ok("deleting asks first, and names the entry", W.asked and "TZ=UTC" in W.asked[-1] and not sent(W, "/api/project"))
+    W.yes = True; W.st["api"]["/api/project-memory"] = {"rev": 8, "list": [entries[0], entries[2]]}; W.p.update({"notes": 2, "notesRev": 8}); W.locator("[data-memdel]").nth(1).tap(); pause(W, 700)
+    ok("confirmed: that entry, in the form that was shown", sent(W, "/api/project") == [{"op": "forget", "id": "5ea2c4", "n": 2, "at": T0}]); ok("the number and the list follow", "Project memory · 2" in W.inner_text(".pjmem") and W.locator(".pjmem-e").count() == 2 and "TZ=UTC" not in W.inner_text(".pjmem"))
+    Z.locator(".pjmem summary").tap(); pause(Z, 300); zh = Z.inner_text(".pjmem"); ok("Chinese", all(x in zh for x in ("项目记忆 · 3", "协调者", "日期不详", "置顶", "删除")) and not any(x in zh for x in ("Project memory", "Delete", "Pinned")))
+    return [W, N, SW, SN, Z, O, ON, OS]
+
+PARTS = {"memory": memory, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]
