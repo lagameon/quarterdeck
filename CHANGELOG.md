@@ -103,6 +103,7 @@ Changes since 0.4.0, up to 2026-12-28.
 - The terminal of a Codex reviewer closes when its verdict has arrived, and a branch you merged by hand is no longer shown as ready to merge.
 - `projectThreadModel` in the config sets the model of the Claude threads a coordinator starts, reviewers included.
 - `scripts/pjcheck.ts` checks this end to end with a server and throw-away sessions of its own (about a minute; merging excepted).
+- `scripts/pjcheck.ts` runs its Codex steps without a trust entry for its folder, and no longer fails when a thread adds a sentence after the text it was asked for.
 
 ### Long sessions
 

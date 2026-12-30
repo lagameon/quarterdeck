@@ -226,10 +226,10 @@ One page for several machines.
 
 - **Where:** `scripts/pjcheck.ts`, run by hand (`bun run pjcheck --cwd <folder>`), never by the server or the GitHub workflow: it needs a Claude login.
 - It starts this checkout's server on a free port with a temporary config, builds a project around a throw-away Haiku session and walks
-  through threads, reports (a long one, one held while a question is open, none while a background command runs), limits, pause, budget, rename and removal; two Codex threads too, when Codex trusts the folder already.
+  through threads, reports (a long one, one held while a question is open, none while a background command runs), limits, pause, budget, rename and removal; two Codex threads too, when Codex is on the machine.
 - **Not covered:** branches and merging (`test/land*.test.ts`), a review (it reads git: `test/reports*.test.ts`), and Codex's questions in its terminal (`test/codex-server.test.ts`).
 - **Clean-up is kept trivial** (the comment above `type Run` says how): nothing is created in the folder, there is no git, Codex's configuration is
-  only read, processes are stopped only through their handles, the temp folder is known by device and inode, a session is touched only while its full id is the recorded one, and its conversation is deleted only once the session is seen to be gone. A killed run is not cleaned up after; the next one says what it left. Keep it that way: `test/pjcheck.test.ts` fails when the script gets the means to do more.
+  not touched, processes are stopped only through their handles, the temp folder is known by device and inode, a session is touched only while its full id is the recorded one, and its conversation is deleted only once the session is seen to be gone. A killed run is not cleaned up after; the next one says what it left. Keep it that way: `test/pjcheck.test.ts` fails when the script gets the means to do more.
 - **Names:** every session of both checks is called `qd self-check` or `qd self-check …` (`lib/selfname.ts`); `watchJobs` and the page's `notifyTransitions` keep those out of pushes, toasts and sounds.
 
 ### Other agents and hooks
