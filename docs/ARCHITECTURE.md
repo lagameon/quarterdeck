@@ -140,6 +140,7 @@ Frames of `/ws/tail` (JSON; field `t`):
 |---|---|---|
 | to page | `events` | `evs`; the first one has `initial: true` and `truncated` |
 | to page | `menu` | The menu on the session's screen, or `null` |
+| to page | `alive` | The answer to every `vis`: the page asks this way whether a stream still leads here |
 | to page | `live` | The reply being written, read off the screen; `settled` = that text is complete, a tool now runs |
 | to page | `run` | A running shell command: seconds, lines so far |
 | to server | `vis` | Whether this page is in front; a watched session sends no "finished" push |
@@ -156,6 +157,8 @@ One real terminal per session, shared by all devices, and a headless copy of its
 - **Endpoints:** `/ws/pty?target=` (to page: `hello`, binary output, `exit`, `blocked`; to server: `in`, `resize`, `redraw`);
   `GET /api/screen?target=` (screen as text, for diagnosis); `POST /api/prompt` (the current menu); `POST /api/keys` (raw keys).
 - **Reading the screen:** `parseMenu` (`menu.ts`), `liveText` / `liveMerge` / `liveTool` (`lib/livetext.ts`), `inputBox` (`lib/notes.ts`), `opensOverview` (drops one Left key).
+- **Countdowns:** `parseMenu` takes the sentence with the time out of the question and into `auto`, only where the dialog itself writes it (`blockTimer`); the same words in a command, a question or an option stay. `menuSig` compares title and options, so anything in them that changes by itself makes every answer look late.
+- **An answer in `/api/keys`** (one with `shown`) must name a question: anything but a non-empty string is refused, or its key would go into a session at work. Keys of the key bar carry no `shown` and are not compared.
 - **State:** `ptys`, at most 24; one without viewers for 30 minutes is closed (the session goes on). `removing` blocks attaching to a session for a minute after it was removed, because attaching would bring it back.
 
 ### Folders, trust and memory
@@ -358,7 +361,9 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Views | `setTab` | `chat`, `term`, `split`, `changes`, `pj`; the choice is remembered per kind of session |
 | Chat | `openChat`, `addEvent`, `renderLive`, `renderActivity`, `follow` | `/ws/tail`; the live preview element becomes the finished message |
 | Background work, tasks | `pollSub`, `pollBg`, `renderBgStrip`, `renderTasks` | |
-| Questions | `renderPrompt`, `pollPrompt` | Menu → card of buttons; an answer is keystrokes |
+| Questions | `renderPrompt`, `readPrompt`, `pollPrompt` | Menu → card of buttons; an answer is keystrokes. `readPrompt` reads what is asked now and believes it, also "nothing"; `pollPrompt` leaves "nothing" to the stream |
+| Contact | `contact`, `streamsAlive` | After failed polls, a pause of 15 s (sleep) or another server build: the card is hidden until it has been read again, and a stream that gives no sign of life in 4 s is opened anew |
+| Dialogs | `openDlg` | The only way a `<dialog>` is opened: it resets `returnValue`, or Esc would count as the OK of the last time (`test/dialogs.test.ts`) |
 | Turn dots | `navInit`, `navBuild` | |
 | Terminal | `openTerm`, `connectPty`, `fitTerm`, `renderKeys` | xterm.js on `/ws/pty`; finger scrolling is sent as mouse wheel |
 | Split view | `setTab("split")`, `fitTerm` | While a question card shows, the terminal must not ask for fewer rows, or the card flickers |

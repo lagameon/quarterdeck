@@ -74,6 +74,8 @@ async function api(path, body, opts = {}) {
   if (etag) { if (apiCache.size > 60) apiCache.clear(); apiCache.set(path, { etag, data: d }); }
   return d;
 }
+/** The only way a dialog is opened. It keeps its returnValue from the last time and Esc does not change it: after one OK, Esc would count as OK. */
+const openDlg = (d) => { d.returnValue = ""; d.showModal(); };
 const short = (p) => (p || "").replace(/^\/(?:Users|home)\/[^/]+/, "~");
 // mcp__server__tool → tool (full name on hover). A bare path shows the file name first, the folder dimmed after it,
 // so the part that matters survives truncation on a phone.
@@ -219,10 +221,21 @@ function loadSnapshot() {
   } catch { return false; }
 }
 
+// Contact with the server was lost (a poll failed, or none ran for a while: the device slept) and is back, or another server process answers
+// than before. What was read from a session's screen until then may be long over, so it is not shown again before it has been read again.
+let okAt = 0, lost = false;
+const serverOf = (node) => { const n = node ? nodeOf(node) : null, q = (node ? n?.data?.machine : data.machine)?.quarterdeck; return node && !n?.online ? "offline" : `${q?.build}:${q?.startedAt}`; };
+function contact() {
+  const back = lost || (okAt && Date.now() - okAt > 15_000), now = cur ? serverOf(cur.node) : "", other = cur?.server && cur.server !== now; okAt = Date.now(); lost = false; if (cur) cur.server = now;
+  if (back) { hn.menus.clear(); tAsk.menus.clear(); lookAtSel(); threadAsksTick(); }
+  if (!cur || !(back || other)) return;
+  if (!$("#promptCard").hidden) { $("#promptCard").hidden = true; readPrompt(cur); }
+  streamsAlive(cur);
+}
 async function poll() {
   try {
-    const [loc, fl] = await Promise.all([api("/api/sessions"), api("/api/fleet").catch(() => null)]);
-    data = mergeFleet(loc, fl);
+    const [loc, fl] = await Promise.all([api("/api/sessions").catch((e) => { lost = true; throw e; }), api("/api/fleet").catch(() => null)]);
+    data = mergeFleet(loc, fl); contact();
     saveSnapshot(loc, fl); document.body.classList.remove("stale");
     notifyTransitions();
     if (typingNow()) { pollPaintDue = true; return; }   // the lists can wait a second; a hitch while typing cannot
@@ -577,6 +590,8 @@ function threadBarTap(name) {
 // choices as buttons. A plain choice is answered right there; anything richer (several answers, steps, typing) opens the thread.
 const tAsk = { menus: new Map(), busy: false, sent: new Map() };
 const simpleMenu = (m) => !!m && !m.multiSelect && !m.hasTabs && Array.isArray(m.options) && m.options.length > 0 && m.options.every((o) => o.checked === null || o.checked === undefined);
+/** Its options can be buttons: only under its own question. One whose question cannot be read is answered in the session. */
+const offered = (m) => simpleMenu(m) && !!plain(m.title);
 // What an answer is for, sent with it: the server compares it with the session's screen and record at the moment it writes, and
 // refuses (`changed`) if something else is asked by then. A machine with an older Quarterdeck does not compare (`checksShown`).
 const shownAs = (menu, act, token, input = menu?.input) => ({ menu: menuSig(menu, input ?? null), input: input ?? null, ...(act ? { act } : {}), token });
@@ -601,12 +616,12 @@ async function threadAsksTick() {
   for (const k of [...tAsk.menus.keys()]) if (!asking.some((x) => sk(x) === k)) tAsk.menus.delete(k);
   if (pjOfCur()?.id !== p.id) return;                                             // the user has gone elsewhere meanwhile
   const html = asking.map((x) => {
-    const m = tAsk.menus.get(sk(x))?.menu, ok = simpleMenu(m), sent = tAsk.sent.get(sk(x)) > Date.now() - 6000;
+    const m = tAsk.menus.get(sk(x))?.menu, ok = offered(m), sent = tAsk.sent.get(sk(x)) > Date.now() - 6000;
     const opts = ok ? m.options.filter((o) => o.n !== m.input).map((o) => `<button type="button" class="ta-opt" data-sk="${esc(sk(x))}" data-node="${esc(x.node || "")}" data-id="${esc(x.id)}" data-n="${o.n}" ${sent ? "disabled" : ""}><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("") : "";
     const what = m?.title || x.note || t("waits for your answer");
-    return `<div class="ta"><div class="ta-h"><span class="chip blocked">⚑ ${esc(x.title || x.name)}</span><span class="ta-q">${esc(String(what).slice(0, 400))}</span><a class="ta-open" href="${threadHref(x)}" data-open="${esc(x.name)}">${t(ok ? "Open" : "Open to answer")}</a></div>${opts ? `<div class="ta-opts">${opts}</div>` : ""}</div>`;
+    return `<div class="ta"><div class="ta-h"><span class="chip blocked">⚑ ${esc(x.title || x.name)}</span><span class="ta-q">${esc(String(what).slice(0, 400))}</span><a class="ta-open" href="${threadHref(x)}" data-open="${esc(x.name)}">${t(ok ? "Open" : "Open to answer")}</a></div>${opts ? `<div class="q-auto" data-auto="${esc(sk(x))}"></div><div class="ta-opts">${opts}</div>` : ""}</div>`;
   }).join("");
-  if (el._html !== html) { el._html = html; el.innerHTML = html; } el._shown = new Map(tAsk.menus);
+  if (el._html !== html) { el._html = html; el.innerHTML = html; } el._shown = new Map(tAsk.menus); el.querySelectorAll("[data-auto]").forEach((x) => showAuto(x, tAsk.menus.get(x.dataset.auto)?.menu));
   if (el.hidden) { el.hidden = false; fitTerm(); }
   if (!el._wired) {
     el._wired = true;
@@ -773,11 +788,11 @@ function openPjDlg(pj, rec) {
     $("#pjCoordPick").onchange = picks; picks();
   }
   if (pj.node) $("#pjRootsRow").hidden = true;                 // a project on another machine stays on that machine
-  $("#pjDlg").dataset.cwd = pj.cwd; $("#pjDlg").dataset.node = pj.node || ""; $("#pjDlg").dataset.id = rec?.id || ""; $("#pjDlg").showModal();
+  $("#pjDlg").dataset.cwd = pj.cwd; $("#pjDlg").dataset.node = pj.node || ""; $("#pjDlg").dataset.id = rec?.id || ""; openDlg($("#pjDlg"));
 }
 /** The dialog for a new project in a folder; with a session, that one is chosen as the coordinator, wherever it runs on that machine. */
 function makeProject(pj, j) {
-  $("#pjDlg").returnValue = ""; openPjDlg(pj, null); if (!j) return;       // Esc leaves returnValue as it was: an "ok" of the last time would create a project
+  openPjDlg(pj, null); if (!j) return;
   const s = $("#pjCoordPick"); if (![...s.options].some((o) => o.value === j.id)) s.add(new Option(j.name, j.id));      // the dialog lists the sessions of its own folder only
   s.value = j.id; s.onchange();
 }
@@ -1367,7 +1382,7 @@ function bringBack(r, why, menu) {
 }
 const CHANGED = () => t("The question changed, your answer was not sent — look again");
 function pick(r, n) {
-  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
+  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = offered(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
   hold(r, t("Sending in a moment: {what}", { what: o.label }), { was: { row: r, menu: m }, path: nb(r.node) + "/api/keys", body: { target: `job:${r.id}`, data: String(n), shown: shownAs(m, activity(r.job), newToken()) },
     done: () => hn.menus.delete(r.key), refused: (why, menu) => bringBack(r, why, menu) });
 }
@@ -1392,7 +1407,7 @@ const replying = () => typingNow() && !!document.activeElement?.matches?.(".drep
 async function lookAtSel() {
   const r = hn.sel && rowOf(hn.sel); if (!r || document.hidden || !newHome() || route().view !== "list") return;
   if (!sideOn()) readLast(r);
-  if (r.kind !== "ask" || !pressable(r) || inWords(r) || hn.asking) return;
+  if (r.kind !== "ask" || !pressable(r) || (inWords(r) && !hn.menus.get(r.key)) || hn.asking) return;      // one that asked in words: only while a menu is known to be in its way
   hn.asking = true; try { hn.menus.set(r.key, (await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` })).menu || null); } catch {} finally { hn.asking = false; }
   if (hn.sel === r.key) { if (!replying()) renderPane(); } else lookAtSel();
 }
@@ -1415,11 +1430,11 @@ function paneHtml(r) {
   let main = "";
   const acts = []; let sec = `${canHandle(r) ? `<button data-e>${t("Handled")}${K("E")}</button>` : ""}${canLater(r) ? `<button data-h class="${hn.later ? "on" : ""}">${t("Later")}${K("H")}</button>` : ""}<a class="btn" href="${convHref(r)}">${t("Open")}${K("⏎")}</a>`;
   if (r.kind === "ask") {
-    const m = pressable(r) ? hn.menus.get(r.key) : undefined, q = simpleMenu(m) ? menuQuestion(m.title, r.text) : r.text;
-    main = r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq">${esc(r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
-    if (simpleMenu(m)) main += `<div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
+    const m = pressable(r) ? hn.menus.get(r.key) : undefined, live = offered(m), q = live ? menuQuestion(m.title, r.text) : r.text;
+    main = !live && r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq">${esc((!live && r.asks?.[0]) || plain(q) || t("waits for your answer"))}</div>`;
+    if (live) main += `<div class="q-auto" data-auto></div><div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
     // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
-    else if (pressable(r) && !r.menuOnly && (inWords(r) || (m === null && r.job?.phase !== "waiting"))) main += doubtNote(r) + replyBox();
+    else if (pressable(r) && !r.menuOnly && ((inWords(r) && !m) || (m === null && r.job?.phase !== "waiting"))) main += doubtNote(r) + replyBox();
     else if (m !== undefined || !pressable(r)) main += `<div class="dnote">${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
     main += unverified(r) + lastHtml(r, q); if (x?.land?.ahead > 0) acts.push(mergeButton(p, x, true), diffButton(x));
   } else if (r.kind === "paused") {
@@ -1466,7 +1481,7 @@ function renderPane() {
   if (!side && !r) { paneChat(null); $("#sheetBody").innerHTML = ""; $("#sheetBody")._html = ""; return; }
   // What is on the screen now, for whatever is pressed next: the row and the menu as they are drawn, not as they may have become.
   hn.shown = r ? { key: r.key, row: r, menu: hn.menus.get(r.key) } : null;
-  const was = host._for; setBlock(host, r ? paneHtml(r) : calmHtml(g), wirePane); host._for = hn.sel; if (was !== hn.sel) host.scrollTop = 0;
+  const was = host._for; setBlock(host, r ? paneHtml(r) : calmHtml(g), wirePane); showAuto(host.querySelector("[data-auto]"), hn.shown?.menu); host._for = hn.sel; if (was !== hn.sel) host.scrollTop = 0;
   paneChat(side ? r : null);
 }
 // The lower part of a wide screen: the selected session's conversation, as it goes on. Opened a moment after the row was
@@ -1665,7 +1680,7 @@ function setTab(tab, byUser) {
   if (!showChat) say.stop(); drawVoice();
   if (showChat && !cur.tailWs) openChat();
   setTimeout(navBuild, 0);
-  if (showChat && cur.target && !cur.codex) pollPrompt();   // once, now; changes then arrive over the chat stream (Claude Code only: Codex's questions are answered in the terminal)
+  if (showChat && cur.target && !cur.codex) readPrompt(cur);   // once, now; changes then arrive over the chat stream (Claude Code only: Codex's questions are answered in the terminal)
   if (!showChat) $("#promptCard").hidden = true;
   sendVisible();
   if (showTerm) { if (!cur.term) openTerm(); else setTimeout(() => fitTerm(true), 30); }
@@ -1683,8 +1698,8 @@ function openChat(opt = {}) {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${nb(cur.node)}/ws/tail?${q}`);
   cur.tailWs = ws; const ctx = cur;
   ws.onmessage = (m) => {
-    const d = JSON.parse(m.data); if (ctx !== cur) return;
-    if (d.t === "menu") { ctx.menuPushed = true; if (!$("#chat").hidden) renderPrompt(d.menu); return; } // menus come with the stream — no polling
+    const d = JSON.parse(m.data); if (ctx !== cur) return; ctx.heardAt = Date.now();
+    if (d.t === "menu") { ctx.menuPushed = true; newest(ctx, ctx.asked = (ctx.asked || 0) + 1); if (!$("#chat").hidden) renderPrompt(d.menu); return; } // menus come with the stream — no polling
     if (d.t === "live") { renderLive(d); return; }
     if (d.t === "run") {                                       // the shell command that is running: time and lines so far, on its box
       const det = d.run && ctx.runningTool && ctx.toolEls.get(ctx.runningTool);
@@ -1714,6 +1729,20 @@ function openChat(opt = {}) {
   };
   ws.onopen = () => { ws._opened = true; ctx.tailFails = 0; sendVisible(); renderActivity(); };
   ws.onclose = () => { if (ctx === cur && !ctx.closing) { if (!ws._opened) ctx.tailFails = (ctx.tailFails || 0) + 1; ctx.tailWs = null; renderActivity(); setTimeout(() => ctx === cur && !ctx.tailWs && openChat(), 2000); } };
+}
+// A connection can be dead without the browser knowing: the device slept while the server was restarted, and nothing has been sent since.
+// Then no message, no question and no "the question is gone" comes any more. Both streams are asked for a sign of life; without one they are opened anew.
+function streamsAlive(ctx) {
+  const at = Date.now(), tail = ctx.tailWs, pty = ctx.ptyWs; ctx.heardAt = ctx.ptyHeardAt = 0;
+  if (tail?.readyState === 1) sendVisible(); if (pty?.readyState === 1) sendPty({ t: "redraw" });
+  setTimeout(() => {
+    if (ctx !== cur || ctx.closing) return; const drop = (ws) => { ws.onclose = ws.onmessage = null; ws.close(); };
+    if (tail?.readyState === 1 && ctx.tailWs === tail && ctx.heardAt < at) {
+      const top = $("#chat").getBoundingClientRect().top, seen = following() ? null : [...$("#events").querySelectorAll(".ev[data-id]")].find((x) => x.getBoundingClientRect().bottom > top);
+      drop(tail); ctx.tailWs = null; openChat({ keep: true, anchor: seen?.dataset.id });
+    }
+    if (pty?.readyState === 1 && ctx.ptyWs === pty && ctx.ptyHeardAt < at) { drop(pty); connectPty(ctx); }
+  }, 4000);
 }
 // The server skips the "finished" push for a session whose page is in front right now.
 function sendVisible() { const ws = cur?.tailWs; if (ws?.readyState === 1) ws.send(JSON.stringify({ t: "vis", v: document.visibilityState === "visible" && !$("#chat").hidden })); }
@@ -2165,7 +2194,7 @@ function connectPty(ctx) {
   ws.binaryType = "arraybuffer"; ctx.ptyWs = ws;
   ws.onopen = () => { ctx.retry = 0; ctx.term.reset(); fitTerm(true); };
   ws.onmessage = (m) => {
-    if (ctx.closing || ctx !== cur) return; // late bytes after a view switch: the terminal is already disposed
+    ctx.ptyHeardAt = Date.now(); if (ctx.closing || ctx !== cur) return; // late bytes after a view switch: the terminal is already disposed
     if (typeof m.data === "string") { const d = JSON.parse(m.data); if (d.t === "blocked") { if (Date.now() - (ctx.blockedAt || 0) > 6000) { ctx.blockedAt = Date.now(); toast(t("← does nothing here: Claude's session overview is the Quarterdeck home page"), 3500); } return; } if (d.t === "exit") { ctx.term.write(`\r\n\x1b[33m${t("[process exited — reopen the session to restart it]")}\x1b[0m\r\n`); ctx.exited = true; } return; }
     ctx.term.write(new Uint8Array(m.data));
   };
@@ -2424,9 +2453,18 @@ async function pollPrompt() {
   const ctx = cur; if (!ctx?.target || ctx.promptBusy) return;
   ctx.promptBusy = true;
   try {
-    const d = await api(nb(ctx.node) + "/api/prompt", { target: ctx.target });
-    if (ctx === cur && (d.menu || !ctx.menuPushed)) renderPrompt(d.menu);   // once the stream delivers menus, "none" comes from the stream only
+    const n = ctx.asked = (ctx.asked || 0) + 1, d = await api(nb(ctx.node) + "/api/prompt", { target: ctx.target });
+    if (ctx === cur && (d.menu || !ctx.menuPushed) && newest(ctx, n)) renderPrompt(d.menu);   // once the stream delivers menus, "none" comes from the stream only
   } catch {} finally { ctx.promptBusy = false; }
+}
+/** Looks at the session's screen are numbered as they are asked for (a frame of the stream: as it arrives): one that comes in after a later one was shown is out of date. */
+const newest = (ctx, n) => { if (n < (ctx.askedShown || 0)) return false; ctx.askedShown = n; return true; };
+/** What is asked right now, read again and shown whatever the card showed: a question that is gone takes its card with it at once. */
+async function readPrompt(ctx) {
+  const n = ctx.asked = (ctx.asked || 0) + 1; let m; try { m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu || null; } catch { if (ctx === cur) setTimeout(() => ctx === cur && readPrompt(ctx), 3000); return; }
+  if (ctx !== cur || $("#chat").hidden) return m; if (!newest(ctx, n)) return ctx.promptWant || null;
+  renderPrompt(m, true); if (!m) setTimeout(pollPrompt, 800);                 // the screen may just have been in the middle of a repaint
+  return m;
 }
 // How far the session's record has come: with it, a question that reads like the last one is still told apart from it.
 async function recordOf(ctx) {
@@ -2436,32 +2474,40 @@ async function recordOf(ctx) {
 // pressed: before each one both are looked at again. Returns false, having said so, when it had to stop.
 async function answerKeys(ctx, q, steps) {
   let n = 0;
-  const stop = (why) => { if (ctx === cur) { ctx.promptSig = ""; q.over = true; pollPrompt(); } toast(`${ctx.title}: ${n ? t("stopped halfway — look at the question there") : t("your answer was not sent")}. ${why}`, 10_000, ctx === cur ? {} : { href: ctx.href }); return false; };
+  const stop = async (why, changed) => {
+    if (ctx === cur) { ctx.promptSig = ""; q.over = true; if (changed) { const m = await readPrompt(ctx); if (m === undefined && ctx === cur) $("#promptCard").hidden = true; if (m === null) why = t("That question is no longer open"); else if (m && menuSig(m, q.input) !== menuSig(q.menu, q.input)) why = t("That question is gone, another one is open now"); } }
+    toast(`${ctx.title}: ${n ? t("stopped halfway — look at the question there") : t("your answer was not sent")}. ${why}`, 10_000, ctx === cur ? {} : { href: ctx.href }); return false;
+  };
   for (const [data, wait] of steps) {
     if (ctx !== cur) return stop(t("You had left the conversation"));
     const shown = shownAs(q.menu, ctx.kind === "job" ? await q.act : 0, q.token, q.input);
-    if (!checksShown(ctx.node)) { const m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu; if (!m || menuSig(m, q.input ?? null) !== shown.menu) return stop(t("The question changed")); }
+    if (!checksShown(ctx.node)) { const m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu; if (!m || menuSig(m, q.input ?? null) !== shown.menu) return stop(t("The question changed"), true); }
     if (ctx !== cur) return stop(t("You had left the conversation"));
-    try { await api(nb(ctx.node) + "/api/keys", { target: ctx.target, data, shown }); } catch (e) { return stop(e.changed ? t("The question changed") : e.message); }
+    try { await api(nb(ctx.node) + "/api/keys", { target: ctx.target, data, shown }); } catch (e) { return stop(e.changed ? t("The question changed") : e.message, e.changed); }
     n++; if (wait) await new Promise((r) => setTimeout(r, wait));
   }
   setTimeout(pollPrompt, 400); setTimeout(pollPrompt, 1200); return true;
 }
-function renderPrompt(m) {
+/** The countdown of a question that Claude Code settles by itself. It changes every second: written into its place, never a reason to draw anew. */
+const autoText = (m) => (!m?.auto ? "" : t(m.auto.what === "block" ? "Without an answer Claude Code blocks this in {t}" : "Without an answer Claude Code goes on in {t}", { t: m.auto.left }));
+const showAuto = (el, m) => { if (el && el.textContent !== autoText(m)) el.textContent = autoText(m); };
+/** `sure`: just read for this purpose, not a frame of the stream that a repaint may have emptied. */
+function renderPrompt(m, sure) {
   const el = $("#promptCard");
   if (m && !cur.promptWant && cur.promptQ) { cur.promptQ.act = recordOf(cur); cur.promptQ.token = newToken(); }      // it was gone and one that reads the same is there
   cur.promptWant = m || null;
   if (!m) {
     // A menu that is gone for a moment (the program repaints its screen, e.g. after a resize) must not tear the card
     // down: wait, and take it away only if it is still gone.
-    if (el.hidden) { cur.promptSig = ""; return; }
-    const ctx = cur; clearTimeout(ctx.promptGone);
-    ctx.promptGone = setTimeout(() => { if (ctx === cur && !ctx.promptWant) { ctx.promptSig = ""; ctx.promptMenu = null; el.hidden = true; el.innerHTML = ""; voiceAsk(); fitTerm(); } }, 900);
+    if (el.hidden) { cur.promptSig = ""; clearTimeout(cur.promptGone); return; }
+    const ctx = cur, gone = () => { if (ctx === cur && !ctx.promptWant) { ctx.promptSig = ""; ctx.promptMenu = null; el.hidden = true; el.innerHTML = ""; voiceAsk(); fitTerm(); } };
+    clearTimeout(ctx.promptGone); if (sure) gone(); else ctx.promptGone = setTimeout(gone, 900);
     return;
   }
   clearTimeout(cur.promptGone);
-  const sig = JSON.stringify(m);
-  if (sig === cur.promptSig) return; cur.promptSig = sig;
+  showAuto(el.querySelector("[data-auto]"), m);
+  const sig = JSON.stringify({ ...m, auto: null });
+  if (sig === cur.promptSig && !el.hidden) return; cur.promptSig = sig;
   const before = cur.promptMenu; cur.promptMenu = m;            // the handlers below always read the latest menu
   // Someone is typing in the card's text field and it is still the same question: do not rebuild the card under their
   // fingers (that drops the focus, the keyboard and an input method's half-typed word) — only update the marks.
@@ -2503,6 +2549,7 @@ function renderPrompt(m) {
     : m.hasTabs || m.multiSelect ? `<span class="pc-nav"><button data-k="back">${t("‹ Back")}</button>${review ? "" : `<button data-k="next" class="primary">${t("Next ›")}</button>`}</span>` : "";
   el.innerHTML = `<div class="pc-head"><span class="chip blocked">${t("waiting for your choice")}</span>${steps ? `<span class="pc-tabs">${steps}</span>` : ""}${nav}</div>
     ${m.title ? `<div class="pc-title">${esc(m.title)}</div>` : ""}
+    <div class="q-auto" data-auto>${esc(autoText(m))}</div>
     ${hint ? `<div class="pc-hint">${esc(hint)}</div>` : ""}
     <div class="pc-opts">${m.options.map((o) => {
       const mark = o.checked !== null ? `<span class="box">${o.checked ? "☑" : "☐"}</span>` : `<b>${o.n}.</b>`;
@@ -2665,7 +2712,7 @@ function openNew() {
   $("#newHostRow").hidden = hosts.length < 2;
   $("#newProjFilter").value = j ? short(j.cwd).replace(/^~/, "") + "/" : newFiltered ? "" : $("#newProjFilter").value; newFiltered = !!j;
   fillNewHost(sel.value !== keep); if (j) { $("#newCwd").value = j.cwd + "/"; drawNew(); }
-  $("#newDlg").showModal(); if (newKind === "session") $("#newPrompt").focus();
+  openDlg($("#newDlg")); if (newKind === "session") $("#newPrompt").focus();
 }
 // Codex has no accounts, names or permission modes here; its trust question is answered in its terminal.
 $("#newAgent").addEventListener("change", drawNew);
@@ -2733,7 +2780,7 @@ $("#newDlg").addEventListener("close", async () => {
 
 // ───────────── ⌘K quick switcher ─────────────
 let findSel = 0, findItems = [];
-function openFind() { $("#findInput").value = ""; renderFind(); $("#findDlg").showModal(); $("#findInput").focus(); }
+function openFind() { $("#findInput").value = ""; renderFind(); openDlg($("#findDlg")); $("#findInput").focus(); }
 function renderFind() {
   findItems = allItems().filter((i) => match(i, $("#findInput").value.trim())).slice(0, 40);
   findSel = Math.min(findSel, Math.max(0, findItems.length - 1));

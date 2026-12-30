@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -690,7 +690,76 @@ def newcases(b):
     m = menu(pg, "c0ffee12"); ok("…the menu", m.inner_text() == "把这个会话建成项目"); m.tap(); pause(pg, 300); ok("…another folder", "已经有项目了（Release 3.9）" in pg.inner_text("#newWhy")); shot(pg, "zh-other"); pg.keyboard.press("Escape"); pg.goto(S.BASE + "/#/proj/%2FUsers%2Falex%2Fcode%2Fops"); pause(pg, 500); ok("…the folder's page", pg.inner_text("#pjCreate").strip() == "＋ 建成项目"); pg.click("#pjCreate"); pause(pg, 200); ok("…the dialog", pg.inner_text("#pjDlgTitle") == "建成项目")
     return [W, Z, X]
 
-PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases}
+def stale(b):
+    """A question on the screen is the one that is asked now: a countdown in it, a refusal, a connection that was lost, another server."""
+    print("a question card is true"); W, T = "/#/job/a41c07e2", "job:a41c07e2"; ONE = {**F.MENU, "auto": None}; OTHER = {**copy.deepcopy(ONE), "title": "Deploy it now?"}
+    def at(lang="en", menu=ONE, w=1180, h=820):
+        pg = open_page(b, w, h, lang=lang); pg.st["prompts"][T] = menu; pg.tails, pg.deaf = [], False
+        def tail(ws):
+            i = len(pg.tails); pg.tails.append(ws); ws.send(json.dumps({"t": "events", "evs": F.CHAT, "initial": True, "truncated": False})); ws.send(json.dumps({"t": "menu", "menu": pg.st["prompts"].get(T)}))
+            ws.on_message(lambda m: None if pg.deaf and i == 0 else ws.send('{"t": "alive"}'))      # deaf: the first connection leads nowhere, and the browser does not know
+        pg.route_web_socket("**/ws/tail**", tail); pg.evaluate("l => localStorage.setItem('lang', l)", lang); pg.goto(S.BASE + W); pause(pg, 200); pg.tails.clear(); pg.reload(); return pg
+    card, title = lambda pg: pg.is_visible("#promptCard"), lambda pg: pg.inner_text("#promptCard .pc-title"); frame = lambda pg, m: pg.tails[-1].send(json.dumps({"t": "menu", "menu": m})); press = lambda pg, n: pg.locator(f'#promptCard button.pc-opt[data-n="{n}"]').click()
+    left = lambda s: {**ONE, "auto": {"what": "block", "left": s}}; toast = lambda pg: pg.inner_text("#toasts")
+    A, B, C, D, E, G, H, Z, L = at(menu=left("1:45")), at(), at(), at(), at(), at(), at(), at("zh", left("1:45")), open_page(b, 1180, 820); pause(L, 2200)
+    ok("(the cards are there, one stream each)", all(card(x) and len(x.tails) == 1 for x in (A, B, C, D, E, G, H, Z)))
+    # a countdown
+    ok("a question that Claude Code settles by itself says when", "blocks this in 1:45" in A.inner_text("#promptCard")); ok("…in Chinese", "1:45 后自动拦下" in Z.inner_text("#promptCard"))
+    A.evaluate("document.querySelector('#promptCard .pc-opt').same = 1"); A.st["prompts"][T] = left("1:44"); frame(A, left("1:44")); pause(A, 200); ok("a second later the time is another one, the buttons are the same", "1:44" in A.inner_text("#promptCard") and A.evaluate("document.querySelector('#promptCard .pc-opt').same") == 1)
+    A.st["prompts"][T] = left("1:41"); press(A, 2); pause(A, 400); ok("…and an answer goes to it", sent(A, "/api/keys") == [{"target": T, "data": "2"}] and not A.refused)
+    L.st["prompts"][T] = left("1:45"); row(L, PAY).click(); pause(L, 700); ok("the list shows the time, too", "blocks this in 1:45" in L.inner_text("#paneTop")); L.st["prompts"][T] = left("1:41"); L.keyboard.press("2"); L.keyboard.press("j"); pause(L, 500); ok("…and its answer goes out", sent(L, "/api/keys") == [{"target": T, "data": "2"}])
+    # refused
+    for pg in (B, Z): pg.st["prompts"].pop(T); press(pg, 1); pause(pg, 500)
+    ok("the question is gone, its stream said nothing: the card goes at once", not card(B) and len(B.refused) == 1); ok("…and one line says so", "That question is no longer open" in toast(B) and "not sent" in toast(B)); ok("…in Chinese", "那个问题已经不在了" in toast(Z)); pause(B, 1200); ok("…and does not come back", not card(B))
+    C.st["prompts"][T] = OTHER; press(C, 1); pause(C, 500); ok("another question is open: that one is shown, and said", card(C) and title(C) == "Deploy it now?" and "another one is open now" in toast(C)); press(C, 1); pause(C, 300); ok("…and can be answered", len(sent(C, "/api/keys")) == 1 and len(C.refused) == 1)
+    # contact lost and found again
+    cut = lambda pg: pg.route("**/api/sessions", lambda r: r.abort()); mend = lambda pg: pg.unroute("**/api/sessions")
+    D.deaf = True; D.st["prompts"].pop(T); D.evaluate("Date.now = (f => () => f() + 60000)(Date.now.bind(Date))")      # the device slept for a minute; its stream is dead
+    E.st["prompts"][T] = OTHER; E.st["api"]["/api/sessions"]["machine"]["quarterdeck"]["build"] = "another00000"                                   # another build answers
+    cut(G); cut(H); G.st["prompts"].pop(T); pause(H, 4400); ok("(no contact: nothing is known, the card stays)", card(G)); mend(G); mend(H); pause(H, 4500)
+    ok("after sleep: a question that is gone is not shown any more, untouched", not card(D)); ok("after a restart with another build: what is asked now", card(E) and title(E) == "Deploy it now?")
+    ok("after polls that failed: gone, too", not card(G)); ok("…and one that is still open is there again", card(H) and title(H) == ONE["title"])
+    pause(D, 4200); ok("a dead stream is replaced", len(D.tails) == 2); D.tails[-1].send(json.dumps({"t": "events", "evs": [F.ev("assistant", 990, 0, text="It went on meanwhile.")]})); pause(D, 200); ok("…and the conversation goes on", "It went on meanwhile." in D.inner_text("#events")); ok("one that answers is kept", len(H.tails) == 1 and len(G.tails) == 1)
+    # another view and back
+    for pg, m in ((H, ONE), (E, None)): pg.click("#tabs .tab[data-tab=changes]"); pause(pg, 100); pg.st["prompts"][T] = m; frame(pg, m); pg.click("#tabs .tab[data-tab=chat]"); pause(pg, 500)
+    ok("back from another view: a question that is open is there", card(H)); ok("…one that is gone is not, also after the next answer to a poll", not card(E))
+    # a report's question, and a menu that has come up since (a reviewer's case): the words belong to the buttons
+    R, Q = open_page(b, 1180, 820), open_page(b, 1180, 820); LIVE = {**ONE, "title": "Deploy to production?", "input": None, "options": [{"n": 1, "label": "Yes", "desc": "", "selected": True, "checked": None}, {"n": 2, "label": "No", "desc": "", "selected": False, "checked": None}]}; pause(Q, 1500)
+    for pg, m in ((R, LIVE), (Q, {**LIVE, "title": ""})):
+        row(pg, API).click(); pause(pg, 300); pg.st["prompts"]["job:d0010001"] = m; pg.locator(".dreply textarea").fill("Redirect"); pg.click(".dreply button"); pg.keyboard.press("j"); pause(pg, 700)
+    dq = lambda pg: pg.inner_text("#paneTop .dq"); buttons = lambda pg: pg.locator("#paneTop .dopts button").count()
+    ok("a reply refused by a menu: its buttons stand under its own question", sel(R) == API and not sent(R, "/api/send") and buttons(R) == 2 and dq(R) == "Deploy to production?")
+    ok("a menu whose question cannot be read has no buttons", sel(Q) == API and buttons(Q) == 0 and Q.locator(".dnote a").count() == 1); Q.keyboard.press("1"); Q.keyboard.press("j"); pause(Q, 400); ok("…and no digit answers it", not sent(Q, "/api/keys"))
+    R.st["prompts"].pop("job:d0010001"); pause(R, 4500); ok("…when it is gone, the report's question and the reply are back", "Redirect" in dq(R) and buttons(R) == 0 and R.locator(".dreply textarea").input_value() == "Redirect")
+    # late answers to a refresh
+    M, N = at(), at(); pause(N, 2000); THIRD = {**copy.deepcopy(ONE), "title": "Third question?"}
+    def hold(pg):
+        pg.held = []
+        def h(route): pg.held.append((route, pg.st["prompts"].get(route.request.post_data_json["target"]))) if pg.held is not None else route.fallback()
+        pg.route("**/api/prompt", h)
+    def let_go(pg, how):
+        held, pg.held = pg.held, None
+        for r, m in held: r.abort() if how == "fail" else r.fulfill(status=200, content_type="application/json", body=json.dumps({"menu": m}))
+        return len(held)
+    for pg in (M, N): hold(pg); pg.st["prompts"][T] = OTHER; press(pg, 1); pause(pg, 300)
+    M.st["prompts"][T] = THIRD; frame(M, THIRD); pause(M, 200); n = let_go(M, "late"); pause(M, 400); ok("a late answer to a refresh does not put an older question back", n > 0 and card(M) and title(M) == "Third question?")
+    N.evaluate("location.hash = '#/job/7be2190d'"); pause(N, 700); there = card(N); n = let_go(N, "fail"); pause(N, 300); ok("…nor does one that fails take away another conversation's card", n > 0 and there and card(N))
+    return [A, B, C, D, E, G, H, Z, L, R, Q, M, N]
+
+def dialogs(b):
+    """Esc and Cancel in a dialog do nothing, also after the same dialog has been answered with OK."""
+    print("leaving a dialog"); k = newproject_kit(b); pg = k.at(1180, 820); pause(pg, 1500); esc = lambda: (pg.keyboard.press("Escape"), pause(pg, 300)); is_open = k.is_open
+    k.new(pg); pg.fill("#newPrompt", "first"); pg.click("#newOk"); pause(pg, 400); ok("New: OK starts a session", len(sent(pg, "/api/new")) == 1)
+    k.new(pg); pg.fill("#newPrompt", "second thoughts"); esc(); ok("…then Esc starts none", not is_open(pg, "#newDlg") and len(sent(pg, "/api/new")) == 1)
+    k.new(pg); pg.locator('#newDlg button[value="cancel"]').click(); pause(pg, 300); ok("…nor does Cancel", len(sent(pg, "/api/new")) == 1); k.new(pg); pg.fill("#newPrompt", "second"); pg.click("#newOk"); pause(pg, 400); ok("…and OK still does", len(sent(pg, "/api/new")) == 2)
+    settings = lambda: (pg.click("#pjEdit"), pause(pg, 200)); pg.goto(S.BASE + "/#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"); pause(pg, 500)      # not loaded again in between: that would forget the OK
+    settings(); pg.click("#pjOk"); pause(pg, 400); ok("project settings: OK saves", [x["op"] for x in k.ops(pg)] == ["update"])
+    settings(); pg.fill("#pjName", "a slip"); esc(); ok("…then Esc does not", not is_open(pg, "#pjDlg") and len(k.ops(pg)) == 1)
+    k.menu(pg, "0b5e55ed").tap(); pause(pg, 200); ok("(a new project: the same dialog)", is_open(pg, "#pjDlg")); esc(); ok("…and makes no project", len(k.ops(pg)) == 1)
+    was = pg.url; pg.keyboard.press("Meta+k"); pause(pg, 200); ok("(find)", is_open(pg, "#findDlg")); esc(); ok("find: Esc goes nowhere", not is_open(pg, "#findDlg") and pg.url == was)
+    return [pg]
+
+PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

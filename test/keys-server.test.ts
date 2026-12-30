@@ -4,23 +4,26 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { menuSig } from "../public/home.js";
 import { canListen, portTest } from "./port";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-keys-server-"))), H = join(T, "home"), conf = join(T, "conf");
-const JOBS = ["aaaa1111", "bbbb2222", "cccc3333", "dddd4444"], typed = (id: string) => { const f = join(T, "typed-" + id); return existsSync(f) ? readFileSync(f, "utf8") : ""; };
+const JOBS = ["aaaa1111", "bbbb2222", "cccc3333", "dddd4444", "eeee5555"], typed = (id: string) => { const f = join(T, "typed-" + id); return existsSync(f) ? readFileSync(f, "utf8") : ""; };
+const SID = "11111111-0000-4000-8000-000000000000";
 let port = 0, server: ReturnType<typeof Bun.spawn>;
 const until = async (what: () => unknown, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await what()) return true; return false; };
 const post = (path: string, body: object) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
 
 beforeAll(async () => {
   if (!canListen) return;
-  mkdirSync(conf);
+  mkdirSync(conf); mkdirSync(join(H, ".claude/projects/demo"), { recursive: true }); writeFileSync(join(H, ".claude/projects/demo", SID + ".jsonl"), "");
   for (const id of JOBS) { mkdirSync(join(H, ".claude/jobs", id), { recursive: true }); writeFileSync(join(H, ".claude/jobs", id, "state.json"), JSON.stringify({ sessionId: "", name: "demo", state: "done", tempo: "idle", cwd: H, originCwd: H })); }
   writeFileSync(join(T, "claude"), `#!${process.execPath}
 if (process.argv[2] !== "attach") { console.log("[]"); process.exit(0); }
 const { appendFileSync } = require("node:fs"); let ready = false;
+const asks = () => { clearInterval(paint); let left = 119; const rule = "\u2500".repeat(60); setInterval(() => { left--; process.stdout.write(["\\x1b[H\\x1b[2J" + rule, " Bash command", "\u254c".repeat(60), " ls", "\u254c".repeat(60), "", " \u26a0 Claude Code will automatically block this request in 1:" + String(left % 60).padStart(2, "0") + ", to avoid holding up an unattended session", "", " Do you want to proceed?", " \u276f 1. Yes", "   2. No", "", " esc to cancel", rule].join("\\r\\n")); }, 200); };
 process.stdin.setRawMode(true); process.stdin.on("data", (d) => { if (ready) appendFileSync(${JSON.stringify(join(T, "typed-"))} + process.argv[3], d); });
-const paint = setInterval(() => process.stdout.write("."), 100); setTimeout(() => { ready = true; if (process.argv[3] !== "dddd4444") { clearInterval(paint); process.stdout.write("ready"); return; }
+const paint = setInterval(() => process.stdout.write("."), 100); setTimeout(() => { ready = true; if (process.argv[3] === "eeee5555") return asks(); if (process.argv[3] !== "dddd4444") { clearInterval(paint); process.stdout.write("ready"); return; }
   clearInterval(paint); const rule = "\u2500".repeat(60); setInterval(() => process.stdout.write("\\x1b[H\\x1b[2Jworking " + Date.now() + "\\r\\n" + rule + "\\r\\n\u276f \\r\\n" + rule + "\\r\\n"), 100); }, 800);
 `); chmodSync(join(T, "claude"), 0o755);
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
@@ -45,4 +48,20 @@ portTest("…also when the menu check or a page's conversation opened the termin
 portTest("a session at work, whose screen never rests, is ready as soon as its input box is there", async () => {
   const t0 = Date.now(); await key("dddd4444", "x"); expect(Date.now() - t0).toBeLessThan(6000);
   await until(() => typed("dddd4444"), 3000); expect(typed("dddd4444")).toBe("x");
+}, 20_000);
+portTest("a question that counts down stays the same question: the answer to it goes in, seconds after it was drawn", async () => {
+  const menu = async () => (await post("/api/prompt", { target: "job:eeee5555" })).menu, m = await menu(); expect(m?.auto?.what).toBe("block");
+  expect(await until(async () => (await menu())?.auto?.left !== m.auto.left, 5000)).toBe(true);
+  expect(await post("/api/keys", { target: "job:eeee5555", data: "2", shown: { menu: menuSig({ ...m, title: "Another one" }), input: null } })).toMatchObject({ changed: true });
+  expect(await post("/api/keys", { target: "job:eeee5555", data: "2", shown: { menu: menuSig(m), input: null } })).toEqual({ ok: true });
+  await until(() => typed("eeee5555"), 3000); expect(typed("eeee5555")).toBe("2");
+}, 20_000);
+portTest("an answer that names no question is refused, and one to a question that is gone: no key reaches a session at work", async () => {
+  const say = (shown: object) => post("/api/keys", { target: "job:dddd4444", data: "1", shown }), before = typed("dddd4444");
+  expect(await say({ menu: "" })).toMatchObject({ changed: true }); for (const odd of [{}, { menu: true }, { menu: [] }, { menu: null }]) expect(await say(odd)).toMatchObject({ changed: true }); expect(await say({ menu: menuSig({ title: "Go on?", options: [{ n: 1, label: "Yes" }] }) })).toMatchObject({ changed: true });
+  await Bun.sleep(300); expect(typed("dddd4444")).toBe(before);
+}, 20_000);
+portTest("a conversation's stream says that it is alive when it is asked", async () => {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/tail?session=${SID}`), got: string[] = []; ws.onmessage = (m) => got.push(JSON.parse(String(m.data)).t); await new Promise((r) => (ws.onopen = r));
+  await Bun.sleep(200); expect(got).not.toContain("alive"); ws.send('{"t":"vis","v":true}'); expect(await until(() => got.includes("alive"), 3000)).toBe(true); ws.close();
 }, 20_000);
