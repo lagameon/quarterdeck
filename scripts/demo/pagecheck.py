@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs|closed]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -856,7 +856,53 @@ def dialogs(b):
     was = pg.url; pg.keyboard.press("Meta+k"); pause(pg, 200); ok("(find)", is_open(pg, "#findDlg")); esc(); ok("find: Esc goes nowhere", not is_open(pg, "#findDlg") and pg.url == was)
     return [pg]
 
-PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs}
+def closed(b):
+    """What waits and is dealt with no longer needs the user, wherever that is said: a finished thread's last words, and words the user has handled."""
+    CX = "01a2b3c4-0000-7000-8000-0000000000ff"; FIN = ["thread here", "thread there", "thread codex"]; PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
+    def at(finished=True, w=1180, h=820, look_="classic", lang="en", home="old", hash_="", marks=None):
+        st = S.home_state(); d = copy.deepcopy(F.HOME); fl = copy.deepcopy(F.HOME_FLEET); st["api"].update({"/api/sessions": d, "/api/fleet": fl, "/api/ui": {"lang": lang}}); st.pop("chats"); d["marks"] = m = marks or server_marks()
+        words = lambda id, name, **k: {**F.job(id, name, "blocked", "waits for a word", f"{F.H}/code/search", 3, needs=f"Agree, {name}?", tempo="blocked", phase="idle"), "saidAt": F.NOW - 180_000, **k}
+        d["jobs"] += [words("dd010987", FIN[0]), words("0c3f0003", "price list")]; fl["nodes"][0]["data"]["jobs"].append(words("dd030888", FIN[1]))
+        d["codex"].append({**copy.deepcopy(d["codex"][0]), "id": CX, "title": FIN[2], "state": "done", "tmux": "cx-ff01", "cwd": f"{F.H}/code/search"}); d["tmux"].append({"kind": "tmux", "name": "cx-ff01", "windows": 1, "attached": 0, "activity": F.NOW, "path": F.H, "command": "codex", "agent": {"name": "codex", "event": "needs", "at": F.NOW - 180_000, "message": "Agree, thread codex?"}})
+        T = {x["name"]: x for x in d["projects"][1]["threads"]}; T["api-draft"]["node"] = "laptop"; T["query-parser"].update({"agent": "codex", "id": None, "tmux": "cx-ff01", "codexId": CX})
+        for n in ("tokenizer", "api-draft", "query-parser"): T[n].update({"state": "done", "done": F.NOW} if finished else {"state": "idle", "done": 0})
+        for j in d["jobs"]: j.setdefault("saidAt", j["activityAt"])
+        ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script(f"localStorage.setItem('home', '{home}'); localStorage.setItem('look', '{look_}'); localStorage.setItem('lang', '{lang}'); localStorage.setItem('grp:handled', '1')")
+        pg.errs, pg.d, pg.fl, pg.T, pg.m = [], d, fl, T, m; pg.on("pageerror", lambda e: pg.errs.append(str(e)))
+        def on_marks(route):
+            for it in route.request.post_data_json["items"]:
+                if "handled" in it: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], int(time.time() * 1000) + 5000)
+                if "later" in it: m["later"].pop(it["key"], None) if it["later"] is None else m["later"].__setitem__(it["key"], it["later"])
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(m))
+        pg.route("**/api/marks", on_marks); pg.goto(S.BASE + "/" + hash_); return pg
+    side = lambda pg, g: pg.evaluate("""(want) => { const out = []; let g = ''; for (const e of document.querySelectorAll('#sideList .sg, #sideList .si, #sideList summary')) { if (e.matches('.sg')) g = e.textContent; else if (e.matches('summary')) g = e.parentElement.dataset.g === 'handled' ? 'Handled' : g; else if (g.startsWith(want)) out.push(e.querySelector('b').textContent) } return out }""", g)
+    cards = lambda pg: pg.evaluate("[...document.querySelectorAll('#dash h2')].filter(h => h.textContent.startsWith('Needs you')).flatMap(h => [...h.parentElement.querySelectorAll('.card .name')].map(x => x.textContent))")
+    title = lambda pg: int((pg.title().split(")")[0][1:] or 0) if pg.title().startswith("(") else 0); has = lambda xs: [n for n in FIN if n in xs]; badge = lambda pg: pg.inner_text("#swBtn")
+    card = lambda pg, n: pg.locator("#dash .card", has=pg.locator(".name", has_text=n)).first; mark = lambda pg, n: card(pg, n).locator("[data-mark]")
+    O, C, SO, PH, PO, PR, SP, LI = at(False), at(), at(look_="soft"), at(w=390, h=844), at(False, w=390, h=844), at(hash_=PROJ, h=2600), at(look_="soft", hash_=PROJ, h=2600), at(home="new"); pause(LI, 2500)
+    print("a finished thread's last words"); ok("(open, the three do need you: sidebar, title, phone)", has(side(O, "Needs you")) == FIN and has(cards(PO)) == FIN)
+    ok("sidebar: finished, they do not", has(side(C, "Needs you")) == [] and "price list" in side(C, "Needs you")); ok("the tab's number: three less", title(O) - title(C) == 3 and title(C) == len(side(C, "Needs you")))
+    ok("the phone's home page, its number", has(cards(PH)) == [] and "price list" in cards(PH) and title(PO) - title(PH) == 3 and badge(PH) == f"⚑ {title(PH)}"); ok("the project page", has(cards(PR)) == [] and "price list" in cards(PR))
+    ok("Soft: none of them is amber, on either page", all(pg.locator("[data-tone=needs]", has_text=n).count() == 0 for pg in (SO, SP) for n in FIN) and SP.locator(".card[data-tone=needs]", has_text="price list").count() == 1)
+    rows = lambda pg: pg.evaluate("[...document.querySelectorAll('#sideList .lr.needs')].map(e => e.textContent)"); ok("the one list", not any(n in x for n in FIN for x in rows(LI)) and any("price list" in x for x in rows(LI)) and title(LI) == len(rows(LI)))
+    print("…a dialog on its screen"); t = C.T["tokenizer"]; j = next(j for j in C.d["jobs"] if j["id"] == "dd010987"); n = title(C); j.update({"phase": "waiting", "needs": "answer: Delete it?"}); pause(C, 4600)
+    ok("counts at once, also before the server has opened the thread again; no ✓ for it", FIN[0] in side(C, "Needs you") and title(C) == n + 1); next(j for j in PR.d["jobs"] if j["id"] == "dd010987").update({"phase": "waiting", "needs": "answer: Delete it?"}); PR.T["tokenizer"].update({"state": "asking", "done": 0, "note": "Delete it?"}); pause(PR, 4600)
+    ok("the project page says so: under “Waiting for your answer”, and on the card", PR.locator(".tgrp.ask .trow", has_text="tokenizer").count() == 1 and "Delete it?" in card(PR, FIN[0]).inner_text() and mark(PR, FIN[0]).count() == 0)
+    print("…late, and new words"); lj = next(j for j in SO.d["jobs"] if j["id"] == "dd010987"); lj.update({"state": "done", "tempo": "idle"}); pause(SO, 4600); lj.update({"state": "blocked", "tempo": "blocked"}); pause(SO, 4600); ok("written down late: no notice on the page", SO.locator("#toasts .toast").count() == 0)
+    lj.update({"phase": "working"}); pause(SO, 4600); lj.update({"phase": "idle", "saidAt": F.NOW + 1000}); pause(SO, 4600); ok("something new: it needs you, with a notice", FIN[0] in side(SO, "Needs you") and SO.locator("#toasts .toast", has_text=FIN[0]).count() == 1)
+    print("✓ on what asks in words"); n = title(PR); ok("it says until when", mark(PR, "price list").get_attribute("title") == "Handled — it comes back when it says something new"); mark(PR, "price list").tap(); pause(PR, 600)
+    ok("it is among the handled, everywhere, and not counted", "price list" not in cards(PR) and "price list" not in side(PR, "Needs you") and "price list" in side(PR, "Handled") and title(PR) == n - 1)
+    pause(PR, 4600); ok("…and stays there", "price list" in side(PR, "Handled")); pj = next(j for j in PR.d["jobs"] if j["id"] == "0c3f0003"); pj["updatedAt"] = F.iso(-5); pj["activityAt"] = F.NOW + 300_000; pause(PR, 4600); ok("…also when the same question is written down again", "price list" in side(PR, "Handled"))
+    mark(PR, "price list").tap(); pause(PR, 600); ok("↩ brings it back", "price list" in cards(PR) and title(PR) == n and not PR.m["later"] and not PR.m["handled"]); mark(PR, "price list").tap(); pause(PR, 600); pj["saidAt"] = F.NOW + 1000; pause(PR, 4600); ok("something new does, too", "price list" in cards(PR) and title(PR) == n)
+    ok("no ✓ for a dialog", mark(PR, "synonyms").count() == 0)
+    print("✓ for a Codex session and a coordinator"); n = title(PO); mark(PO, FIN[2]).tap(); pause(PO, 600); ok("Codex", FIN[2] not in cards(PO) and title(PO) == n - 1 and PO.m["later"].get(":cx:" + CX, {}).get("said") == F.NOW - 180_000)
+    strip = lambda pg: pg.locator("#pjStrip a", has_text="Release 3.9").first.inner_text(); was = strip(PO); PO.evaluate("document.querySelectorAll('#dash details').forEach(e => e.open = true)"); mark(PO, "Release 3.9 · coordinator").tap(); pause(PO, 600); ok("a coordinator: its project's card no longer says “needs you”", "needs you" in was.lower() and "needs you" not in strip(PO).lower() and "The webhooks fix is ready to merge" in strip(PO))
+    print("both home pages know the same marks"); L2 = at(home="new", marks=PR.m); m2 = server_marks(); m2["later"][":0c3f0003"] = {"until": F.NOW + 10**9, "about": "x|", "done": True, "said": F.NOW - 180_000}; m2["later"][":dd010987"] = dict(m2["later"][":0c3f0003"]); L3 = at(False, home="new", marks=m2); pause(L3, 5200); ok("handled on a card: not in the one list's “Needs you”, and the mark is kept", not any("price list" in x for x in rows(L3)) and ":0c3f0003" in m2["later"]); ok("…so is that of an open thread, which is a quiet row here", ":dd010987" in m2["later"]); ok("(…with words said since, it is)", any("price list" in x for x in rows(L2)) == (":0c3f0003" not in PR.m["later"]))
+    row(LI, "job:/0c3f0003").click(); LI.keyboard.press("e"); pause(LI, 600); C2 = at(marks=LI.m); pause(C2, 2000); ok("handled in the one list: handled on the other page", "price list" not in side(C2, "Needs you") and "price list" in side(C2, "Handled"))
+    Z = at(lang="zh", hash_=PROJ, h=2600); pause(Z, 2000); ok("Chinese", mark(Z, "price list").get_attribute("title") == "已处理：它说了新的话才会再出现")
+    return [O, C, SO, PH, PO, PR, SP, LI, L2, L3, C2, Z]
+
+PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs, "closed": closed}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

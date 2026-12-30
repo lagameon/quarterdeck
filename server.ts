@@ -14,8 +14,7 @@ import { pendingQuestion, lastMessageAt, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { applyMarks, dropLater, replaceMark, takeReplaced, type Marks } from "./lib/marks";
 import { askedElse, keyRefused, type Last, type Shown } from "./lib/asked";
-import { isSig } from "./public/home.js";
-import { activity } from "./public/home.js";
+import { activity, isSig, listState, waitsInWords } from "./public/home.js";
 import { addHours, dayHours, hasHours } from "./lib/hours";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
@@ -308,6 +307,7 @@ type Job = {
   phase?: "working" | "idle" | "waiting"; activityAt?: number; saidAt?: number;   // the record last written · its last message
   fresh?: boolean;                                              // nothing has been said in it yet
   bg?: number;                                                  // background commands and sub-agents of its own that still run
+  subagent?: true;                                              // …not only commands: such a one can put a dialog on the screen although the turn is over
   use?: { d: number; w: number };                               // tokens used today and in the last 7 days
   wt?: { path: string; branch: string; origin: string };       // the git worktree a session works in, and the folder it came from
   ctx?: { used: number; limit?: number; compactions?: number }; // how full its context is; where it compacted last time; how often it has
@@ -331,7 +331,7 @@ function compactionsOf(file: string): { count: number; pre: number } | null {
   }
   return c && c.at ? { count: c.count, pre: c.pre } : null;
 }
-function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; none?: boolean; at: number; used?: number; pre?: number; said?: number } | null {
+function transcriptPhase(file: string, tempo: string, sidechain = false): { phase: "working" | "idle" | "waiting"; none?: boolean; at: number; used?: number; pre?: number; said?: number; open: "working" | "idle" | "waiting" } | null {
   let st; try { st = statSync(file); } catch { return null; }
   const ck = sidechain ? file + "#side" : file;
   let c2 = phaseCache.get(ck);
@@ -340,9 +340,11 @@ function transcriptPhase(file: string, tempo: string, sidechain = false): { phas
   // Weak evidence (a compaction summary at the end) counts only while the file is still being written, or the session says it is active:
   // after a compaction in the middle of a turn Claude may think for minutes without writing a line.
   if (phase === "working" && c2.soft && Date.now() - st.mtimeMs > 90_000 && tempo !== "active") phase = "idle";
-  // A crashed/abandoned turn must not look busy forever: no writes for 20 min and not active → idle.
+  // A crashed/abandoned turn must not look busy forever: no writes for 20 min and not active → idle. (`open`: how the record ends all the same. A dialog
+  // writes nothing while it is open, for hours if nobody answers; pendingQuestion goes by this.)
+  const open = phase;
   if (phase === "working" && Date.now() - st.mtimeMs > 20 * 60_000 && tempo !== "active") phase = "idle";
-  return { phase, ...(c2.none ? { none: true } : {}), at: st.mtimeMs, used: c2.used, pre: c2.pre, said: c2.said };
+  return { phase, ...(c2.none ? { none: true } : {}), at: st.mtimeMs, used: c2.used, pre: c2.pre, said: c2.said, open };
 }
 // `claude agents` only adds process ids, so it is refreshed in the background and never holds up a listing.
 const agentsCache = swr(15_000, async () => {
@@ -394,8 +396,8 @@ function scanJobs(): Job[] {
       ...(s.worktreePath && s.worktreeBranch ? { wt: { path: String(s.worktreePath), branch: String(s.worktreeBranch), origin: String(s.originCwd || s.cwd || "") } } : {}),
     });
     const job = out[out.length - 1]; const tf = job.sessionId ? findSessionFile(job.sessionId) : null;
-    const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.phase, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; if (ph.said) job.saidAt = ph.said; if (ph.none) job.fresh = true; }
-    { const bg = backgroundWork(s); if (bg) job.bg = bg; }
+    const ph = tf ? transcriptPhase(tf, job.tempo) : null; if (ph) { job.phase = pendingQuestion(ph.open, job.tempo, job.updatedAt, ph.at) ? "waiting" : ph.phase; job.activityAt = ph.at; if (ph.said) job.saidAt = ph.said; if (ph.none) job.fresh = true; }
+    { const bg = backgroundWork(s); if (bg) { job.bg = bg; const k = s.inFlight?.kinds; if (!Array.isArray(k) || k.some((x: unknown) => x !== "local_bash")) job.subagent = true; } }
     { const u = job.sessionId ? usageMap().get(job.sessionId) : null; if (u) job.use = u; }   // tokens today and in the last 7 days (stats cache, a few minutes old)
     if (ph?.used && tf) { const cm = compactionsOf(tf); const limit = ctxLimit(ph.used, ph.pre || cm?.pre); job.ctx = { used: ph.used, ...(limit ? { limit } : {}), ...(cm ? { compactions: cm.count } : {}) }; }
   }
@@ -1539,6 +1541,8 @@ function pushAgentEvents() {
     const key = `${node?.id || ""}:${e.id}`; if (seenAgentEvents.has(key)) continue; seenAgentEvents.add(key);
     if (!agentBaseline || Date.now() - e.at > 120_000 || e.event === "info") continue;       // what was there at startup, or is old, is not news
     if (e.event === "done" && notifyConf().notifyDone === false) continue;
+    const ask = node ? !!nodeState.get(node.id)?.data?.tmux?.find((x: any) => x.name === e.tmux)?.ask : cxAsking.has(e.tmux);
+    if (e.event === "needs" && listState("blocked", { kind: "tmux", name: e.tmux, node: node?.id || "", ask, agent: e }, waitsFor()) !== "blocked") continue;      // a finished thread's
     const hide = !!(notifyConf() as any).hideBody; const where = e.tmux || basename(e.cwd || "") || "terminal"; const at = node ? `[${node.label}] ` : "";
     sendAll({ title: hide ? (e.event === "needs" ? tr("⚑ A session needs you") : tr("✓ A session finished")) : `${e.event === "needs" ? "⚑" : "✓"} ${at}${e.agent} · ${where}`,
       body: hide ? "" : (e.message || (e.event === "needs" ? tr("needs your input") : tr("finished"))).slice(0, 300),
@@ -1587,6 +1591,10 @@ function nodeStamp(key: string): number {
   if (cx) return Number(d.codex?.find((c: any) => c.id === id)?.mtime) || 0;
   const j = d.jobs?.find((x: any) => x.id === id); return j ? Math.max(Date.parse(j.updatedAt) || 0, j.activityAt || 0) : 0;
 }
+/** What decides whether something that waits still needs the user (listState in home.js), as the page has it: a project's threads name their machine as seen from here. */
+const waitsFor = () => ({ marks, projects: [...pj.projects, ...FLEET.nodes.flatMap((n) => (nodeState.get(n.id)?.data?.projects || []).map((p: any) => ({ ...p, home: n.id, threads: (p.threads || []).map((t: any) => ({ ...t, node: t.node || n.id })) })))] });
+/** Marked finished now; by the clock of the thread's machine where that is ahead, so that what it said before counts as before. */
+const closeThread = (t: Thread) => { t.done = Math.max(Date.now(), nodeStamp(`${t.node}:${t.agent === "codex" ? `cx:${t.codexId}` : t.id}`)); };
 function setMarks(b: any) { markedAt = Date.now(); applyMarks(marks, Array.isArray(b?.items) ? b.items : [b], markedAt, nodeStamp); confWrite("marks.json", marks); return json(marks); }
 // "Later" ends when the session goes on, also while no page is open to see it. Not right after a mark was set: the listings used
 // here are up to a few seconds old and may still show the session at work before it began to ask.
@@ -1620,13 +1628,16 @@ function watchJobs() {
   // so coming back does not re-announce what was already waiting.
   const all: { key: string; j: Job; node: NodeConf | null }[] = local.map((j) => ({ key: `:${j.id}`, j, node: null }));
   for (const n of FLEET.nodes) { const ns = nodeState.get(n.id); if (ns?.online && Array.isArray(ns.data?.jobs)) for (const j of ns.data.jobs) all.push({ key: `${n.id}:${j.id}`, j, node: n }); }
-  const now = new Map(all.map((x) => [x.key, jobStateOf(x.j)]));
+  // "held": it waits, but no longer for the user (a finished thread's old words, a question that was handled)
+  const seen = lastStates ? waitsFor() : {}, now = new Map(all.map((x) => { const st = jobStateOf(x.j); return [x.key, st === "blocked" && listState(st, { ...x.j, node: x.node?.id || "" }, seen) !== st ? "held" : st]; }));
   if (lastStates) for (const [k, v] of lastStates) if (!now.has(k) && FLEET.nodes.some((n) => k.startsWith(`${n.id}:`) && !nodeState.get(n.id)?.online)) now.set(k, v);
   if (lastStates) for (const { key, j, node } of all) {
     if (node && !seenNodes.has(node.id)) continue;
     const st = now.get(key)!, prev = lastStates.get(key);
     const url = node ? `/#/job/${j.id}/${node.id}` : `/#/job/${j.id}`, at = node ? `[${node.label}] ` : "";
     if (st === prev) continue;
+    if (st === "held") { if (prev !== "blocked") console.log(`[notify] held (dealt with) ⚑ ${at}${j.name}`); continue; }
+    if (prev === "held" && st === "blocked" && waitsInWords(j)) continue;   // open again, or the mark taken back: the same old words are no news
     if (isSelfCheck(j.name)) continue;                         // the checks' throw-away sessions are nobody's news
     if (st === "done" && pj.projects.some((p) => (!node && p.coordinator?.id === j.id) || p.threads.some((t) => t.agent === "claude" && t.id === j.id && t.node === (node?.id || "")))) continue;
     // …and the same for a project that lives on another machine (its own server tells its coordinator; pjNodeWatch pushes when that one asks for the user)
@@ -2025,7 +2036,7 @@ async function pjDeliver(p: Project) {
       // that arrives late says nothing about a reviewer that was given more to do, or that has asked something since.
       const sn = pjSnapshot(), moved = t ? jobOfThread(t, sn)?.activityAt ?? cxOfThread(t, sn)?.mtime ?? 0 : 0;
       if (t && r.review && !r.block?.needs.length && /^review-/.test(t.name) && ledger.latest(p.id, t.name)?.n === r.n && stateOf(t, sn) === "idle" && t.state === "idle" && moved <= r.at) {
-        t.done = Date.now(); if (t.agent === "codex" && t.tmux) machine(t.node, "/api/codex/close", { tmux: t.tmux, id: t.codexId }).then(() => console.log(`[project] ${p.name}: closed the terminal of ${t.name} (${t.tmux})`)).catch(() => {});
+        closeThread(t); if (t.agent === "codex" && t.tmux) machine(t.node, "/api/codex/close", { tmux: t.tmux, id: t.codexId }).then(() => console.log(`[project] ${p.name}: closed the terminal of ${t.name} (${t.tmux})`)).catch(() => {});
       }
       pjSave(); return;
     }
@@ -2162,7 +2173,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     if (st === "offline") return away(t);
     if (st === "asking") return `${t.name} waits at a question for the user — not finished`;
     const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
-    t.done = Date.now(); pjSave(); console.log(`[project] ${p.name}: ${t.name} marked finished`);
+    closeThread(t); pjSave(); console.log(`[project] ${p.name}: ${t.name} marked finished`);
     return `${t.name} is marked finished: it has left the user's lists and no longer counts towards the limit. Its session is kept; "send ${t.name} …" brings it back.${land?.ahead ? ` Note: its branch still has ${land.ahead} commit${land.ahead > 1 ? "s" : ""} the user has not merged — tell them, the Merge button stays on the project page.` : ""}`;
   }
   if (cmd === "rename") {                                    // the session's name as the user sees it in every list; the thread's handle stays
@@ -2332,7 +2343,7 @@ async function pjDo(b: any) {
   }
   if (b.op === "done" || b.op === "reopen") {                 // the user's own button on the project page
     const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t) return json({ error: "no such thread" }, 404);
-    if (b.op === "done") t.done = Date.now(); else delete t.done;
+    if (b.op === "done") closeThread(t); else delete t.done;
     pjSave(); console.log(`[project] ${p.name}: ${t.name} ${b.op === "done" ? "marked finished" : "open again"} by the user`); return json({ ok: true });
   }
   return json({ error: "bad op" }, 400);

@@ -26,7 +26,7 @@ const waiting = (m: Machine, id: string, updatedAt = new Date().toISOString()) =
 /** What the page shows of a session, from what the hub answers: "needs", "quiet"…, or "" when it is in none of the groups because it was handled. */
 const shown = async (node: string, id: string) => {
   const d = await get(hub, "/api/sessions"), jobs = node ? (await get(hub, "/api/fleet")).nodes[0].data.jobs.map((j: any) => ({ ...j, node })) : d.jobs, k = (j: any) => `${j.node || ""}:${j.id}`;
-  const own = (j: any) => (j.phase === "working" ? "working" : j.tempo === "blocked" ? "blocked" : j.state), g: any = listRows({ jobs, codex: [], tmux: [], projects: [] }, { jobs, jobState: (j: any) => listState(own(j), j, d.marks.handled[k(j)], !!d.marks.replaced[k(j)]), needsText: (n: any) => n || "", outText: () => "",
+  const own = (j: any) => (j.phase === "working" ? "working" : j.tempo === "blocked" ? "blocked" : j.state), g: any = listRows({ jobs, codex: [], tmux: [], projects: [] }, { jobs, jobState: (j: any) => listState(own(j), j, { marks: d.marks }), needsText: (n: any) => n || "", outText: () => "",
     aside: (_: string, _a: string, s: any, asks: boolean) => (!asks && stillHandled(s, d.marks.handled[k(s)], !!d.marks.replaced[k(s)]) ? "handled" : "") });
   return Object.keys(g).find((x) => g[x].some((r: any) => r.id === id)) || "";
 };

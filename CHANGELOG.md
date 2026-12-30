@@ -46,6 +46,9 @@ Changes since 0.4.0, up to 2026-12-28.
 
 - A machine that is offline says why in a plain sentence, in English or Chinese; the technical text is in the tooltip. An action on a machine that does not answer says it the same way.
 - A session that was continued in a new one no longer stays under *Needs you* with its old question: it is marked handled, which can be undone, and carries the tag *replaced*, which leads to the new session. Also when it runs on another machine.
+- A thread that was marked finished no longer needs you because of what it wrote last: not in the lists, the counts or the tab's number, and it sends no notification. It does while a question is open on its screen. *Open again*, or new work, makes it an ordinary thread again.
+- ✓ works on a session that asks you something in its message: it is among the handled until it says something new. A question with buttons has no ✓; it stays until it is answered.
+- A question that has been open for more than 20 minutes is still known as one; its thread used to count as stopped.
 - *Handled* on a session of another machine also holds when that machine's clock is ahead.
 - A merge that was refused stays visible, with the time and the reason, on the project page, at the thread and in `qd threads`, until it succeeds or the branch moves. In the Soft look it counts as a problem.
 - Each project (a folder on a machine) has a page of its own: its sessions by state, the memory a session there loads, *New session here* and a button to stop the running ones.

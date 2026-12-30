@@ -2,10 +2,11 @@
 //   pinned   kept at the top (the time it was pinned)
 //   handled  dealt with: out of the way until the session does something again (the time it was marked)
 //   later    out of the way until a time, or until it asks something else (`about` is what it was put off for);
-//            `done`: not put off but dealt with — this question, or this state of a branch, and no other
+//            `done`: not put off but dealt with — this question, or this state of a branch, and no other;
+//            `said`: of a question in words, when the session said it (its machine's clock): handled in every list until it says something new
 //   replaced continued in a new session on the same machine: that one's id, and when. No page sets it: a handover does (server.ts)
 // The page's server keeps them for the sessions of all machines (marks.json). A machine keeps marks of its own only for pages opened on it directly.
-export type Marks = { pinned: Record<string, number>; handled: Record<string, number>; later: Record<string, { until: number; about: string; done?: true }>; replaced: Record<string, { by: string; at: number }> };
+export type Marks = { pinned: Record<string, number>; handled: Record<string, number>; later: Record<string, { until: number; about: string; done?: true; said?: number }>; replaced: Record<string, { by: string; at: number }> };
 export const ABOUT_MAX = 300, LATER_MAX_MS = 366 * 86400_000;
 
 /** Applies what a page sent. Anything malformed is left out; what is over is dropped; each kind keeps its newest 2000.
@@ -16,7 +17,7 @@ export function applyMarks(marks: Marks, items: any[], now = Date.now(), seen: (
     if (typeof it.pinned === "boolean") { if (it.pinned) marks.pinned[key] = now; else delete marks.pinned[key]; }
     if (typeof it.handled === "boolean") { if (it.handled) marks.handled[key] = Math.max(now, seen(key) || 0); else delete marks.handled[key]; }
     if (it.later === null) delete marks.later[key];
-    else if (it.later && typeof it.later.until === "number" && it.later.until < now + LATER_MAX_MS) marks.later[key] = { until: Math.round(it.later.until), about: String(it.later.about ?? "").slice(0, ABOUT_MAX), ...(it.later.done === true ? { done: true as const } : {}) };
+    else if (it.later && typeof it.later.until === "number" && it.later.until < now + LATER_MAX_MS) marks.later[key] = { until: Math.round(it.later.until), about: String(it.later.about ?? "").slice(0, ABOUT_MAX), ...(it.later.done === true ? { done: true as const, ...(it.later.said > 0 && Number.isFinite(it.later.said) ? { said: it.later.said } : {}) } : {}) };
   }
   for (const k of Object.keys(marks.later)) if (!(marks.later[k]?.until > now)) delete marks.later[k];
   const trim = (m: Record<string, any>, at: (v: any) => number) => { const ks = Object.keys(m); if (ks.length > 2000) for (const k of ks.sort((a, c) => at(m[a]) - at(m[c])).slice(0, ks.length - 2000)) delete m[k]; };

@@ -32,3 +32,7 @@ test("handovers of another machine: its own sessions only, each once; anything m
   for (const none of [undefined, null, {}, { replaced: null }]) expect(takeReplaced(m, "box", none)).toBe(false);
 });
 test("a page cannot say that a session was replaced", () => { expect(put(fresh(), { key: KEY, replaced: { by: "dddd0001", at: NOW } }).replaced).toEqual({}); });
+test("a question in words that was handled keeps when it was said; only one that was handled, and only a time", () => {
+  const of = (later: object) => put(fresh(), { key: KEY, later: { until: NOW + 1, about: "", ...later } }).later[KEY];
+  expect(of({ done: true, said: NOW - 5 })).toEqual({ until: NOW + 1, about: "", done: true, said: NOW - 5 }); expect(of({ said: NOW })).not.toHaveProperty("said"); for (const said of ["x", -1, NaN, Infinity, null, {}]) expect(of({ done: true, said })).not.toHaveProperty("said");
+});

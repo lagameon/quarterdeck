@@ -30,6 +30,7 @@ bullet blinks, a table drawn as a box. Each of those is now a test built on what
 | `home.test.ts` | The one list: what surfaces where, in which order, nothing twice, and how reports and reviews change it. |
 | `asked.test.ts` | An answer reaches only the question it was given to: the rule, and through a real server that writes into a terminal. |
 | `voice.test.ts` | Voice mode: what is read and in which order, refusals, and when a dictated message may go out by itself. |
+| `closed-server.test.ts` | Which waiting sessions raise a notification: not a finished thread's last words, but a dialog on its screen does. A hub and a node of its own. |
 | `marks.test.ts` | What a page may store as pinned, handled and later. |
 | `marks-server.test.ts` | Marks on another machine's sessions, and what a handover leaves behind, through a hub and a node of its own. |
 | `pjcheck.test.ts` | What `scripts/pjcheck.ts` may remove when it cleans up, and above all what it must leave alone. |

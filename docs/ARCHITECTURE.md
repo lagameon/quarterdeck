@@ -107,6 +107,12 @@ The lists on the dashboard: background sessions, resumable transcripts, tmux ses
 - **State:** in memory only: a job snapshot (1 s), a transcript snapshot (2 s), and caches per file keyed by modification time.
 - **Two similar functions to know:** `jobStateOf` (server, for notifications) and `jobState` (page) both combine phase and
   `state.json` into working / blocked / done. Change them together.
+- **Whether something that waits still needs the user** is decided in one place, `listState` in `public/home.js`. The page asks it in `jobState` and `tmuxNeeds` (every
+  group, count, colour, toast and the tab's number come from these two), the server in `watchJobs` and `pushAgentEvents` before it sends a notification (`waitsFor` gathers what it needs).
+  "blocked" becomes "done" only for what waits in words (`waitsInWords`): a thread that was marked finished after its last message (`closedAt`), and words the user has marked handled
+  (`dealtWith`, a mark `later` with `done` and `said`). Whatever may be a dialog counts, whoever has closed the thread: phase `waiting`, no phase, a sub-agent still running (`subagent`),
+  a question on a Codex terminal (`ask`). `pjTick` opens a finished thread again when it works or has a dialog open.
+- A dialog writes nothing to the transcript while it is open. `transcriptPhase` calls a turn that has written nothing for 20 minutes idle, so `pendingQuestion` goes by `open`, how the record ends.
 
 ### Codex sessions
 
@@ -253,7 +259,7 @@ Anything in tmux can report "needs you" or "finished" through its own hook.
 - **Where:** *handing a session over*: `actHandoff` asks for a note, `handoffTick` (every 3 s) waits for it and starts the new session; texts in `lib/context.ts`.
 - **Endpoint:** `POST /api/handoff`. **State:** `handoffs`, in memory: a restart in between forgets the request.
 - In a coordinated project the new session replaces the old one in the project's record (`threadMoved`). Where project and thread are on different machines, the project's machine learns of it from the marks (`replaced`) in that machine's next answer, and takes it over in the same step (`takeHandovers`, called by `pollNode`). A thread is known by machine *and* session id.
-- The old session is left as it is; `replaceMark` (`lib/marks.ts`) marks it handled and notes its successor in `replaced`. On the page such a session, while handled, does not count as waiting although `state.json` still has its old question (`listState`, `stillHandled` in `home.js`: only a new message ends that), and `replacedTag` leads to the successor. The server's `jobStateOf` does not look at marks.
+- The old session is left as it is; `replaceMark` (`lib/marks.ts`) marks it handled and notes its successor in `replaced`. On the page such a session, while handled, does not count as waiting although `state.json` still has its old question (`listState`, `stillHandled` in `home.js`: only a new message ends that), and `replacedTag` leads to the successor.
 
 ### Coordinated projects
 
@@ -389,7 +395,7 @@ What to know before changing it:
 - An action never looks at what is open. A button carries its target as it was drawn (`target`, `targetOf`): project, machine, thread, session, commit; `stillThere` refuses when that has changed, and the server merges only the commit that was shown (`head` in `op: "land"`).
 - The server compares, too, at the moment it writes into the terminal (`shown` in `/api/keys` and `/api/send`, `elseAsked`, `lib/asked.ts`): the menu, how far the session's record had come, and what has just been written by somebody else. It answers 409 with `changed`. The page's own look cannot be enough: its listing is up to a second old. The choice card in a conversation uses the same (`answerKeys`): one `token` for all a card does about one question.
 - When the page is hidden or closed, a held answer goes out as one `keepalive` request without the page's comparison; the server's is enough. A node with `PROTOCOL` below 3 does not compare, so nothing is held for it. A reply is kept in `localStorage` (`onItsWay`) until its arrival is known.
-- *Handled* on something that asks is a mark `later` with `done`, for that question only; the time in `handled` is for sessions at rest.
+- *Handled* on something that asks is a mark `later` with `done`, for that question only; the time in `handled` is for sessions at rest. For a question in words the mark also has `said`, the time of the message: by that every other list knows it, and this one knows a ✓ tapped on a card. The list leaves those marks to `aside` (`jobState(j, true)`), so that a handled question stays a row under *Quiet*.
 - The menu on a session's screen is asked for only for the selected row: `/api/prompt` opens a terminal client on the server.
 - The conversation under the row is a `miniChat` with `unwatched`: it must not count as being read, or the phone gets no push.
 - `newHome()` is the switch back to the previous home page, kept on the device; both draw into `#dash`.

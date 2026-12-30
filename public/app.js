@@ -7,7 +7,7 @@ import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
-import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, successorOf, threadTone } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, dealtWith, saidLast, waitsInWords, markKeyOf, successorOf, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -105,7 +105,10 @@ const staleBlocked = (j) => j.tempo === "blocked" || j.state === "blocked" || (j
 // Prefer the transcript-derived phase (server) over the lagging state.json fields.
 const ownState = (j) => (j.phase === "working" ? "working" : j.phase === "waiting" ? "blocked"
   : staleBlocked(j) ? "blocked" : j.phase === "idle" && j.state === "working" ? "done" : j.tempo === "active" ? "working" : j.state);
-const jobState = (j) => { const k = markKey(j); return listState(ownState(j), j, data.marks?.handled?.[k], !!data.marks?.replaced?.[k]); };
+// Whether what waits still needs you is decided by listState (home.js), for sessions here and for Codex terminals in tmuxNeeds. The one list keeps
+// handled questions as rows of its own (`rows`): it looks at those marks itself (aside).
+const waitsFor = (rows) => ({ marks: rows ? { ...data.marks, later: null } : data.marks, projects: data.projects });
+const jobState = (j, rows) => listState(ownState(j), j, waitsFor(rows));
 // "Needs you" = the same answer jobState gives: a session state.json still calls blocked while Claude is already
 // answering (transcript says working) is not waiting for you.
 const isBlocked = (j) => jobState(j) === "blocked";
@@ -142,7 +145,7 @@ const sessionOf = (x) => (x.agent === "claude" && x.id ? findJob(x.id, x.node) :
 // A session in a list: as the coordinator or the thread it is, else by its own state.
 function sessionSign(s, codex) {
   if (!soft()) return null; const node = s.node || "";
-  for (const p of data.projects || []) { if (!codex && p.coordinator?.id === s.id && (p.home || "") === node) return coordinatorTone(p); const x = p.threads.find((y) => (y.node || "") === node && (codex ? y.codexId === s.id : y.agent === "claude" && y.id === s.id)); if (x && x.state !== "done" && x.state !== "gone") return threadTone(p, x, codex ? "" : jobState(s)); }
+  for (const p of data.projects || []) { if (!codex && p.coordinator?.id === s.id && (p.home || "") === node) return coordinatorTone(pjSeen(p)); const x = p.threads.find((y) => (y.node || "") === node && (codex ? y.codexId === s.id : y.agent === "claude" && y.id === s.id)); if (x && x.state !== "done" && x.state !== "gone") return threadTone(p, x, codex ? "" : jobState(s)); }
   return sessionTone(codex ? cxState(s) : jobState(s), isHandled(s));
 }
 function signReport(div, kind, text) {
@@ -257,7 +260,7 @@ async function pollPaint() {
     if (isHome(v)) { renderDash(); Promise.all([refreshPlugins(), loadStats()]).then(() => isHome(route().view) && renderDash()); }
     else if (plug.pages[v]) { await refreshPlugins(); renderPage(v); } else refreshMeta();
     renderSide();
-    const blocked = newHome() ? listNow().needs.length : listedJobs().filter(isBlocked).length + data.tmux.filter(tmuxNeeds).length;
+    const blocked = newHome() ? listNow().needs.length : listedJobs().filter(isBlocked).length + data.tmux.filter((s) => tmuxNeeds(s)).length;
     const title = blocked ? `(${blocked}) Quarterdeck` : "Quarterdeck"; if (document.title !== title) document.title = title;
     const off = (fleet.nodes || []).filter((n) => !n.online).length; $("#home").title = off ? `${off} machine(s) offline` : "";
     const sw = $("#swBtn"); const swText = blocked ? `⚑ ${blocked}` : "☰"; if (sw.textContent !== swText) sw.textContent = swText; sw.classList.toggle("warn", !!blocked);
@@ -312,7 +315,7 @@ function notifyTransitions() {
     const was = prevJobState.get(id);
     if (was && was !== st && (st === "blocked" || st === "done")) {
       const j = data.jobs.find((x) => `${x.node}:${x.id}` === id);
-      if (ofSelfCheck(j.name)) continue;
+      if (ofSelfCheck(j.name) || (st === "blocked" && jobState(j) !== "blocked")) continue;      // …or it asks for nothing any more (a finished thread's old words)
       // a thread finishing is its coordinator's news (it gets the report); the coordinator's own turn ending is news only when it asks for you
       const pr = (data.projects || []).find((r) => ((j.node || "") === r.home && r.coordinator?.id === j.id) || r.threads.some((x) => x.agent === "claude" && x.id === j.id && (x.node || "") === (j.node || "")));
       if (pr && st === "done" && !(pr.coordinator?.id === j.id && /(^|\n)\s*\**NEEDS YOU:/.test(pr.coordinator.last || ""))) continue;
@@ -428,10 +431,18 @@ async function handoff(j) {
   try { await api(nb(j.node) + "/api/handoff", { id: j.id }); toast(t("Asked for the handoff note — the new session starts when it is written"), 6000); cur.handoffWatch = j.id; await poll(); } catch (e) { toast(e.message, 8000); }
 }
 // ───────────── marks: pinned, handled — kept on the server, the same on every device ─────────────
-const markKey = (x) => `${x.node || ""}:${x.kind === "codex" ? "cx:" : ""}${x.id}`;
+const markKey = markKeyOf;
 const isPinned = (x) => !!data.marks?.pinned?.[markKey(x)];
 // Handled holds until the session does something again: then it is back in the pile to look at.
-const isHandled = (x) => { const k = markKey(x); return stillHandled(x, data.marks?.handled?.[k], !!data.marks?.replaced?.[k]); };
+const isHandled = (x) => { const k = markKey(x); return stillHandled(x, data.marks?.handled?.[k], !!data.marks?.replaced?.[k]) || dealtWith(speaker(x), data.marks?.later?.[k]); };
+// What shows whether a session waits in words, and since when: itself, or the terminal a Codex session runs in.
+const speaker = (x) => (x?.kind === "codex" ? cxTmux(x) || x : x);
+// A project's coordinator as the cards and bars show it: once the user has handled what it asked in words, it no longer asks.
+function coordOf(r) {
+  const c = r.coordinator, j = c && findJob(c.id, r.home); if (!j || !waitsInWords(j) || !dealtWith(j, data.marks?.later?.[markKey(j)])) return c;
+  return { ...c, state: c.state === "blocked" ? "done" : c.state, last: String(c.last || "").replace(/((?:^|\n)\s*\**)NEEDS YOU:/g, "$1") };
+}
+const pjSeen = (r) => ({ ...r, coordinator: coordOf(r) });
 // A session that was continued in a new one says so wherever it is listed; the tag leads there. (Rows and cards are links themselves, so it is not one.)
 function replacedTag(j) {
   if (!data.marks?.replaced?.[markKey(j)]) return ""; const by = successorOf(data.marks.replaced, j.node, j.id, (id) => !!findJob(id, j.node));
@@ -563,7 +574,7 @@ function threadBarHtml() {
   if (!cur) return "";
   const mine = threadIsCur, p = pjOfCur(); if (!p) return "";
   const sel = cur.tab === "pj" ? peerThread()?.name : "";
-  const c = p.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), onCoord = cur.kind === "job" && (cur.node || "") === p.home && c?.id === cur.id;
+  const c = coordOf(p), asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), onCoord = cur.kind === "job" && (cur.node || "") === p.home && c?.id === cur.id;
   const tab = (href, label, cls, on, mark, tn = "") => `<a class="tb ${cls} ${on ? "on" : ""} ${tn && tn === sel ? "sel" : ""}" href="${href}" ${tn ? `data-tn="${esc(tn)}"` : ""}><i></i>${esc(label)}${mark}</a>`;
   return `<a class="tbp" href="${projHref(p.roots[0].cwd, p.roots[0].node)}" title="${t("Open this project")}">${esc(p.name)}</a>` +
     (c ? tab(hrefOf("job", c.id, p.home), "◆ " + (findJob(c.id, p.home)?.name || t("Coordinator")), asks || c.state === "blocked" ? "asking" : c.state === "working" ? "working" : "idle", onCoord, "") : "") +
@@ -682,7 +693,7 @@ const threadHref = (t) => (t.agent === "claude" ? hrefOf("job", t.id, t.node) : 
 // it needs from you) and its threads. A card opens the project. On a phone a strip of small cards with counts; beside
 // the sidebar (`wide`) larger ones, on which every open thread is a link.
 function renderPjStrip(show) {
-  const el = $("#pjStrip"); if (!el) return; const ps = show ? data.projects || [] : [], big = wide();
+  const el = $("#pjStrip"); if (!el) return; const ps = show ? (data.projects || []).map(pjSeen) : [], big = wide();
   const html = ps.map((r) => {
     const c = r.coordinator, last = c?.last || "", need = (last.match(/(?:^|\n)\s*\**NEEDS YOU:\**\s*([\s\S]*)/) || [])[1] || "", asks = !!need || c?.state === "blocked";
     const live = openThreads(r.threads), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length, ask = live.filter((x) => x.state === "asking").length;
@@ -738,7 +749,7 @@ const mergeButton = (p, x, soft) => `<button class="mini ${soft ? "" : "primary"
 const workButtons = (p, x) => diffButton(x) + reviewButton(p, x) + mergeButton(p, x);
 const overlapHtml = (x) => (x.overlap || []).map((o) => `<span class="toverlap">⚠ ${t("{n} files also changed by {w}", { n: o.n, w: o.with })}: ${esc(o.files.join(", "))}${o.n > o.files.length ? " …" : ""}</span>`).join("");
 function coordBlock(pj) {
-  const r = pjRec(pj);
+  const rec = pjRec(pj), r = rec && pjSeen(rec);
   if (!r) return `<div class="coord none"><button id="pjCreate">＋ ${t("Make this a project")}</button><span class="dim">${t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.")}</span></div>`;
   const c = r.coordinator, st = !c ? "gone" : c.state, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || "");
   const row = (x) => {
@@ -846,7 +857,7 @@ function renderSide() {
   const items = allItems().filter((i) => match(i, q)).filter((i) => !inPjHref.has(i.href) || i.group === "Needs you" || i.group === "Pinned"); const fin = items.filter((i) => i.group === "Finished");
   let html = "", group = "";
   // sessions of a coordinated project are listed under their project (and still under "Needs you" when they do)
-  const pjs = (data.projects || []);
+  const pjs = (data.projects || []).map(pjSeen);
   const pjHtml = () => pjs.map((r) => {
     const c = r.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), live = r.threads.filter((x) => x.state !== "gone" && x.state !== "done"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length;
     const rows = [c ? { sign: soft() ? coordinatorTone(r) : null, href: hrefOf("job", c.id, r.home), name: "◆ " + (findJob(c.id, r.home)?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
@@ -909,7 +920,7 @@ const agentTag = (codex) => (multiAgent() ? `<span class="chip agent ${codex ? "
 // Codex sessions (read from Codex's own files) are listed with the Claude Code sessions: needs you / running / finished
 // by project. One that runs in a terminal here takes its "needs you" from that terminal's notify hook.
 const cxTmux = (c) => (c.tmux ? data.tmux.find((s) => s.name === c.tmux && (s.node || "") === (c.node || "")) : null);
-const cxState = (c) => { const s = cxTmux(c); return s && tmuxNeeds(s) ? "blocked" : c.state === "working" ? "working" : "done"; };
+const cxState = (c, rows) => { const s = cxTmux(c); return s && tmuxNeeds(s, rows) ? "blocked" : c.state === "working" ? "working" : "done"; };
 const cxStamp = (c) => new Date(c.mtime || 0).toISOString();
 const cxLinked = (s) => (data.codex || []).some((c) => c.tmux === s.name && (c.node || "") === (s.node || ""));   // that terminal is shown as its Codex session
 const codexCard = (c, opt = {}) => { const st = cxState(c), s = cxTmux(c), sign = sessionSign(c, true);
@@ -918,14 +929,20 @@ const codexCard = (c, opt = {}) => { const st = cxState(c), s = cxTmux(c), sign 
 const anyCard = (x, opt) => (x.kind === "codex" ? codexCard(x, opt) : jobCard(x, opt));
 // ✓ on a finished session: handled, out of the pile to look at. ↩ in the handled list brings it back.
 function markBtn(x, st, opt = {}) {
-  if (st === "working" || (st === "blocked" && !data.marks?.replaced?.[markKey(x)])) return "";      // one that was continued elsewhere can be handled although its old question stands
+  // What asks in words can be handled: those words (`data-said`), until it says something new. A dialog cannot: it stays open until it is answered.
+  // (One that was continued elsewhere can be handled although its old question stands.)
+  const s = speaker(x), asks = st === "blocked" || (x.kind !== "codex" && (data.projects || []).some((r) => r.coordinator?.id === x.id && (r.home || "") === (x.node || "") && needsYou(coordOf(r)?.last))), said = asks && waitsInWords(s) ? saidLast(s) : 0;
+  if (st === "working" || (st === "blocked" && !said && !data.marks?.replaced?.[markKey(x)])) return "";
   return opt.handled ? `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="0" title="${t("Back to the sessions to look at")}" aria-label="${t("Back to the sessions to look at")}">↩</button>`
-    : `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="1" title="${t("Handled — take it out of this list")}" aria-label="${t("Handled")}">✓</button>`;
+    : `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="1"${said ? ` data-said="${said}"` : ""} title="${t(said ? "Handled — it comes back when it says something new" : "Handled — take it out of this list")}" aria-label="${t("Handled")}">✓</button>`;
 }
+/** What a tap on ✓ or ↩ stores. ✓ on a question in words: that question; ↩ takes back either kind. */
+const markOf = ({ mark: key, h, said }) => (h !== "1" ? { key, handled: false, ...(data.marks?.later?.[key]?.done ? { later: null } : {}) } : said ? { key, handled: true, later: { until: Date.now() + YEAR, about: `${said}|`, done: true, said: +said } } : { key, handled: true });
 const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}"><div class="l1"><span class="name">${esc(t.title)}</span><span class="age">${ago(t.mtime)}</span></div><div class="l2">${esc(t.lastPrompt)}</div><div class="l2 lm">${hostChip(t.node)}${esc(short(t.cwd))}</div></a>`;
 // A tmux session whose agent reported through its hook (scripts/qd-notify): "needs you" / "finished".
-const tmuxNeeds = (s) => s.agent?.event === "needs" || !!s.ask;   // an agent's hook said so, or a Codex terminal shows a question
-const agentChip = (s) => (s.agent ? `<span class="chip ${s.agent.event === "needs" ? "blocked" : s.agent.event === "done" ? "done" : ""}" title="${esc(s.agent.message || "")}">${esc(s.agent.name)}${s.agent.event === "needs" ? " · " + t("needs you") : s.agent.event === "done" ? " · " + t("done") : ""}</span>` : "");
+// An agent's hook said so, or a Codex terminal shows a question — unless that is dealt with (listState).
+const tmuxNeeds = (s, rows) => (s.agent?.event === "needs" || !!s.ask) && listState("blocked", s, { ...waitsFor(rows), codex: (data.codex || []).find((c) => c.tmux === s.name && (c.node || "") === (s.node || "")) }) === "blocked";
+const agentChip = (s) => (s.agent ? `<span class="chip ${tmuxNeeds(s) ? "blocked" : s.agent.event === "done" ? "done" : ""}" title="${esc(s.agent.message || "")}">${esc(s.agent.name)}${tmuxNeeds(s) ? " · " + t("needs you") : s.agent.event === "done" ? " · " + t("done") : ""}</span>` : "");
 const tmuxCard = (s) => `<a class="card ${tmuxNeeds(s) ? "blocked" : ""}"${soft() && tmuxNeeds(s) ? toneAttr(sessionTone("blocked")) : ""} href="${hrefOf("tmux", s.name, s.node)}"><div class="l1"><span class="name">tmux: ${esc(s.name)}</span>${agentChip(s)}${s.attached ? `<span class="chip live">${t("{n} attached", { n: s.attached })}</span>` : ""}<span class="age">${ago(s.agent?.at || s.activity)}</span></div>${s.agent?.message ? `<div class="${tmuxNeeds(s) ? "needs" : "l2"}">${tmuxNeeds(s) ? "⚑ " : ""}${esc(s.agent.message.slice(0, 220))}</div>` : ""}<div class="l2 lm">${hostChip(s.node)}${esc(s.command)} · ${esc(short(s.path))} · ${t("{n} win", { n: s.windows })}</div></a>`;
 function section(title, items, render, opt = {}) {
   let list = items, more = "";
@@ -1175,7 +1192,7 @@ function renderDash() {
   const projHead = pj ? `<div class="projhead"><a class="pback" href="#">‹ ${t("All projects")}</a><div class="prow"><h1>${esc(pjRec(pj)?.name || projName(pj.cwd))}</h1>${hostChip(pj.node)}<span class="ppath">${esc(short(pj.cwd))}</span><span class="spacer"></span>` +
     `<button id="projNew" class="primary">＋ ${t("New session here")}</button></div>${projMem.key === `${pj.node}|${pj.cwd}` ? projMem.html : ""}${coordBlock(pj)}${working.length ? `<div class="pstop"><button id="projStop" class="mini">${t("Stop the {n} running sessions of this project", { n: working.length })}</button></div>` : ""}</div>` : "";
   const pinnedHtml = (pinned.length ? section(`📌 ${t("Pinned")}`, pinned, (x) => anyCard(x, { stateChip: true })) : "");
-  const top = pinnedHtml + section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter(tmuxNeeds)], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
+  const top = pinnedHtml + section(t("Needs you"), [...blocked, ...cx.filter((c) => cxState(c) === "blocked"), ...tmuxShown.filter((s) => tmuxNeeds(s))], (x) => (x.kind === "tmux" ? tmuxCard(x) : anyCard(x)), { empty: t("nothing waiting on you") })
     + section(t("Running"), running, anyCard);
   const foot = (pj ? "" : `<p><button id="shellBtn">${t("Open shell (tmux “quarterdeck”)")}</button></p>` +
     `<p class="langrow">${t("Quiet hours (no “finished” notifications)")}: ${[["", t("off")], ["22-7", "22–7"], ["23-8", "23–8"], ["0-8", "0–8"]].map(([k, n]) => (data.notifyPrefs?.quiet || "") === k ? `<b>${n}</b>` : `<a href="#" data-quiet="${k}">${n}</a>`).join(" · ")}</p>` +
@@ -1239,7 +1256,7 @@ function wireWork(root) {
 function wireCards(root) {
   const all = (sel, fn) => root.querySelectorAll(sel).forEach(fn);
   all("[data-more]", (b) => (b.onclick = () => { showAll[b.dataset.more] = true; renderDash(); }));
-  all("[data-mark]", (b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); setMark([{ key: b.dataset.mark, handled: b.dataset.h === "1" }]); }));
+  all("[data-mark]", (b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); setMark([markOf(b.dataset)]); }));
   all(".gopen", (a) => (a.onclick = (e) => e.stopPropagation()));
   all(".card [data-rm]", (b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removeJob(b.dataset.rm, b.dataset.node || ""); }));
   all("[data-cu]", (b) => (b.onclick = () => updateClaude(b.dataset.cu, b.dataset.label, b)));
@@ -1256,12 +1273,13 @@ function wireCards(root) {
 const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), going: new Map(), doubt: new Set(), open: new Set(), later: false, shown: null, undo: null, undoTimer: 0, asking: false };
 const byPj = () => store.get("listBy") === "project";
 const snoozeOf = (s) => (s ? data.marks?.later?.[markKey(s)] : null);
-function aside(key, about, s, asks) {
+function aside(key, about, s, asks, question) {
   if (hn.held.has(key) || hn.sent.get(key) > Date.now() - 20_000) return "sent";       // just answered: gone at once, back if it still waits
   const z = about === null ? null : snoozeOf(s); if (z && z.until > Date.now() && z.about === String(about).slice(0, 300)) return z.done ? "handled" : "later";   // a new question comes back at once
+  if (question && waitsInWords(speaker(s)) && dealtWith(speaker(s), z)) return "handled";      // …these words, handled on the session's card
   return !asks && s && isHandled(s) ? "handled" : "";      // "handled" at some time says nothing about a question: it may have come a moment before
 }
-const listNow = (out = aside) => listRows(data, { jobs: listedJobs(), jobState, cxState, cxTmux, cxLinked, tmuxNeeds, needsText, outText, aside: out });
+const listNow = (out = aside) => listRows(data, { jobs: listedJobs(), jobState: (j) => jobState(j, true), cxState: (c) => cxState(c, true), cxTmux, cxLinked, tmuxNeeds: (s) => tmuxNeeds(s, true), needsText, outText, aside: out });
 const rowOf = (key, g = listNow()) => flat(g).find((r) => r.key === key);
 const convHref = (r) => (r.who === "session" ? hrefOf("job", r.id, r.node) : r.who === "codex" ? hrefOf("cx", r.id, r.node) : r.who === "tmux" ? hrefOf("tmux", r.id, r.node) : r.who === "coordinator" ? (r.id ? hrefOf("job", r.id, r.node) : projHref(r.p.roots[0].cwd, r.p.roots[0].node)) : threadHref(r.x));
 const pressable = (r) => (r.who === "session" || r.who === "coordinator" || (r.who === "thread" && r.x.agent === "claude")) && !!r.id;   // its questions can be answered from here
@@ -1285,7 +1303,7 @@ function renderList() {
   const g = listNow(), n = counts(g), q = $("#sideFilter").value.trim().toLowerCase(), here = isDashView(route().view) ? "" : location.hash;
   if (!here) settle(g);
   // Seen at work or at rest: what it was put off for is over, and asking the same again is a new question.
-  const over = flat(g).filter((r) => !hot(r) && !r.aside && snoozeOf(markable(r))).map((r) => markKey(markable(r)));
+  const over = flat(g).filter((r) => !hot(r) && !r.aside && snoozeOf(markable(r)) && !dealtWith(speaker(markable(r)), snoozeOf(markable(r)))).map((r) => markKey(markable(r)));
   if (over.length && !document.body.classList.contains("stale")) { for (const k of over) delete data.marks.later[k]; setMark(over.map((key) => ({ key, later: null }))); }
   const hit = (r) => !q || `${rowTitle(r)} ${r.p?.name || ""} ${rowText(r)} ${hostLabel(r.node)}`.toLowerCase().includes(q), o = { here };
   const ms = [{ online: true, machine: data.machine, accounts: data.accounts }, ...(fleet.nodes || []).map((x) => ({ online: x.online, machine: x.data?.machine, accounts: x.data?.accounts }))];
@@ -1355,7 +1373,7 @@ addEventListener("pagehide", () => flushHeld(true)); addEventListener("hashchang
 function handle(r) {
   flushHeld(); const s = markable(r); if (!s || !canHandle(r)) return; const key = markKey(s); let off = false; data.marks ||= {};
   if (hot(r)) {
-    const mark = { until: Date.now() + YEAR, about: String(r.about ?? "").slice(0, 300), done: true }; data.marks.later = { ...data.marks.later, [key]: mark }; setMark([{ key, later: mark }]);
+    const w = r.kind === "ask" && waitsInWords(speaker(s)) ? saidLast(speaker(s)) : 0, mark = { until: Date.now() + YEAR, about: String(r.about ?? "").slice(0, 300), done: true, ...(w ? { said: w } : {}) }; data.marks.later = { ...data.marks.later, [key]: mark }; setMark([{ key, later: mark }]);
     showUndo(t("Handled"), async () => { await setMark([{ key, later: null }]); select(r.key); }); return goNext(r.key);
   }
   data.marks.handled = { ...data.marks.handled, [key]: Date.now() + 5000 };

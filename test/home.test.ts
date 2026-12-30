@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseReview } from "../lib/reports";
-import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState, machineTrouble, stillHandled, successorOf, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState as stateOf, closedAt, dealtWith, waitsInWords, machineTrouble, stillHandled, successorOf, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -207,6 +207,7 @@ describe("why a machine is offline", () => {
 
 describe("a session that was continued in a new one", () => {
   const x = { id: "a", updatedAt: new Date(T + 60_000).toISOString(), activityAt: T + 60_000, saidAt: T - 5000 };
+  const listState = (state: string, s: any, mark: number | undefined, replaced: boolean) => stateOf(state, s, { marks: { handled: mark ? { ":a": mark } : {}, replaced: replaced ? { ":a": { by: "b" } } : {} } });
   test("handled holds although its old question is written down again, until something new is said", () => {
     expect(listState("blocked", x, T, true)).toBe("done"); expect(listState("blocked", { ...x, saidAt: T + 30_000 }, T, true)).toBe("blocked");
     expect(listState("blocked", x, undefined, true)).toBe("blocked");                 // the user took the mark back
@@ -218,6 +219,32 @@ describe("a session that was continued in a new one", () => {
     const r = { ":a": { by: "b" }, ":b": { by: "c" }, "box:a": { by: "z" }, ":l": { by: "m" }, ":m": { by: "l" } }, to = (id: string, there: string[], node = "") => successorOf(r, node, id, (y: string) => there.includes(y));
     expect([to("a", ["b", "c"]), to("a", ["c"]), to("a", []), to("a", ["b", "z"], "box"), to("c", ["a"]), to("l", [])]).toEqual(["b", "c", "", "z", "", ""]); expect(successorOf(undefined, "", "a", () => true)).toBe("");
   });
+});
+describe("something that waits and is dealt with no longer needs the user", () => {
+  const words = (o: any = {}) => ({ kind: "job", id: "a1", node: "", phase: "idle", saidAt: T - 5000, activityAt: T + 9000, updatedAt: new Date(T + 9000).toISOString(), ...o }), term = (o: any = {}) => ({ kind: "tmux", name: "cx-1", node: "", agent: { event: "needs", at: T - 5000 }, ...o });
+  const pj = (o: any, more: any = {}) => ({ id: "p", home: "", coordinator: null, threads: [{ name: "x", agent: "claude", node: "", id: "a1", ...o }], ...more }), cxPj = (o: any) => pj({ agent: "codex", id: undefined, tmux: "cx-1", ...o }), now = (x: any, ...projects: any[]) => stateOf("blocked", x, { projects });
+  test("a finished thread's last words, Claude and Codex, here and on another machine", () => {
+    expect(now(words(), pj({ done: T }))).toBe("done"); expect(now(term(), cxPj({ done: T }))).toBe("done");
+    expect(now(words({ node: "box" }), pj({ done: T, node: "box" }))).toBe("done"); expect(now(term({ node: "box" }), cxPj({ done: T, node: "box" }))).toBe("done");
+    expect(now(words({ saidAt: undefined }), pj({ done: T }))).toBe("done");              // so long ago that the end of its record does not have it
+  });
+  test("…not an open thread's, not another session's with the same id, not one that is open or a coordinator in another project", () => {
+    expect([now(words(), pj({})), now(words(), pj({ done: 0 })), now(words()), now(term(), cxPj({}))]).toEqual(["blocked", "blocked", "blocked", "blocked"]);
+    expect([now(words({ node: "box" }), pj({ done: T })), now(words({ id: "a2" }), pj({ done: T })), now(term({ name: "cx-2" }), cxPj({ done: T }))]).toEqual(["blocked", "blocked", "blocked"]);
+    expect(now(words(), pj({ done: T }), pj({}))).toBe("blocked"); expect(now(words(), pj({ done: T }), pj({ id: "other" }, { coordinator: { id: "a1" } }))).toBe("blocked");
+  });
+  test("…not while a dialog is open, or may be", () => {
+    for (const o of [{ phase: "waiting" }, { phase: undefined }, { subagent: true }]) expect(now(words(o), pj({ done: T }))).toBe("blocked");
+    expect(now(term({ ask: true }), cxPj({ done: T }))).toBe("blocked"); expect(waitsInWords(term({ name: "build" }))).toBe(false);      // nobody reads the screen of that one
+  });
+  test("…and not what it wrote after it was finished", () => { expect(now(words({ saidAt: T + 1 }), pj({ done: T }))).toBe("blocked"); expect(now(term({ agent: { event: "needs", at: T + 1 } }), cxPj({ done: T }))).toBe("blocked"); });
+  test("words the user has handled, until it says something new; never a dialog; put off is not handled", () => {
+    const by = (x: any, later: any, codex?: any) => stateOf("blocked", x, { marks: { later: { [codex ? ":cx:c1" : ":a1"]: later } }, codex }), m = { until: T * 2, about: "", done: true, said: T - 5000 };
+    expect(by(words(), m)).toBe("done"); expect(by(words({ saidAt: T - 4999 }), m)).toBe("blocked"); expect(by(words({ phase: "waiting" }), m)).toBe("blocked");
+    expect(by(words(), { ...m, done: undefined })).toBe("blocked"); expect(by(words(), { ...m, said: undefined })).toBe("blocked"); expect(by(words({ node: "box" }), m)).toBe("blocked"); expect(dealtWith(words({ saidAt: undefined }), m)).toBe(false);
+    expect(by(term(), m, { kind: "codex", id: "c1", node: "" })).toBe("done"); expect(by(term({ ask: true }), m, { kind: "codex", id: "c1", node: "" })).toBe("blocked");
+  });
+  test("only what waits is touched", () => { for (const s of ["working", "done", "failed"]) expect(stateOf(s, words(), { projects: [pj({ done: T })] })).toBe(s); expect(closedAt([pj({ done: T })], words())).toBe(T); });
 });
 test("a refused merge is a problem, with the reason; a question or work comes first, a finished thread shows nothing", () => {
   const refused = { time: T, why: "conflicts in a.txt", head: "aaa" }, of = (st: string, o: any = {}) => threadTone(project("1", []), thread("a", st, { land: land(1), refused, ...o }));

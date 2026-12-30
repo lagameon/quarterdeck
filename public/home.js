@@ -54,8 +54,8 @@ const gone = (x) => x.state === "done" || x.state === "gone" || (x.state === "id
 
 /** The groups. `h` holds the page's own rules:
  *   jobs · jobState · cxState · cxTmux · tmuxNeeds · cxLinked · needsText · outText
- *   aside(key, about, session, asks)  the user has put this row aside: "handled", "later", "sent" (just answered), or "".
- *     `asks`: it wants something from the user; then `about` says what, and only that can have been put aside */
+ *   aside(key, about, session, asks, question)  the user has put this row aside: "handled", "later", "sent" (just answered), or "".
+ *     `asks`: it wants something from the user; then `about` says what, and only that can have been put aside; `question`: that is a question, not work to look at */
 export function listRows(d, h) {
   const g = { needs: [], review: [], working: [], quiet: [] }, mine = new Set();
   const job = (node, id) => (d.jobs || []).find((j) => (j.node || "") === (node || "") && j.id === id);
@@ -68,19 +68,19 @@ export function listRows(d, h) {
       const s = x.agent === "codex" ? cxOf(x) : job(x.node, x.id), rep = reportOf(x), asks = x.state === "idle" || x.state === "offline" ? rep?.needs || [] : [], kind = x.state === "asking" || asks.length ? "ask" : toReview(p, x), note = x.note || rep?.result || lastLine(s);
       const r = { key: `th:${home}/${p.id}/${x.name}`, who: "thread", p, x, job: x.agent === "claude" ? s : null, cx: x.agent === "codex" ? s : null, id: x.id, node: x.node || "", name: threadTitle(p, x), at: at(s?.updatedAt || s?.mtime || x.at) };
       const busy = x.state === "working" || x.state === "starting"; r.asks = asks; r.sig = asks.length ? `report ${rep.n || rep.at}|${asks.join("\n")}` : x.note || "";
-      r.about = asks.length ? r.sig : kind === "ask" ? placed(s, x.note) : `${kind} ${x.land?.head || ""} ${kind === "problems" ? lastReview(p, x).at : ""}`; r.aside = kind ? h.aside(r.key, r.about, s, true) : "";
+      r.about = asks.length ? r.sig : kind === "ask" ? placed(s, x.note) : `${kind} ${x.land?.head || ""} ${kind === "problems" ? lastReview(p, x).at : ""}`; r.aside = kind ? h.aside(r.key, r.about, s, true, kind === "ask") : "";
       if (kind && !r.aside) (kind === "ask" ? g.needs : g.review).push({ ...r, kind, asks, text: asks.length ? asks[0] + (asks.length > 1 ? ` (+${asks.length - 1})` : "") : kind === "problems" ? lastReview(p, x).finding : question(note) });
       else kids.push({ ...r, kind: busy ? "work" : "rest", text: note, at: busy ? at(x.since) || r.at : r.at });
     }
     // The project's own row. While its coordinator is at work it is already dealing with an answer: an old "NEEDS YOU" no longer counts.
     const need = needsYou(c?.last), menu = c?.state === "blocked" && (!need || cj?.phase === "waiting"), asks = c && (menu || (need && c.state !== "working")), kind = asks ? "ask" : p.paused ? "paused" : "";
     const text = menu ? question(h.needsText(cj?.needs) || cj?.detail) : asks ? plain(need) : p.paused || "";
-    const r = { key: `co:${home}/${p.id}`, who: "coordinator", p, job: cj, id: c?.id, node: home, name: p.name, kids, at: at(cj?.updatedAt), menuOnly: menu, sig: menu ? text : String(c?.last || ""), about: placed(cj, text) }; r.aside = kind ? h.aside(r.key, r.about, cj, true) : "";
+    const r = { key: `co:${home}/${p.id}`, who: "coordinator", p, job: cj, id: c?.id, node: home, name: p.name, kids, at: at(cj?.updatedAt), menuOnly: menu, sig: menu ? text : String(c?.last || ""), about: placed(cj, text) }; r.aside = kind ? h.aside(r.key, r.about, cj, true, kind === "ask") : "";
     if (kind && !r.aside) g.needs.push({ ...r, kind, text });
     else { const busy = c?.state === "working" || kids.some((k) => k.kind === "work"); g[busy ? "working" : "quiet"].push({ ...r, kind: busy ? "work" : "rest", text: plain(beforeNeed(c?.last)) }); }
   }
   const single = (key, st, s, r) => {
-    if (mine.has(key)) return; const aside = h.aside(key, st !== "blocked" ? "" : placed(s, r.ask), s, st === "blocked"), row = { key, name: r.name, at: r.at, kids: [], sig: r.ask, about: st !== "blocked" ? "" : placed(s, r.ask), aside, ...r.ref };
+    if (mine.has(key)) return; const aside = h.aside(key, st !== "blocked" ? "" : placed(s, r.ask), s, st === "blocked", st === "blocked"), row = { key, name: r.name, at: r.at, kids: [], sig: r.ask, about: st !== "blocked" ? "" : placed(s, r.ask), aside, ...r.ref };
     if (st === "blocked" && !aside) g.needs.push({ ...row, kind: "ask", text: question(r.ask) });
     else if (st === "working" || (st === "blocked" && aside === "sent")) g.working.push({ ...row, kind: "work", text: r.text });      // just answered: it goes on
     else if (aside !== "handled" || st === "blocked") g.quiet.push({ ...row, kind: "rest", text: r.text });      // handled and at rest: it has left the list
@@ -124,8 +124,31 @@ export const stampOf = (x) => (x.kind === "codex" ? x.mtime : Math.max(Date.pars
 /** Is a mark "handled" (`mark`: its time) still true? Only until the session does something again. One that was continued in a new session (`replaced`)
  *  goes by its last message: its old question is written down again after the handover, with nothing new said. */
 export const stillHandled = (x, mark, replaced = false) => (mark || 0) >= ((replaced && x.saidAt) || stampOf(x)) - 2000;
-/** The state a list shows: a session that was continued in a new one, and is handled, no longer needs the user, whatever its old question says. */
-export const listState = (state, x, mark, replaced) => (state === "blocked" && replaced && mark && stillHandled(x, mark, true) ? "done" : state);
+/* Does something that waits still need the user? Decided here and nowhere else: the page asks for every list, count, colour and toast, the server
+   before it sends a notification. `x`: a Claude Code session, or the tmux session of a Codex one (`codex`: that session, where it is known). */
+export const markKeyOf = (x) => `${x.node || ""}:${x.kind === "codex" ? "cx:" : ""}${x.id}`;
+/** It waits in what it WROTE: its turn is over and no dialog is on its screen. Whatever cannot be told counts as a dialog, which only the user can answer:
+ *  a sub-agent that still runs may ask for permission; of terminals only those of Codex ("cx-…") have their screen read (`ask`). */
+export const waitsInWords = (x) => (x?.kind === "tmux" ? !x.ask && /^cx-/.test(x.name) : x?.phase === "idle" && !x.subagent);
+/** When it said that. 0 = not known. */
+export const saidLast = (x) => at(x?.kind === "tmux" ? x.agent?.at : x?.saidAt);
+/** The user has marked these very words handled (`later`: a mark of lib/marks.ts), and it has said nothing since. */
+export const dealtWith = (x, later) => !!later?.done && saidLast(x) > 0 && saidLast(x) <= (later.said || 0);
+/** When the coordinator (or the user) marked the thread that runs in `x` finished. 0 = it is no thread, or an open one in any project. */
+export function closedAt(projects, x) {
+  let when = 0; for (const p of projects || []) {
+    if (x.kind !== "tmux" && p.coordinator?.id === x.id && (p.home || "") === (x.node || "")) return 0;
+    for (const t of p.threads) if ((t.node || "") === (x.node || "") && (x.kind === "tmux" ? t.agent === "codex" && t.tmux === x.name : t.agent === "claude" && t.id === x.id)) { if (!t.done) return 0; when = Math.max(when, t.done); }
+  }
+  return when;
+}
+/** The state a list shows. "blocked" becomes "done" for a session that was continued in a new one, and is handled; and, while it waits in words only, for a
+ *  thread that was marked finished after them (what a thread writes goes to its coordinator, who has closed the matter) and for words the user has handled. */
+export function listState(state, x, { marks, projects, codex } = {}) {
+  if (state !== "blocked") return state; const k = markKeyOf(codex || x), mark = marks?.handled?.[k];
+  if (marks?.replaced?.[k] && mark && stillHandled(x, mark, true)) return "done"; if (!waitsInWords(x)) return state;
+  const closed = closedAt(projects, x); return (closed && saidLast(x) <= closed) || dealtWith(x, marks?.later?.[k]) ? "done" : state;
+}
 /** The session in which `id` was continued. Where that one was continued and closed in its turn: the next one that is there. "" = none is. */
 export function successorOf(replaced, node, id, there) {
   for (let i = 0, by = id; i < 50; i++) { by = replaced?.[`${node || ""}:${by}`]?.by; if (!by || by === id) return ""; if (there(by)) return by; } return "";
