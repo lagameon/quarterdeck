@@ -26,7 +26,7 @@ export type Report = {
   delivery: { state: "waiting" | "sent" | "delivered" | "failed"; tries: number; sentAt?: number; at?: number; via?: "message" | "typed"; why?: string;
     to?: string; from?: number; first?: number;                             // the coordinator it was sent to · how long its transcript was, and what time it was, before the first try
     typed?: boolean; blind?: number;                                         // messages were refused, so it has to be typed · since when the coordinator's input box cannot be read
-    tidy?: true };                                                           // it was sent with the reminder to tidy the project memory
+    tidy?: true };                                                           // a copy of it was sent with the reminder to tidy the project memory; whether that one arrived is seen in the conversation
 };
 
 // ───────────────────────────── the opening block of a final message ─────────────────────────────
@@ -140,17 +140,22 @@ export function reportText(r: Report, limit = REPORT_LIMIT_DEFAULT, qd = "qd"): 
 }
 
 // ───────────────────────────── delivery ─────────────────────────────
-/** Which report a line of the coordinator's transcript shows, and whether it has been read ("read") or lies in the queue ("queued").
- *  Only a message that IS a report counts: one that quotes a report, or a tool's output with one in it, does not. */
-export function reportIn(line: string): { project: string; thread: string; n: number; at: number; how: "read" | "queued" } | null {
-  if (!line.includes("[report from thread ")) return null;
+/** What a line of a transcript says to the session: the texts of a message, and whether it has been read or lies in the queue. */
+export function messageIn(line: string): { texts: string[]; at: number; how: "read" | "queued" } | null {
   let d: any; try { d = JSON.parse(line); } catch { return null; }
   if (d.isSidechain) return null;
   const texts: unknown[] = d.type === "queue-operation" && d.operation === "enqueue" ? [d.content] : d.type === "attachment" && d.attachment?.type === "queued_command" ? (Array.isArray(d.attachment.prompt) ? d.attachment.prompt.map((b: any) => b?.text) : [d.attachment.prompt])
     : d.type === "user" ? (typeof d.message?.content === "string" ? [d.message.content] : (Array.isArray(d.message?.content) ? d.message.content : []).filter((b: any) => b?.type === "text").map((b: any) => b.text)) : [];
-  for (const t of texts) {
-    const m = /^\[report from thread (\S+) \((?:claude|codex)\)\] [^\n]*\(report #(\d+), project ([\w-]+)\)/.exec(unwrap(String(t ?? "")));
-    if (m) return { project: m[3], thread: m[1], n: Number(m[2]), at: Date.parse(d.timestamp || "") || 0, how: d.type === "queue-operation" ? "queued" : "read" };
+  return texts.length ? { texts: texts.map((t) => String(t ?? "")), at: Date.parse(d.timestamp || "") || 0, how: d.type === "queue-operation" ? "queued" : "read" } : null;
+}
+/** Which report a line of the coordinator's transcript shows, and whether it has been read ("read") or lies in the queue ("queued").
+ *  Only a message that IS a report counts: one that quotes a report, or a tool's output with one in it, does not. */
+export function reportIn(line: string): { project: string; thread: string; n: number; at: number; how: "read" | "queued" } | null {
+  if (!line.includes("[report from thread ")) return null;
+  const msg = messageIn(line); if (!msg) return null;
+  for (const t of msg.texts) {
+    const m = /^\[report from thread (\S+) \((?:claude|codex)\)\] [^\n]*\(report #(\d+), project ([\w-]+)\)/.exec(unwrap(t));
+    if (m) return { project: m[3], thread: m[1], n: Number(m[2]), at: msg.at, how: msg.how };
   }
   return null;
 }

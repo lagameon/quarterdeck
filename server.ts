@@ -9,7 +9,7 @@ import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
 import { boxState, inputBox, notesOf, type Cell } from "./lib/notes";
-import { BLIND_MS, Ledger, REPORT_LIMIT_DEFAULT, changedSince, claudeSaid, codexSaid, deliveryStep, isNews, isPicture, isReport, msgMark, paced, parseBlock, parseReview, readPicture, reportText, settleMs, statusFiles, type Report, type Said } from "./lib/reports";
+import { BLIND_MS, Ledger, REPORT_LIMIT_DEFAULT, changedSince, claudeSaid, codexSaid, deliveryStep, isNews, isPicture, isReport, messageIn, msgMark, paced, parseBlock, parseReview, readPicture, reportText, settleMs, statusFiles, type Report, type Said } from "./lib/reports";
 import { pendingQuestion, lastMessageAt, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { applyMarks, dropLater, replaceMark, takeReplaced, type Marks } from "./lib/marks";
@@ -18,7 +18,7 @@ import { activity } from "./public/home.js";
 import { addHours, dayHours, hasHours } from "./lib/hours";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
-import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, tidyLine, tidyShown, type Memory } from "./lib/pjmemory";
+import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, hasTidyLine, tidyLine, tidyShown, type Memory } from "./lib/pjmemory";
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
 import { replaceFile } from "./lib/replacefile";
 import { isSelfCheck } from "./lib/selfname";
@@ -1949,32 +1949,41 @@ async function coordSend(p: Project, cj: Job, text: string, preferTyped: boolean
   return r.stuck ? { via: "typed", why: "it stayed in the input box" } : { via: "typed", ...(why ? { why } : {}) };
 }
 /** Short notices (merged, still working): in memory, sent when the coordinator is clear, before the reports that wait. */
-const pjNotices = new Map<string, { text: string; tries: number; blind?: number }[]>();
+type Notice = { text: string; tries: number; blind?: number };
+const pjNotices = new Map<string, Notice[]>();
 const tellCoordinator = (p: Project, text: string) => { pjNotices.set(p.id, [...(pjNotices.get(p.id) || []), { text, tries: 0 }]); };
-/** The reminder to tidy the project memory: a last line of what is sent anyway, never a message of its own. "" = not due, or on its way with a report that has not been seen yet. */
-const tidyWith = (p: Project, r?: Report) => { const s = ledger.open(p.id).some((x) => x !== r && x.delivery.tidy) ? "" : tidyLine(memoryOf(p), qdPrefix(p.id)); return s && `\n\n${s}`; };
-const tidyTold = (p: Project) => { memoryOf(p).told = Date.now(); try { pjSave(); } catch (e: any) { console.warn(`[project] ${p.name}: ${e?.message || e}`); } };
+/** The reminder to tidy the project memory: a last line of what is sent anyway, never a message of its own. "" = not due, or on its way with another message that has not been seen yet. */
+const tidyWith = (p: Project, by: Report | Notice) => { const n = pjTidySent.get(p.id), s = (n && n.by !== by) || ledger.open(p.id).some((x) => x !== by && x.delivery.tidy) ? "" : tidyLine(memoryOf(p), qdPrefix(p.id)); return s && `\n\n${s}`; };
+const tidyTold = (p: Project) => { memoryOf(p).told = Date.now(); try { pjSave(); console.log(`[project] ${p.name}: the coordinator has been reminded to tidy the project memory`); } catch (e: any) { console.warn(`[project] ${p.name}: ${e?.message || e}`); } };
+/** The notice that was sent with the reminder, until that is seen in the coordinator's conversation (in the session `sid`, after `from`) or has had a minute to appear. */
+const pjTidySent = new Map<string, { by: Notice; sid: string; from: number; until: number }>();
+function tidySeen(p: Project) {
+  const x = pjTidySent.get(p.id); if (!x) return; const f = findSessionFile(x.sid); let queued = false;
+  try { if (f) for (const l of readRange(f, x.from, statSync(f).size).split("\n")) { const m = l.includes("[from Quarterdeck]") ? messageIn(l) : null; if (!m?.texts.some(hasTidyLine)) continue; if (m.how === "read") { pjTidySent.delete(p.id); return tidyTold(p); } queued = true; } } catch {}
+  if (!queued && Date.now() > x.until && !pjNotices.get(p.id)?.includes(x.by)) pjTidySent.delete(p.id);
+}
 /** Is this report in the coordinator's own transcript, from where it ended when the report was sent? */
-function reportSeen(cj: Job, r: Report): "read" | "queued" | "" {
-  const f = findSessionFile(cj.sessionId); if (!f) return ""; let out: "queued" | "" = "";
-  try { const size = statSync(f).size, from = r.delivery.to === cj.id && (r.delivery.from || 0) <= size ? r.delivery.from || 0 : 0; for (const l of readRange(f, from, size).split("\n")) { const how = isReport(l, r); if (how === "read") return how; if (how) out = how; } } catch {}
+function reportSeen(cj: Job, r: Report): { how: "read" | "queued" | ""; tidy: boolean } {
+  const f = findSessionFile(cj.sessionId), out: ReturnType<typeof reportSeen> = { how: "", tidy: false }; if (!f) return out;      // tidy: a copy that was read had the reminder
+  try { const size = statSync(f).size, from = r.delivery.to === cj.id && (r.delivery.from || 0) <= size ? r.delivery.from || 0 : 0; for (const l of readRange(f, from, size).split("\n")) { const how = isReport(l, r); if (how === "read") { out.how = how; out.tidy ||= !!messageIn(l)?.texts.some(hasTidyLine); } else if (how) out.how ||= how; } } catch {}
   return out;
 }
 const pjDelivering = new Set<string>(), UNREADABLE = inTheWay({ menu: false, box: "unknown" }, true);
 async function pjDeliver(p: Project) {
-  const notices = pjNotices.get(p.id) || [];
+  tidySeen(p); const notices = pjNotices.get(p.id) || [];
   if (pjDelivering.has(p.id) || p.paused || !p.coordinator || !(notices.length || ledger.open(p.id).length)) return;
   const cj = listJobs().find((j) => j.id === p.coordinator!.id); if (!cj || cj.fresh) return; pjDelivering.add(p.id);
   try {
-    while (notices.length) { const n = notices[0], tidy = tidyWith(p); const s = await coordSend(p, cj, n.text + tidy, n.tries > 0); if (tidy && s.via) tidyTold(p);
+    while (notices.length) { const n = notices[0], tidy = tidyWith(p, n), f = findSessionFile(cj.sessionId); let from = 0; try { from = f ? statSync(f).size : 0; } catch {}
+      const s = await coordSend(p, cj, n.text + tidy, n.tries > 0); if (tidy && s.via) pjTidySent.set(p.id, { by: n, sid: cj.sessionId, from, until: Date.now() + paced(60_000) });
       if (s.held) { if (s.refused) n.tries++; if (s.why === UNREADABLE) { n.blind ||= Date.now(); if (Date.now() - n.blind >= paced(BLIND_MS)) { notices.shift(); console.warn(`[project] ${p.name}: a notice was NOT delivered: ${s.why}`); continue; } } else delete n.blind; return; } if (s.via && !(s.via === "typed" && s.why === "it stayed in the input box")) { notices.shift(); console.log(`[project] ${p.name}: told the coordinator: ${n.text.slice(0, 80)}`); } else if (++n.tries >= 3) notices.shift(); else return; }
     const r = ledger.open(p.id)[0]; if (!r) return; const d = r.delivery;
-    const seen = d.state === "sent" ? reportSeen(cj, r) : "", typed = d.typed || d.tries > 0 || Date.now() <= courier.offUntil, why = seen === "read" ? "" : inTheWay(await coordScreen(cj), typed);
+    const found = d.state === "sent" ? reportSeen(cj, r) : null, seen = found?.how || "", typed = d.typed || d.tries > 0 || Date.now() <= courier.offUntil, why = seen === "read" ? "" : inTheWay(await coordScreen(cj), typed);
     if (why === UNREADABLE) d.blind ||= Date.now(); else delete d.blind;
     const step = deliveryStep(d, { now: Date.now(), seen, clear: !why, busy: cj.phase === "working" });
     if (step === "wait") { if (d.state === "waiting" && why && d.why !== why) { ledger.mark(r, { ...d, why }); console.log(`[project] ${p.name}: report #${r.n} held: ${why}`); } return; }
     if (step === "delivered") {
-      ledger.mark(r, { state: "delivered", tries: d.tries, sentAt: d.sentAt, at: Date.now(), via: d.via, to: d.to, ...(d.why ? { why: d.why } : {}) }); console.log(`[project] ${p.name}: report #${r.n} of ${r.thread} delivered (${d.via})`); if (d.tidy) tidyTold(p);
+      ledger.mark(r, { state: "delivered", tries: d.tries, sentAt: d.sentAt, at: Date.now(), via: d.via, to: d.to, ...(d.why ? { why: d.why } : {}) }); console.log(`[project] ${p.name}: report #${r.n} of ${r.thread} delivered (${d.via})`); if (d.tidy && found?.tidy) tidyTold(p);
       if (!limiterOf(p).hit()) pjSpinning(p);
       const t = p.threads.find((x) => x.name === r.thread);
       // A reviewer has one thing to say: once its verdict has arrived, it is out of the way — unless it asks the user to decide something (a finished thread is not in the list), and if that is still the last thing it did. An old report

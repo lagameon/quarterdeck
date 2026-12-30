@@ -88,6 +88,8 @@ export function tidyLine(m: Memory, qd: string, now = Date.now()): string {
   const u = untidy(m), all = m.list.length; if (!u || now - (m.told || 0) < TIDY_EVERY) return "";
   return `[from Quarterdeck] The project memory, which every new thread is given when it starts, wants tidying: it has ${all} ${all === 1 ? "entry" : "entries"}, ${u.fresh} of them new since ${m.tidied === undefined ? "the project began (no tidying is on record)" : "you last tidied it"}; ${u.left ? `${u.left} ${u.left === 1 ? "does" : "do"} not fit into the starting text of a new thread any more and ${u.left === 1 ? "is" : "are"} left out there` : "all of them still fit into the starting text of a new thread"}. Do it when what you are at allows, with Bash, exactly as written:  ${qd} notes  shows all entries with their numbers;  ${qd} replace <number> 'text'  corrects one;  ${qd} forget <number>  removes one;  ${qd} pin <number>  makes sure every new thread is given it. ${TIDY_HOW}`;
 }
+/** Does a message, as it stands in the coordinator's conversation, end with that line? One that quotes it further up does not have it. */
+export const hasTidyLine = (text: string) => /(?:^|\n)\[from Quarterdeck\] The project memory, which every new thread is given when it starts, wants tidying: [^\n]*$/.test(text.replace(/\r\n?/g, "\n").replace(/\s*<\/(?:cross-session-message|pasted_content)\b[\s\S]*$/, "").trim());
 /** The memory as a new thread is given it: the pinned entries and the newest, each in full, and a line about those that did not fit. `qd`: the thread's command, "" = it has none. */
 export function memoryStart(m: Memory, qd: string): string {
   const l = m.list, { shown, left: more } = fitting(m);
