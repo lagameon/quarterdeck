@@ -333,10 +333,10 @@ async function checks() {
 }
 
 const reported = (name: string) => JSON.stringify(evs.filter((e) => e.k === "user" && String(e.text).includes(`[report from thread ${name} `)).map((e) => String(e.text).split("\n").slice(1).join(" ").slice(0, 120)));
-/** Two Codex threads started together in one folder: their records must not be swapped. */
+/** Two Codex threads started together in one folder: their records must not be swapped. One has a text longer than tmux takes in a command (16 KB). */
 async function codexSteps() {
   await step("two Codex threads started together report under their own names", () => Promise.all([["gamma", "GAMMA-ONE"], ["delta", "DELTA-ONE"]].map(async ([name, text]) => {
-    const o = await qdStart(name, "start", "--agent", "codex", "--name", name, `Reply with exactly: ${text}`); expect(o.startsWith(`started ${name} [codex]`), "start said: " + o);
+    const o = await qdStart(name, "start", "--agent", "codex", "--name", name, `Reply with exactly: ${text}` + (name === "delta" ? "\nWhat follows is filler, ignore it:" + "\n- nothing to do here".repeat(1500) : "")); expect(o.startsWith(`started ${name} [codex]`), "start said: " + o);
     await report(name, text, 240).catch((e) => { throw new Error(`${e.message}; reported under this name: ${reported(name)}`); });
   })).then(() => {}));
 }

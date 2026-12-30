@@ -62,6 +62,7 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | data: `reports/<project>/<n>.json` | `Ledger` (`lib/reports.ts`) | One report of a thread each, in full, with its delivery state; kept when the project is removed |
 | data: `reports/<project>/files-<thread>.json` | `folderMark` | How the folder looked at the thread's last report, to tell what changed since |
 | `/tmp/quarterdeck-<uid>-<port>/` (`QUARTERDECK_BOX`) | `lib/qdbox.ts` | The letter box of sandboxed threads; made with the first Codex session, each file lives for a second |
+| data: `codex-start/` | `lib/codexstart.ts` | The text a Codex session is being started with (mode 600); each file is gone once Codex has it |
 | data: `outbox/` | `peerSend` | The text on its way to a coordinator; each file lives for a second |
 
 The page keeps its own small state in `localStorage` through `store` (chosen tab, language, look, open groups, "seen until", and a snapshot of the last session lists).
@@ -117,6 +118,9 @@ Your Codex sessions as conversations, started and resumed in tmux; the installed
 - **State:** `codexSeen` / `codexById` (first line of each file), `codex_tmux.json`, and `codexPending`: a session started
   here gets the record whose first message is the one it was started with (`claimCodex`). Records are written by a process all Codex terminals share, so a process id
   does not help. Two terminals with the same message, or none, in one folder at the same time stay unlinked rather than being guessed. A terminal counts as closed only after two answers of tmux without it (`Terminals`); a failed query (`tmuxAnswer`) changes nothing.
+- **The text it is started with** does not go through tmux, which refuses a command of about 16 KB ("command too long"): it is left in a file of ours, and
+  `lib/codex-start.sh`, run in the terminal, hands it to Codex as its last argument, byte for byte, and removes the file (`lib/codexstart.ts`). A start counts only once the file has been taken.
+  More than `TEXT_MAX` (120,000 bytes: Linux takes 131,071 in one argument) is refused with a sentence. A message to an open session is pasted into its terminal and has no such limit.
 - **Depends on:** `~/.codex/sessions`, tmux (names begin with `cx-`), npm or Homebrew for updates.
 
 ### Transcript parsing and the tail stream

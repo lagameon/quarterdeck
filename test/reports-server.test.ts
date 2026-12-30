@@ -60,7 +60,7 @@ if (a[0] === "attach") { const id = a[1]; process.stdin.setRawMode(true); let bu
   if (how === "ok") user(sid, 'Another Claude session sent a message:\\n<cross-session-message from="uds:x" from-name="Quarterdeck" from-plugin="qd-post">\\n' + readFileSync(file, "utf8") + "\\n</cross-session-message>\\n\\nThis came from another Claude session", { isMeta: true, origin: { kind: "peer", plugin: "qd-post" } });
   console.log(JSON.stringify({ result: 'qd-post: {"isDelivered":true}' }));
 } else console.log("[]");\n`); chmodSync(join(bin, "claude"), 0o755);
-  put(join(bin, "tmux"), `#!/bin/sh\necho "$*" >> "${T}/tmux"\ncase "$1" in new-session) echo "$4" >> "${T}/terms"; for a; do :; done; printf %s "$a" > "${T}/prompt";; capture-pane) cat "${T}/tmux-$4" 2>/dev/null;; list-sessions) while read n; do printf '%s\\t1\\t0\\t1\\t${P}\\tcodex\\n' "$n"; done < "${T}/terms";; esac\nexit 0\n`); chmodSync(join(bin, "tmux"), 0o755);
+  put(join(bin, "tmux"), `#!/bin/sh\necho "$*" >> "${T}/tmux"\ncase "$1" in new-session) echo "$4" >> "${T}/terms"; shift 10; "$@";; capture-pane) cat "${T}/tmux-$4" 2>/dev/null;; list-sessions) while read n; do printf '%s\\t1\\t0\\t1\\t${P}\\tcodex\\n' "$n"; done < "${T}/terms";; esac\nexit 0\n`); chmodSync(join(bin, "tmux"), 0o755); put(join(bin, "codex"), `#!/bin/sh\nfor a; do :; done; [ "$1" = --version ] || printf %s "$a" > "${T}/prompt"\n`); chmodSync(join(bin, "codex"), 0o755);
   // a repository with a thread's branch in a working copy of its own
   mkdirSync(REPO); g(REPO, "init", "-q", "-b", "main"); g(REPO, "config", "user.name", "Alex"); g(REPO, "config", "user.email", "alex@example.com"); put(join(REPO, "a.txt"), "a\n"); g(REPO, "add", "-A"); g(REPO, "commit", "-qm", "base");
   g(REPO, "worktree", "add", "-q", "-b", "thread-x", W); put(join(W, "bild ü.png"), "PNGDATA"); g(W, "add", "-A"); g(W, "commit", "-qm", "picture"); put(join(W, "draft.md"), "x");
@@ -98,7 +98,7 @@ if (a[0] === "attach") { const id = a[1]; process.stdin.setRawMode(true); let bu
   rows.push({ ...one("c1", ["aaaa0011", ""]), roots: [{ node: "", cwd: R1 }], threads: [{ name: "x", agent: "codex", node: "", at: 1, tmux: "cx-cd34", codexId: CX1, state: "working", said: "" }] });
   put(join(conf, "projects.json"), JSON.stringify({ projects: rows }));
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
-  put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(bin, "claude"), tailscale: "/usr/bin/false", codex: "/usr/bin/false", lang: "en", nodes: [{ id: "n1", label: "N1", url: "http://127.0.0.1:1" }] })); await boot();
+  put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(bin, "claude"), tailscale: "/usr/bin/false", codex: join(bin, "codex"), lang: "en", nodes: [{ id: "n1", label: "N1", url: "http://127.0.0.1:1" }] })); await boot();
 }, 20_000);
 afterAll(async () => { server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });
 

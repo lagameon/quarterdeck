@@ -132,6 +132,7 @@ Of the reports a project's threads send to their coordinator:
 - A coordinator's message passed to `qd` without quotes arrives whole; words after the twelfth were dropped.
 - A Codex terminal that waits at a question is noticed wherever the question stands on its screen; the folder-trust question of a new Codex was missed.
 - A Codex session keeps its terminal in the lists when tmux once gives no answer or a stale one.
+- A Codex session, thread or review starts with a long text, too (up to 120,000 bytes; before, about 16,000 ended in "command too long", which a grown project memory was enough for). A longer one is refused with a sentence that says so.
 - Two Codex sessions started together in one folder can no longer be shown, or reported, as each other.
 - The first key or button press sent to a terminal that was not open yet is no longer lost.
 - The throw-away sessions of both checks never notify you: no push, no chime.

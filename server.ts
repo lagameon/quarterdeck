@@ -1,6 +1,6 @@
 // quarterdeck — remote control for Claude Code over Tailscale.
 // One Bun process: HTTP API + static UI + WebSocket PTY hub + transcript tail.
-import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync, unlinkSync } from "node:fs";
+import { readdirSync, statSync, existsSync, openSync, readSync, closeSync, readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync, unlinkSync, rmSync } from "node:fs";
 import webpush from "web-push";
 import { Terminal as HeadlessTerm } from "@xterm/headless";
 import { parseMenu } from "./menu";
@@ -23,6 +23,7 @@ import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
 import { replaceFile } from "./lib/replacefile";
 import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
+import { putText, sweepTexts, textRefused, textTaken, withText } from "./lib/codexstart";
 import { mergeBranch, refusalOver } from "./lib/land";
 import { join, basename, dirname } from "node:path";
 import { homedir, hostname as osHostname } from "node:os";
@@ -113,6 +114,8 @@ const ZH: Record<string, string> = {
   "This thread was continued in a new session since it was shown. Nothing was merged: look at it again.": "这条对话串在显示之后已经由新会话接续。没有合并，请再看一下。",
   "Background sessions can't start in your home folder: pick a project folder.": "后台会话不能在主目录启动：请选一个项目文件夹。",
   "Claude Code has not trusted {dir} itself yet": "Claude Code 还没有信任 {dir} 本身",
+  "The text is too long to start Codex with: it has {n} bytes, at most {max} are possible (a Chinese character counts as three). Nothing was started.": "文字太长，无法用它启动 Codex：共 {n} 字节，最多 {max} 字节（一个汉字算三个字节）。没有启动任何会话。",
+  "The text contains a NUL character, which cannot be handed to Codex. Nothing was started.": "文字里有一个空字符（NUL），无法交给 Codex。没有启动任何会话。",
   "Paused": "已暂停",
   "The report of {name} could not be saved ({why}). It is tried again.": "{name} 的汇报没能存盘（{why}），会再试。",
   "The report of {name} did not reach the coordinator. Tell it to run: qd report {name}": "{name} 的汇报没能送到协调者。请让它运行：qd report {name}",
@@ -726,25 +729,37 @@ async function actCodexUpdate() {
 }
 // Start a new Codex session, or resume one, in a tmux session of its own. The notify hook is set for this run only
 // (`-c notify=…`), so "finished" reaches Quarterdeck without touching the user's Codex config.
+// The message goes through a file, not through tmux, which refuses long commands (lib/codexstart.ts).
+const CODEX_TEXTS = join(DATA_DIR, "codex-start"); sweepTexts(CODEX_TEXTS);
 async function actCodexStart(body: any) {
-  const resume = body.resume ? String(body.resume) : ""; const prompt = String(body.prompt || "").trim();
+  const resume = body.resume ? String(body.resume) : ""; const text = String(body.prompt ?? ""), prompt = text.trim() ? text : "";   // as it was given, to the byte
   let cwd = String(body.cwd || "");
   if (resume) { codexScan(); const c = codexById.get(resume); if (!c) return json({ error: "unknown Codex session" }, 404); cwd = c.meta.cwd; if (codexTmux[resume]) return json({ ok: true, tmux: codexTmux[resume] }); }
   if (!cwd || !existsSync(cwd)) return json({ error: `folder not found: ${cwd}` }, 400);
   if (!projectDirOk(cwd)) return json({ error: tccProtected(cwd) ? "macOS protects this folder (Documents, Desktop, Downloads…); Quarterdeck does not start sessions there" : "not a folder under your home folder" }, 400);
+  const no = textRefused(prompt, tr); if (no) return json({ error: no }, 413);
   if (boxReady(BOX)) boxOn = true; else console.warn(`[codex] ${BOX} is not a folder of ours alone: a sandboxed thread cannot write into the project memory`);
   const bin = await codexBin(); if (!bin) { console.warn("[codex] start: codex command not found"); return json({ error: "the codex command was not found on this machine (set \"codex\" in the config to its full path)" }, 400); }
   const name = `cx-${Math.random().toString(16).slice(2, 6)}`;
   // If the user's own Codex config already calls qd-notify, nothing is overridden (an override makes Codex show a
   // startup warning: with `-c` it runs without its shared background server).
   let hooked = false; try { hooked = /^\s*notify\s*=.*qd-notify/m.test(readFileSync(join(HOME, ".codex", "config.toml"), "utf8")); } catch {}
-  const cmd = ["tmux", "new-session", "-d", "-s", name, "-c", cwd, "-x", "120", "-y", "40", "env", `QUARTERDECK_PORT=${PORT}`, bin];
+  const cmd = [bin];
   if (!hooked && !body.quiet) cmd.push("-c", `notify=${JSON.stringify([QD_NOTIFY, "codex"])}`);
   if (body.noAsk) cmd.push("-a", "never");                                   // a project's thread that must not stop to ask: Codex's sandbox stays on, a refused command fails instead
   if (resume) cmd.push("resume", resume);
-  if (prompt) cmd.push("--", prompt);                                         // "--": a message that starts with "-" is not an option
-  const at = Date.now(), r = await run(cmd, { timeoutMs: 15000, env: childEnv() });
-  if (r.code !== 0) { console.warn(`[codex] start failed: ${(r.err || r.out).trim().slice(0, 200)}`); return json({ error: (r.err || r.out || "tmux failed").trim().slice(0, 300) }, 500); }
+  let file: string | null = null;
+  if (prompt) {
+    try { sweepTexts(CODEX_TEXTS); file = putText(CODEX_TEXTS, name, prompt); } catch (e: any) { return json({ error: `the text could not be written to ${CODEX_TEXTS}: ${e?.message || e}` }, 500); }
+    if (!file) return json({ error: `${CODEX_TEXTS} must be a folder that only you can open (chmod 700)` }, 500);
+  }
+  const at = Date.now(), r = await run(["tmux", "new-session", "-d", "-s", name, "-c", cwd, "-x", "120", "-y", "40", "env", `QUARTERDECK_PORT=${PORT}`,
+    ...(file ? withText(file, [...cmd, "--"]) : cmd)], { timeoutMs: 15000, env: childEnv() });   // "--": a message that starts with "-" is not an option
+  if (r.code !== 0) { if (file) rmSync(file, { force: true }); console.warn(`[codex] start failed: ${(r.err || r.out).trim().slice(0, 200)}`); return json({ error: (r.err || r.out || "tmux failed").trim().slice(0, 300) }, 500); }
+  if (file && !(await textTaken(file))) {
+    await run(["tmux", "kill-session", "-t", `=${name}`], { timeoutMs: 5000 }); console.warn(`[codex] start failed: ${name} did not take its text`);
+    return json({ error: "the terminal for Codex did not start its command; nothing was started" }, 500);
+  }
   codexTerms.saw(name, Date.now());                                            // a list asked for before this moment says nothing about it
   if (resume) { codexTmux[resume] = name; confWrite("codex_tmux.json", codexTmux); } else codexPending.push({ tmux: name, cwd, at, prompt });
   console.log(`[codex] ${resume ? "resume " + resume.slice(0, 8) : "new"} in tmux ${name}`);
