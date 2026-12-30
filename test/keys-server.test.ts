@@ -21,7 +21,7 @@ beforeAll(async () => {
   writeFileSync(join(T, "claude"), `#!${process.execPath}
 if (process.argv[2] !== "attach") { console.log("[]"); process.exit(0); }
 const { appendFileSync } = require("node:fs"); let ready = false;
-const asks = () => { clearInterval(paint); let left = 119; const rule = "\u2500".repeat(60); setInterval(() => { left--; process.stdout.write(["\\x1b[H\\x1b[2J" + rule, " Bash command", " ls", "", " \u26a0 Claude Code will automatically block this request in 1:" + String(left % 60).padStart(2, "0") + ", to avoid holding up an unattended session", "", " Do you want to proceed?", " \u276f 1. Yes", "   2. No", "", " esc to cancel", rule].join("\\r\\n")); }, 200); };
+const asks = () => { clearInterval(paint); let left = 119; const rule = "\u2500".repeat(60); setInterval(() => { left--; process.stdout.write(["\\x1b[H\\x1b[2J" + rule, " Bash command", "\u254c".repeat(60), " ls", "\u254c".repeat(60), "", " \u26a0 Claude Code will automatically block this request in 1:" + String(left % 60).padStart(2, "0") + ", to avoid holding up an unattended session", "", " Do you want to proceed?", " \u276f 1. Yes", "   2. No", "", " esc to cancel", rule].join("\\r\\n")); }, 200); };
 process.stdin.setRawMode(true); process.stdin.on("data", (d) => { if (ready) appendFileSync(${JSON.stringify(join(T, "typed-"))} + process.argv[3], d); });
 const paint = setInterval(() => process.stdout.write("."), 100); setTimeout(() => { ready = true; if (process.argv[3] === "eeee5555") return asks(); if (process.argv[3] !== "dddd4444") { clearInterval(paint); process.stdout.write("ready"); return; }
   clearInterval(paint); const rule = "\u2500".repeat(60); setInterval(() => process.stdout.write("\\x1b[H\\x1b[2Jworking " + Date.now() + "\\r\\n" + rule + "\\r\\n\u276f \\r\\n" + rule + "\\r\\n"), 100); }, 800);
@@ -58,7 +58,7 @@ portTest("a question that counts down stays the same question: the answer to it 
 }, 20_000);
 portTest("an answer that names no question is refused, and one to a question that is gone: no key reaches a session at work", async () => {
   const say = (shown: object) => post("/api/keys", { target: "job:dddd4444", data: "1", shown }), before = typed("dddd4444");
-  expect(await say({ menu: "" })).toMatchObject({ changed: true }); expect(await say({})).toMatchObject({ changed: true }); expect(await say({ menu: menuSig({ title: "Go on?", options: [{ n: 1, label: "Yes" }] }) })).toMatchObject({ changed: true });
+  expect(await say({ menu: "" })).toMatchObject({ changed: true }); for (const odd of [{}, { menu: true }, { menu: [] }, { menu: null }]) expect(await say(odd)).toMatchObject({ changed: true }); expect(await say({ menu: menuSig({ title: "Go on?", options: [{ n: 1, label: "Yes" }] }) })).toMatchObject({ changed: true });
   await Bun.sleep(300); expect(typed("dddd4444")).toBe(before);
 }, 20_000);
 portTest("a conversation's stream says that it is alive when it is asked", async () => {

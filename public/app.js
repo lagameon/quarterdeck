@@ -590,6 +590,8 @@ function threadBarTap(name) {
 // choices as buttons. A plain choice is answered right there; anything richer (several answers, steps, typing) opens the thread.
 const tAsk = { menus: new Map(), busy: false, sent: new Map() };
 const simpleMenu = (m) => !!m && !m.multiSelect && !m.hasTabs && Array.isArray(m.options) && m.options.length > 0 && m.options.every((o) => o.checked === null || o.checked === undefined);
+/** Its options can be buttons: only under its own question. One whose question cannot be read is answered in the session. */
+const offered = (m) => simpleMenu(m) && !!plain(m.title);
 // What an answer is for, sent with it: the server compares it with the session's screen and record at the moment it writes, and
 // refuses (`changed`) if something else is asked by then. A machine with an older Quarterdeck does not compare (`checksShown`).
 const shownAs = (menu, act, token, input = menu?.input) => ({ menu: menuSig(menu, input ?? null), input: input ?? null, ...(act ? { act } : {}), token });
@@ -614,7 +616,7 @@ async function threadAsksTick() {
   for (const k of [...tAsk.menus.keys()]) if (!asking.some((x) => sk(x) === k)) tAsk.menus.delete(k);
   if (pjOfCur()?.id !== p.id) return;                                             // the user has gone elsewhere meanwhile
   const html = asking.map((x) => {
-    const m = tAsk.menus.get(sk(x))?.menu, ok = simpleMenu(m), sent = tAsk.sent.get(sk(x)) > Date.now() - 6000;
+    const m = tAsk.menus.get(sk(x))?.menu, ok = offered(m), sent = tAsk.sent.get(sk(x)) > Date.now() - 6000;
     const opts = ok ? m.options.filter((o) => o.n !== m.input).map((o) => `<button type="button" class="ta-opt" data-sk="${esc(sk(x))}" data-node="${esc(x.node || "")}" data-id="${esc(x.id)}" data-n="${o.n}" ${sent ? "disabled" : ""}><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("") : "";
     const what = m?.title || x.note || t("waits for your answer");
     return `<div class="ta"><div class="ta-h"><span class="chip blocked">⚑ ${esc(x.title || x.name)}</span><span class="ta-q">${esc(String(what).slice(0, 400))}</span><a class="ta-open" href="${threadHref(x)}" data-open="${esc(x.name)}">${t(ok ? "Open" : "Open to answer")}</a></div>${opts ? `<div class="q-auto" data-auto="${esc(sk(x))}"></div><div class="ta-opts">${opts}</div>` : ""}</div>`;
@@ -1380,7 +1382,7 @@ function bringBack(r, why, menu) {
 }
 const CHANGED = () => t("The question changed, your answer was not sent — look again");
 function pick(r, n) {
-  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = simpleMenu(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
+  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = offered(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
   hold(r, t("Sending in a moment: {what}", { what: o.label }), { was: { row: r, menu: m }, path: nb(r.node) + "/api/keys", body: { target: `job:${r.id}`, data: String(n), shown: shownAs(m, activity(r.job), newToken()) },
     done: () => hn.menus.delete(r.key), refused: (why, menu) => bringBack(r, why, menu) });
 }
@@ -1405,7 +1407,7 @@ const replying = () => typingNow() && !!document.activeElement?.matches?.(".drep
 async function lookAtSel() {
   const r = hn.sel && rowOf(hn.sel); if (!r || document.hidden || !newHome() || route().view !== "list") return;
   if (!sideOn()) readLast(r);
-  if (r.kind !== "ask" || !pressable(r) || inWords(r) || hn.asking) return;
+  if (r.kind !== "ask" || !pressable(r) || (inWords(r) && !hn.menus.get(r.key)) || hn.asking) return;      // one that asked in words: only while a menu is known to be in its way
   hn.asking = true; try { hn.menus.set(r.key, (await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` })).menu || null); } catch {} finally { hn.asking = false; }
   if (hn.sel === r.key) { if (!replying()) renderPane(); } else lookAtSel();
 }
@@ -1428,11 +1430,11 @@ function paneHtml(r) {
   let main = "";
   const acts = []; let sec = `${canHandle(r) ? `<button data-e>${t("Handled")}${K("E")}</button>` : ""}${canLater(r) ? `<button data-h class="${hn.later ? "on" : ""}">${t("Later")}${K("H")}</button>` : ""}<a class="btn" href="${convHref(r)}">${t("Open")}${K("⏎")}</a>`;
   if (r.kind === "ask") {
-    const m = pressable(r) ? hn.menus.get(r.key) : undefined, q = simpleMenu(m) ? menuQuestion(m.title, r.text) : r.text;
-    main = r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq">${esc(r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
-    if (simpleMenu(m)) main += `<div class="q-auto" data-auto></div><div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
+    const m = pressable(r) ? hn.menus.get(r.key) : undefined, live = offered(m), q = live ? menuQuestion(m.title, r.text) : r.text;
+    main = !live && r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq">${esc((!live && r.asks?.[0]) || plain(q) || t("waits for your answer"))}</div>`;
+    if (live) main += `<div class="q-auto" data-auto></div><div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
     // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
-    else if (pressable(r) && !r.menuOnly && (inWords(r) || (m === null && r.job?.phase !== "waiting"))) main += doubtNote(r) + replyBox();
+    else if (pressable(r) && !r.menuOnly && ((inWords(r) && !m) || (m === null && r.job?.phase !== "waiting"))) main += doubtNote(r) + replyBox();
     else if (m !== undefined || !pressable(r)) main += `<div class="dnote">${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
     main += unverified(r) + lastHtml(r, q); if (x?.land?.ahead > 0) acts.push(mergeButton(p, x, true), diffButton(x));
   } else if (r.kind === "paused") {
@@ -1697,7 +1699,7 @@ function openChat(opt = {}) {
   cur.tailWs = ws; const ctx = cur;
   ws.onmessage = (m) => {
     const d = JSON.parse(m.data); if (ctx !== cur) return; ctx.heardAt = Date.now();
-    if (d.t === "menu") { ctx.menuPushed = true; if (!$("#chat").hidden) renderPrompt(d.menu); return; } // menus come with the stream — no polling
+    if (d.t === "menu") { ctx.menuPushed = true; newest(ctx, ctx.asked = (ctx.asked || 0) + 1); if (!$("#chat").hidden) renderPrompt(d.menu); return; } // menus come with the stream — no polling
     if (d.t === "live") { renderLive(d); return; }
     if (d.t === "run") {                                       // the shell command that is running: time and lines so far, on its box
       const det = d.run && ctx.runningTool && ctx.toolEls.get(ctx.runningTool);
@@ -2451,14 +2453,16 @@ async function pollPrompt() {
   const ctx = cur; if (!ctx?.target || ctx.promptBusy) return;
   ctx.promptBusy = true;
   try {
-    const d = await api(nb(ctx.node) + "/api/prompt", { target: ctx.target });
-    if (ctx === cur && (d.menu || !ctx.menuPushed)) renderPrompt(d.menu);   // once the stream delivers menus, "none" comes from the stream only
+    const n = ctx.asked = (ctx.asked || 0) + 1, d = await api(nb(ctx.node) + "/api/prompt", { target: ctx.target });
+    if (ctx === cur && (d.menu || !ctx.menuPushed) && newest(ctx, n)) renderPrompt(d.menu);   // once the stream delivers menus, "none" comes from the stream only
   } catch {} finally { ctx.promptBusy = false; }
 }
+/** Looks at the session's screen are numbered as they are asked for (a frame of the stream: as it arrives): one that comes in after a later one was shown is out of date. */
+const newest = (ctx, n) => { if (n < (ctx.askedShown || 0)) return false; ctx.askedShown = n; return true; };
 /** What is asked right now, read again and shown whatever the card showed: a question that is gone takes its card with it at once. */
 async function readPrompt(ctx) {
-  let m; try { m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu || null; } catch { if (ctx === cur) setTimeout(() => ctx === cur && readPrompt(ctx), 3000); return; }
-  if (ctx !== cur || $("#chat").hidden) return m;
+  const n = ctx.asked = (ctx.asked || 0) + 1; let m; try { m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu || null; } catch { if (ctx === cur) setTimeout(() => ctx === cur && readPrompt(ctx), 3000); return; }
+  if (ctx !== cur || $("#chat").hidden) return m; if (!newest(ctx, n)) return ctx.promptWant || null;
   renderPrompt(m, true); if (!m) setTimeout(pollPrompt, 800);                 // the screen may just have been in the middle of a repaint
   return m;
 }
@@ -2471,7 +2475,7 @@ async function recordOf(ctx) {
 async function answerKeys(ctx, q, steps) {
   let n = 0;
   const stop = async (why, changed) => {
-    if (ctx === cur) { ctx.promptSig = ""; q.over = true; if (changed) { const m = await readPrompt(ctx); if (m === undefined) $("#promptCard").hidden = true; if (m === null) why = t("That question is no longer open"); else if (m && menuSig(m, q.input) !== menuSig(q.menu, q.input)) why = t("That question is gone, another one is open now"); } }
+    if (ctx === cur) { ctx.promptSig = ""; q.over = true; if (changed) { const m = await readPrompt(ctx); if (m === undefined && ctx === cur) $("#promptCard").hidden = true; if (m === null) why = t("That question is no longer open"); else if (m && menuSig(m, q.input) !== menuSig(q.menu, q.input)) why = t("That question is gone, another one is open now"); } }
     toast(`${ctx.title}: ${n ? t("stopped halfway — look at the question there") : t("your answer was not sent")}. ${why}`, 10_000, ctx === cur ? {} : { href: ctx.href }); return false;
   };
   for (const [data, wait] of steps) {

@@ -723,7 +723,28 @@ def stale(b):
     # another view and back
     for pg, m in ((H, ONE), (E, None)): pg.click("#tabs .tab[data-tab=changes]"); pause(pg, 100); pg.st["prompts"][T] = m; frame(pg, m); pg.click("#tabs .tab[data-tab=chat]"); pause(pg, 500)
     ok("back from another view: a question that is open is there", card(H)); ok("…one that is gone is not, also after the next answer to a poll", not card(E))
-    return [A, B, C, D, E, G, H, Z, L]
+    # a report's question, and a menu that has come up since (a reviewer's case): the words belong to the buttons
+    R, Q = open_page(b, 1180, 820), open_page(b, 1180, 820); LIVE = {**ONE, "title": "Deploy to production?", "input": None, "options": [{"n": 1, "label": "Yes", "desc": "", "selected": True, "checked": None}, {"n": 2, "label": "No", "desc": "", "selected": False, "checked": None}]}; pause(Q, 1500)
+    for pg, m in ((R, LIVE), (Q, {**LIVE, "title": ""})):
+        row(pg, API).click(); pause(pg, 300); pg.st["prompts"]["job:d0010001"] = m; pg.locator(".dreply textarea").fill("Redirect"); pg.click(".dreply button"); pg.keyboard.press("j"); pause(pg, 700)
+    dq = lambda pg: pg.inner_text("#paneTop .dq"); buttons = lambda pg: pg.locator("#paneTop .dopts button").count()
+    ok("a reply refused by a menu: its buttons stand under its own question", sel(R) == API and not sent(R, "/api/send") and buttons(R) == 2 and dq(R) == "Deploy to production?")
+    ok("a menu whose question cannot be read has no buttons", sel(Q) == API and buttons(Q) == 0 and Q.locator(".dnote a").count() == 1); Q.keyboard.press("1"); Q.keyboard.press("j"); pause(Q, 400); ok("…and no digit answers it", not sent(Q, "/api/keys"))
+    R.st["prompts"].pop("job:d0010001"); pause(R, 4500); ok("…when it is gone, the report's question and the reply are back", "Redirect" in dq(R) and buttons(R) == 0 and R.locator(".dreply textarea").input_value() == "Redirect")
+    # late answers to a refresh
+    M, N = at(), at(); pause(N, 2000); THIRD = {**copy.deepcopy(ONE), "title": "Third question?"}
+    def hold(pg):
+        pg.held = []
+        def h(route): pg.held.append((route, pg.st["prompts"].get(route.request.post_data_json["target"]))) if pg.held is not None else route.fallback()
+        pg.route("**/api/prompt", h)
+    def let_go(pg, how):
+        held, pg.held = pg.held, None
+        for r, m in held: r.abort() if how == "fail" else r.fulfill(status=200, content_type="application/json", body=json.dumps({"menu": m}))
+        return len(held)
+    for pg in (M, N): hold(pg); pg.st["prompts"][T] = OTHER; press(pg, 1); pause(pg, 300)
+    M.st["prompts"][T] = THIRD; frame(M, THIRD); pause(M, 200); n = let_go(M, "late"); pause(M, 400); ok("a late answer to a refresh does not put an older question back", n > 0 and card(M) and title(M) == "Third question?")
+    N.evaluate("location.hash = '#/job/7be2190d'"); pause(N, 700); there = card(N); n = let_go(N, "fail"); pause(N, 300); ok("…nor does one that fails take away another conversation's card", n > 0 and there and card(N))
+    return [A, B, C, D, E, G, H, Z, L, R, Q, M, N]
 
 def dialogs(b):
     """Esc and Cancel in a dialog do nothing, also after the same dialog has been answered with OK."""

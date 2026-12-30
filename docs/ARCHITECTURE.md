@@ -153,8 +153,8 @@ One real terminal per session, shared by all devices, and a headless copy of its
 - **Endpoints:** `/ws/pty?target=` (to page: `hello`, binary output, `exit`, `blocked`; to server: `in`, `resize`, `redraw`);
   `GET /api/screen?target=` (screen as text, for diagnosis); `POST /api/prompt` (the current menu); `POST /api/keys` (raw keys).
 - **Reading the screen:** `parseMenu` (`menu.ts`), `liveText` / `liveMerge` / `liveTool` (`lib/livetext.ts`), `inputBox` (`lib/notes.ts`), `opensOverview` (drops one Left key).
-- **Countdowns:** `parseMenu` takes the sentence with the time out of the question and into `auto` (`takeCountdown`). `menuSig` compares title and options, so anything in them that changes by itself makes every answer look late.
-- **An answer in `/api/keys`** (one with `shown`) must name a question: an empty one is refused, or its key would go into a session at work. Keys of the key bar carry no `shown` and are not compared.
+- **Countdowns:** `parseMenu` takes the sentence with the time out of the question and into `auto`, only where the dialog itself writes it (`blockTimer`); the same words in a command, a question or an option stay. `menuSig` compares title and options, so anything in them that changes by itself makes every answer look late.
+- **An answer in `/api/keys`** (one with `shown`) must name a question: anything but a non-empty string is refused, or its key would go into a session at work. Keys of the key bar carry no `shown` and are not compared.
 - **State:** `ptys`, at most 24; one without viewers for 30 minutes is closed (the session goes on). `removing` blocks attaching to a session for a minute after it was removed, because attaching would bring it back.
 
 ### Folders, trust and memory

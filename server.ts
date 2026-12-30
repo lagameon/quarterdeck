@@ -1102,7 +1102,7 @@ async function actKeys(body: any) {
   await p.ready;
   if (opensOverview(key, p, data)) return json({ ok: true, blocked: "overview" });
   // An answer that names no question would pass as "none was shown, none is there", and its key would go into a session at work.
-  if (body.shown && !body.shown.menu) return json({ error: "the question has changed", changed: true }, 409);
+  if (body.shown !== undefined && (typeof body.shown?.menu !== "string" || !body.shown.menu)) return json({ error: "the question has changed", changed: true }, 409);
   const no = await elseAsked(key, p, body.shown); if (no) return no;
   wrote(p, body); p.write(data); return json({ ok: true });
 }
