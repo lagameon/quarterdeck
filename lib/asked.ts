@@ -6,10 +6,25 @@ import type { Menu } from "../menu";
 
 export type Shown = {
   menu?: string;            // the menu that was shown, as menuSig(); "" = none was. Absent = not compared
-  input?: number | null;    // which of its options is the text field, as far as the page knew
+  pick?: Pick;              // what the key is meant to do there
   act?: number;             // how far the session's record had come (its time)
   token?: string;           // the same for everything one card does about one question: several ticks, the keys of a typed answer
 };
+/** The option that was tapped, as it was shown (pickOf); for Enter: the row that had the cursor (n 0: "Submit"); for text: the text field. */
+export type Pick = { n: number; text: string; kind: string };
+/** Why this key must not be pressed in this menu, or "". Asked after askedElse, right before writing: the key does what the page said it
+ *  does, or it is not pressed. Every key an answer can consist of is listed; any other is refused. */
+export function keyRefused(data: string, pick: Pick | undefined, menu: Menu | null): "" | "typing" | "other" {
+  if (!menu?.sure) return "other";
+  const is = (n: number, text: string, kind: string) => !!pick && pick.n === n && pick.text === text && pick.kind === kind;
+  if (/^\d{1,2}$/.test(data)) {                                                 // while the cursor is in the text field a digit is text
+    if (menu.typing) return "typing";
+    const o = menu.options.find((x) => String(x.n) === data); return o && o.kind !== "filled" && is(o.n, o.text, o.kind) ? "" : "other";
+  }
+  if (data === "\r") { const o = menu.options.find((x) => x.selected); return (o ? is(o.n, o.text, o.kind) : menu.onSubmit && is(0, "", "submit")) ? "" : "other"; }
+  if (data === "\x15" || /^\x1b\[200~[\s\S]*\x1b\[201~$/.test(data)) { const o = menu.options.find((x) => x.selected); return menu.typing && o && is(o.n, o.text, "field") ? "" : "other"; }
+  return /^(?:(?:\x1b\[[AB])+|\x1b\[Z|\t|\x1b)$/.test(data) ? "" : "other";
+}
 /** What was last put into the session's terminal through this server, and when. */
 export type Last = { at: number; token: string; menu?: string };   // `menu`: the menu that write was an answer to, as menuSig() ("" = it was not for a menu)
 
@@ -27,7 +42,7 @@ export function spokenSince(tail: string, act: number): boolean {
 export const JUST_MS = 4000;
 /** Why the answer must not be given now, or "". `now`: the menu on the screen, how far the record is (0 = unknown), the end of the record (asked for only when needed), and the last thing written. */
 export function askedElse(shown: Shown, now: { menu: Menu | null; act: number; tail: () => string; last?: Last; time?: number }): "" | "menu" | "moved" {
-  if (typeof shown.menu === "string" && menuSig(now.menu && { ...now.menu, input: shown.input === undefined ? now.menu.input : shown.input }) !== shown.menu) return "menu";
+  if (typeof shown.menu === "string" && menuSig(now.menu) !== shown.menu) return "menu";
   if (typeof shown.act !== "number" || !shown.act) return "";
   // Another answer or message has just gone in, which the record does not show yet. Not so when this answer is for a menu and the one just
   // written was for a DIFFERENT menu: then the screen has moved on to this one and the page has seen it — the next question of a dialog with

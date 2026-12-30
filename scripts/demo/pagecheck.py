@@ -19,9 +19,31 @@ failed = 0
 def ok(name, cond):
     global failed; failed += not cond; print("  ✓" if cond else "  ✗ FAILED:", name, flush=True)
 
-def sig(m, inp):
+def sig(m, inp=None):
     """menuSig of public/home.js"""
-    m = F.signed(m); return json.dumps([2, m["asked"], bool(m.get("multiSelect")), [[o["n"], None if o["n"] == inp else o["text"]] for o in m["options"]]], separators=(",", ":"), ensure_ascii=False) if m else ""
+    m = F.signed(m); return json.dumps([2, m["sure"], m["screen"]], separators=(",", ":"), ensure_ascii=False) if m else ""
+def fits(m, key, pick):
+    """keyRefused of lib/asked.ts"""
+    m = F.signed(m); at = next((o for o in m["options"] if o["selected"]), None); same = lambda o, kind=None: pick == {"n": o["n"], "text": o["text"], "kind": kind or o["kind"]}
+    if not m["sure"]: return False
+    if key.isdigit(): o = next((o for o in m["options"] if str(o["n"]) == key), None); return not m.get("typing") and bool(o) and o["kind"] != "filled" and same(o)
+    if key == "\r": return same(at) if at else bool(m.get("onSubmit")) and pick == {"n": 0, "text": "", "kind": "submit"}
+    if key == "\x15" or key.startswith("\x1b[200~"): return bool(m.get("typing")) and same(at, "field")
+    return True
+def types(pg, target, submits=None):
+    """The session does what Claude Code does with the keys of a typed answer: the number (or the arrows) leads into the field, text appears in it, Enter leads on."""
+    def after(body):
+        m = copy.deepcopy(pg.st["prompts"][target]); k = body.get("data", ""); n = m["input"]; f = m["options"][n - 1] if n else None
+        def cur(x): [o.update(selected=o["n"] == x) for o in m["options"]]; m.update(typing=x == n, onSubmit=x == 0)
+        if k.isdigit() and m["multiSelect"]: o = m["options"][int(k) - 1]; o["checked"] = not o["checked"]
+        elif k == str(n): cur(n)
+        elif k.startswith("\x1b[B") or k == "\x1b[A": cur(min(n, (next((o["n"] for o in m["options"] if o["selected"]), 0) + k.count("B"))) if "B" in k else n)
+        elif k == "\x15": f["label"] = "Type something else"
+        elif k.startswith("\x1b[200~"): f["label"] = k[6:-6]
+        elif k == "\t" or (k == "\r" and m["multiSelect"] and not m.get("onSubmit")): cur(0)
+        elif k == "\r": m = submits
+        pg.st["prompts"][target] = m
+    pg.after = after
 server_marks = lambda: {"pinned": {}, "handled": {}, "later": {}}
 def open_page(b, w, h, marks=None, lang="en"):
     """A page with a small stand-in for the server: marks are kept (share `marks` between two pages = two devices)."""
@@ -39,7 +61,7 @@ def open_page(b, w, h, marks=None, lang="en"):
         path, body = route.request.url.split(str(S.PORT))[1], route.request.post_data_json; shown = body.pop("shown", None); pg.shown = shown
         menu = st["prompts"].get(body["target"]); jb = next((j for j in d["jobs"] if body["target"] == "job:" + j["id"]), {})
         other = shown and shown.get("act") and body["target"] in pg.last and time.time() - pg.last[body["target"]][0] < 4 and pg.last[body["target"]][1] != shown.get("token")
-        if shown and (other or sig(menu, shown.get("input")) != shown["menu"] or (menu and shown.get("act") and jb.get("activityAt") and shown["act"] != jb["activityAt"])): pg.refused.append((path, body)); return route.fulfill(status=409, content_type="application/json", body='{"error": "the question has changed", "changed": true}')
+        if shown and (other or sig(menu) != shown["menu"] or (path.endswith("/api/keys") and not fits(menu, body["data"], shown.get("pick"))) or (menu and shown.get("act") and jb.get("activityAt") and shown["act"] != jb["activityAt"])): pg.refused.append((path, body)); return route.fulfill(status=409, content_type="application/json", body='{"error": "the question has changed", "changed": true}')
         pg.last[body["target"]] = (time.time(), (shown or {}).get("token")); pg.posts.append((path, body)); (pg.after or (lambda b: None))(body); route.fulfill(status=200, content_type="application/json", body='{"ok": true}')
     pg.after, pg.last = None, {}; pg.route("**/api/keys", on_answer); pg.route("**/api/send", on_answer)
     pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.yes = False; pg.on("dialog", lambda x: (pg.asked.append(x.message), x.accept() if pg.yes else x.dismiss()))
@@ -153,7 +175,7 @@ def leaving(b):
     for pg in (A, B, C, G): row(pg, PAY).click()
     row(D, IMPORT).click(); row(H, IMPORT).click(); pause(D, 700)
     A.keyboard.press("2"); pause(A, 100); A.evaluate("Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange'))"); pause(A, 250)
-    ok("hidden: a held answer goes out at once, and says what it is for", sent(A, "/api/keys") == [{"target": "job:a41c07e2", "data": "2"}] and A.shown["menu"] == sig(F.MENU, 4) and A.shown["act"] == job(A, "a41c07e2")["activityAt"])
+    ok("hidden: a held answer goes out at once, and says what it is for", sent(A, "/api/keys") == [{"target": "job:a41c07e2", "data": "2"}] and A.shown["menu"] == sig(F.MENU) and A.shown["act"] == job(A, "a41c07e2")["activityAt"])
     B.keyboard.press("2"); pause(B, 100); B.goto("about:blank"); pause(B, 300); ok("closed: it goes out, too", len(sent(B, "/api/keys")) == 1)
     C.keyboard.press("2"); m = copy.deepcopy(F.MENU); m["options"].reverse(); C.st["prompts"]["job:a41c07e2"] = m; C.goto("about:blank"); pause(C, 300); ok("closed with another question there: the server refuses it", not sent(C, "/api/keys") and len(C.refused) == 1)
     # closed while the page is still comparing: the comparison hangs, the answer goes out all the same, once
@@ -207,16 +229,19 @@ def conversation(b):
     ok("a button of the card: options changed places, not sent", not sent(D, "/api/keys") and len(D.refused) == 1 and "not sent" in D.inner_text("#toasts")); pause(D, 600); ok("…the new one is shown and can be answered", "Raise to 5" in D.locator('#promptCard button.pc-opt[data-n="1"]').inner_text())
     D.locator('#promptCard button.pc-opt[data-n="1"]').click(); pause(D, 300); ok("…is answered", sent(D, "/api/keys") == [{"target": "job:a41c07e2", "data": "1"}])
     # a typed answer: several key presses
-    E.fill(".pc-text", "four"); E.click(".pc-send"); pause(E, 1300); ks = [x["data"] for x in sent(E, "/api/keys")]; ok(f"a typed answer: {ks}", ks == ["4", "\x15", "\x1b[200~four\x1b[201~", "\r"])
-    G.after = lambda body: setattr(G, "gone", True); G.fill(".pc-text", "four"); G.click(".pc-send"); pause(G, 120); G.evaluate(went % OTHER); pause(G, 1500)
+    types(E, "job:a41c07e2"); E.fill(".pc-text", "four"); E.click(".pc-send"); pause(E, 1600); ks = [x["data"] for x in sent(E, "/api/keys")]; ok(f"a typed answer: {ks}", ks == ["4", "\x15", "\x1b[200~four\x1b[201~", "\r"] and not E.refused)
+    types(G, "job:a41c07e2"); G.fill(".pc-text", "four"); G.click(".pc-send"); pause(G, 120); G.evaluate(went % OTHER); pause(G, 1500)
     ok("left halfway: it stops, and nothing goes into the other conversation", 1 <= len(sent(G, "/api/keys")) < 4 and {x["target"] for x in sent(G, "/api/keys")} == {"job:a41c07e2"}); ok("…and says so", "stopped halfway" in G.inner_text("#toasts") and "payments webhook retries" in G.inner_text("#toasts"))
     # several answers, then Submit
-    H.after = lambda body: H.st["prompts"].__setitem__("job:a41c07e2", one); H.click("#promptCard [data-submit]"); pause(H, 900); ok("the question changes after the first key: no Enter into the next one", [x["data"] for x in sent(H, "/api/keys")] == ["\t"] and len(H.refused) == 1 and "stopped halfway" in H.inner_text("#toasts"))
-    def tick(body):                                              # as Claude Code does: a digit ticks its box
-        if body["data"].isdigit(): m2 = copy.deepcopy(I.st["prompts"]["job:a41c07e2"]); o = m2["options"][int(body["data"]) - 1]; o["checked"] = not o["checked"]; I.st["prompts"]["job:a41c07e2"] = m2
-    I.after = tick; I.locator('#promptCard .pc-opt[data-n="1"]').click(); pause(I, 700); ok("(ticked)", "☑" in I.locator('#promptCard .pc-opt[data-n="1"]').inner_text()); I.locator('#promptCard .pc-opt[data-n="3"]').click(); pause(I, 700)
+    H.after = lambda body: H.st["prompts"].__setitem__("job:a41c07e2", one); H.click("#promptCard [data-submit]"); pause(H, 2200); ok("the question changes after the first key: no Enter into the next one", [x["data"] for x in sent(H, "/api/keys")] == ["\t"] and "stopped halfway" in H.inner_text("#toasts"))
+    types(I, "job:a41c07e2"); I.locator('#promptCard .pc-opt[data-n="1"]').click(); pause(I, 700); ok("(ticked)", "☑" in I.locator('#promptCard .pc-opt[data-n="1"]').inner_text()); I.locator('#promptCard .pc-opt[data-n="3"]').click(); pause(I, 700)
     I.click("#promptCard [data-submit]"); pause(I, 900); ok("two ticks and Submit belong together", [x["data"] for x in sent(I, "/api/keys")] == ["1", "3", "\t", "\r"] and not I.refused)
-    return [A, B, C, D, E, G, H, I, J, L]
+    N = open_page(b, 1180, 820); N.st["prompts"]["job:a41c07e2"] = multi; N.goto(S.BASE + "/" + W); N.reload(); pause(N, 1800); types(N, "job:a41c07e2"); N.fill(".pc-text", "six"); N.click(".pc-send"); pause(N, 2200)
+    ok(f"a typed answer among several: ticked, the arrows lead there, Enter leads on to Submit: {[x['data'] for x in sent(N, '/api/keys')]}", [x["data"] for x in sent(N, "/api/keys")] == ["4", "\x1b[B\x1b[B\x1b[B", "\x15", "\x1b[200~six\x1b[201~", "\r"] and N.st["prompts"]["job:a41c07e2"]["onSubmit"] and not N.refused)
+    K = open_page(b, 1180, 820); K.goto(S.BASE + "/" + W); pause(K, 1500); types(K, "job:a41c07e2"); lead = K.after      # the text field was replaced while the answer was on its way into it
+    def swap(body): lead(body); body["data"] == "4" and K.st["prompts"].__setitem__("job:a41c07e2", {**one, "input": None, "options": [*one["options"][:3], {**one["options"][3], "label": "Delete all", "selected": True}]})
+    K.after = swap; K.fill(".pc-text", "four"); K.click(".pc-send"); pause(K, 2500); ok("the text field is an option by then: no text, no Enter", [x["data"] for x in sent(K, "/api/keys")] == ["4"] and "stopped halfway" in K.inner_text("#toasts"))
+    return [A, B, C, D, E, G, H, I, J, L, N, K]
 
 def phone(b):
     print("phone"); P = open_page(b, 390, 844); Z = open_page(b, 390, 844, lang="zh"); pause(Z, 1500)
@@ -760,15 +785,33 @@ def stale(b):
     PH.goto(S.BASE + W); PH.reload(); pause(PH, 900); ok("…and in the conversation on a phone", title(PH) == long and PH.evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#promptCard .pc-opts').lastElementChild.getBoundingClientRect().bottom <= document.querySelector('#promptCard').getBoundingClientRect().bottom")); os.environ.get("QD_SHOTS") and PH.screenshot(path=os.environ["QD_SHOTS"] + "/long-question-phone.png")
     # the text field: known for this very question, not for the next one with the same title; what is being typed stays when the window's width wraps the question elsewhere
     I = at(); fld = F.MENU["input"]; I.fill("#promptCard .pc-text", "half an ans"); wrapped = {**ONE, "title": ONE["title"].replace(" ", "\n", 1)}; I.st["prompts"][T] = wrapped; frame(I, wrapped); pause(I, 200); ok("a half-typed answer stays when its question is wrapped elsewhere", I.input_value("#promptCard .pc-text") == "half an ans" and "\n" in title(I))
-    typed = copy.deepcopy(wrapped); typed["input"] = None; typed["options"][fld - 1]["label"] = "typed there"; I.st["prompts"][T] = typed; frame(I, typed); pause(I, 200); ok("text in the field, the cursor elsewhere: still the field", I.locator("#promptCard .pc-text").count() == 1)
-    nxt = copy.deepcopy(typed); nxt["options"][0]["label"] = "Something else entirely"; nxt["options"][fld - 1]["label"] = "Delete them all"; I.st["prompts"][T] = nxt; frame(I, nxt); pause(I, 200)
+    typed = copy.deepcopy(wrapped); typed["input"] = None; typed["options"][fld - 1].update(label="typed there", kind="filled"); I.st["prompts"][T] = typed; frame(I, typed); pause(I, 200); count = lambda pg, q: pg.locator("#promptCard " + q).count()
+    ok("text in the field, the cursor elsewhere: a row without a button", count(I, ".pc-text") == 0 and count(I, "button.pc-opt") == 3 and "typed there" in I.inner_text("#promptCard .pc-still"))
+    nxt = copy.deepcopy(typed); nxt["options"][fld - 1].update(label="Delete them all", desc="every one", kind="option"); I.st["prompts"][T] = nxt; frame(I, nxt); pause(I, 200)
     ok("another question with the same title: its option there is an option", I.locator("#promptCard .pc-text").count() == 0 and "Delete them all" in I.locator(f'#promptCard button.pc-opt[data-n="{fld}"]').inner_text())
+    # …the reviewer's case: only the field has become an option, the page does not know yet, and the answer is sent
+    X = at(); X.fill("#promptCard .pc-text", "my own words"); X.st["prompts"][T] = {**nxt, "title": ONE["title"]}; X.click(".pc-send"); pause(X, 500); ok("the text field has become an option: the typed answer is refused, the option is shown", not sent(X, "/api/keys") and len(X.refused) == 1 and count(X, ".pc-text") == 0 and "Delete them all" in X.inner_text("#promptCard"))
+    # somebody types in the terminal: a number would be text (the reviewer's case)
+    busy = copy.deepcopy(ONE); busy["typing"] = True; [o.update(selected=o["n"] == fld) for o in busy["options"]]; busy["options"][fld - 1]["label"] = "half a"
+    F1 = at(); F1.st["prompts"][T] = busy; press(F1, 1); pause(F1, 500); ok("the cursor has gone into the text field: a tap on an option is refused", not sent(F1, "/api/keys") and len(F1.refused) == 1 and "not sent" in toast(F1))
+    ok("…and then no option is a button, with the reason", count(F1, "button.pc-opt") == 0 and count(F1, ".pc-still") == 3 and count(F1, ".pc-text") == 1 and "in the text field there" in F1.inner_text("#promptCard"))
+    F2, F3 = open_page(b, 1180, 820), open_page(b, 1180, 820); F3.st["prompts"][T] = busy; pause(F3, 2200)
+    row(F3, PAY).click(); pause(F3, 700); ok("in the list: no buttons, with the reason", buttons(F3) == 0 and "in the text field there" in F3.inner_text("#paneTop")); F3.keyboard.press("1"); F3.keyboard.press("j"); pause(F3, 400); ok("…and no digit answers it", not sent(F3, "/api/keys"))
+    row(F2, PAY).click(); pause(F2, 700); F2.st["prompts"][T] = busy; F2.keyboard.press("1"); F2.keyboard.press("j"); pause(F2, 700); ok("…typed into after the buttons were drawn: not sent, and not said to be", not sent(F2, "/api/keys") and "Sent to" not in toast(F2) and "not sent" in toast(F2))
+    # a dialog that cannot be read with certainty
+    odd = {"sure": False, "title": "Ask · Step\n\nWhat next?\n❯ 1. Keep\n  2. Delete\n     1. Backup\n     2. Remove\n  3. Type something else 1:45"}
+    for pg, l in ((at(menu=odd), "en"), (at("zh", odd, 390, 844), "zh")):
+        ok(f"not read with certainty ({l}): its text, no button that answers", card(pg) and title(pg) == odd["title"] and pg.locator("#promptCard button").count() == 1 and ("cannot be read with certainty" if l == "en" else "没有把握") in pg.inner_text("#promptCard"))
+        if os.environ.get("QD_SHOTS"): pg.screenshot(path=os.environ["QD_SHOTS"] + f"/not-certain-{l}.png")
+        pg.evaluate("document.querySelector('#promptCard .pc-title').same = 1"); frame(pg, {**odd, "title": odd["title"].replace("1:45", "1:44")}); pause(pg, 200); ok("…a time in it goes on without drawing it anew", "1:44" in title(pg) and pg.evaluate("document.querySelector('#promptCard .pc-title').same") == 1)
+        pg.click("#promptCard [data-term]"); pause(pg, 300); ok("…and the button leads to the terminal", pg.evaluate("document.querySelector('#tabs .tab.on')?.dataset.tab || document.querySelector('#tabs .tab.active')?.dataset.tab") == "term" and not pg.errs and not sent(pg, "/api/keys"))
+    F4 = open_page(b, 1180, 820); F4.st["prompts"][T] = odd; pause(F4, 2200); row(F4, PAY).click(); pause(F4, 700); ok("…in the list: no buttons", buttons(F4) == 0 and F4.locator(".dnote a").count() == 1)
     # a machine that is not updated yet sends a menu without what an answer is compared by
     O, OH = open_page(b, 1180, 820), open_page(b, 1180, 820)
     for pg in (O, OH): pg.st["read"] = lambda m: m
     pause(OH, 2200); row(OH, PAY).click(); pause(OH, 700); ok("a machine with an older version: no buttons in the list", buttons(OH) == 0 and "answered in the conversation" in OH.inner_text("#paneTop"))
     O.st["prompts"][T] = ONE; O.goto(S.BASE + W); O.reload(); pause(O, 2600); press(O, 1); pause(O, 300); ok("…and an answer there is not sent, with the reason", card(O) and "older Quarterdeck" in toast(O) and not sent(O, "/api/keys") and not O.refused)
-    return [A, B, C, D, E, G, H, Z, L, R, Q, M, N, V, Y, U, P, PH, I, O, OH]
+    return [A, B, C, D, E, G, H, Z, L, R, Q, M, N, V, Y, U, P, PH, I, X, F1, F2, F3, F4, O, OH]
 
 def dialogs(b):
     """Esc and Cancel in a dialog do nothing, also after the same dialog has been answered with OK."""

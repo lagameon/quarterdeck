@@ -7,7 +7,7 @@ import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
-import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuSig, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, successorOf, threadTone } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, successorOf, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -590,11 +590,14 @@ function threadBarTap(name) {
 // choices as buttons. A plain choice is answered right there; anything richer (several answers, steps, typing) opens the thread.
 const tAsk = { menus: new Map(), busy: false, sent: new Map() };
 const simpleMenu = (m) => !!m && !m.multiSelect && !m.hasTabs && Array.isArray(m.options) && m.options.length > 0 && m.options.every((o) => o.checked === null || o.checked === undefined);
-/** Its options can be buttons: only under its own question. One whose question cannot be read, or not compared, is answered in the session. */
-const offered = (m) => simpleMenu(m) && signed(m) && !!plain(m.title);
+/** Its options can be buttons: only where the screen was read with certainty (`sure`, menu.ts), under its own question, and not while the
+ *  cursor is in the text field: there a number is text. Everything else is answered in the session. */
+const offered = (m) => simpleMenu(m) && signed(m) && !!m.sure && !m.typing && !!plain(m.title);
+const choices = (m) => m.options.filter((o) => o.kind === "option");
 // What an answer is for, sent with it: the server compares it with the session's screen and record at the moment it writes, and
 // refuses (`changed`) if something else is asked by then. A machine with an older Quarterdeck does not compare (`checksShown`).
-const shownAs = (menu, act, token, input = menu?.input) => ({ menu: menuSig(menu, input ?? null), input: input ?? null, ...(act ? { act } : {}), token });
+// `n`: the option that is tapped (0: the row that submits); the server presses its number only where that very option stands.
+const shownAs = (menu, act, token, n) => ({ menu: menuSig(menu), ...(n === undefined ? {} : { pick: pickOf(menu, n) }), ...(act ? { act } : {}), token });
 const checksShown = (node) => ((node ? nodeOf(node)?.data?.machine : data.machine)?.quarterdeck?.protocol || 0) >= 3;
 const newToken = () => Math.random().toString(36).slice(2, 12);
 // Presses an option's number, but only if the session still shows the question the user saw: the whole menu, and nothing written
@@ -602,7 +605,7 @@ const newToken = () => Math.random().toString(36).slice(2, 12);
 async function answerMenu(node, id, was, n, onSend) {
   const [now, job] = await Promise.all([api(nb(node) + "/api/prompt", { target: `job:${id}` }).then((d) => d.menu), api(nb(node) + "/api/sessions").then((d) => d.jobs.find((j) => j.id === id))]);
   if (!was || !job || !offered(now) || menuSig(now) !== menuSig(was.menu) || activity(job) !== was.act) return { changed: true, menu: now || null };
-  onSend(); try { await api(nb(node) + "/api/keys", { target: `job:${id}`, data: String(n), shown: shownAs(was.menu, was.act, newToken()) }); } catch (e) { if (e.changed) return { changed: true, menu: null }; throw e; } return { changed: false };
+  onSend(); try { await api(nb(node) + "/api/keys", { target: `job:${id}`, data: String(n), shown: shownAs(was.menu, was.act, newToken(), +n) }); } catch (e) { if (e.changed) return { changed: true, menu: null }; throw e; } return { changed: false };
 }
 async function threadAsksTick() {
   const el = $("#threadAsks"); if (!el) return;
@@ -617,8 +620,8 @@ async function threadAsksTick() {
   if (pjOfCur()?.id !== p.id) return;                                             // the user has gone elsewhere meanwhile
   const html = asking.map((x) => {
     const m = tAsk.menus.get(sk(x))?.menu, ok = offered(m), sent = tAsk.sent.get(sk(x)) > Date.now() - 6000;
-    const opts = ok ? m.options.filter((o) => o.n !== m.input).map((o) => `<button type="button" class="ta-opt" data-sk="${esc(sk(x))}" data-node="${esc(x.node || "")}" data-id="${esc(x.id)}" data-n="${o.n}" ${sent ? "disabled" : ""}><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("") : "";
-    const what = m?.title || x.note || t("waits for your answer");
+    const opts = ok ? choices(m).map((o) => `<button type="button" class="ta-opt" data-sk="${esc(sk(x))}" data-node="${esc(x.node || "")}" data-id="${esc(x.id)}" data-n="${o.n}" ${sent ? "disabled" : ""}><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("") : "";
+    const what = (m?.sure !== false && m?.title) || x.note || t("waits for your answer");
     return `<div class="ta"><div class="ta-h"><span class="chip blocked">⚑ ${esc(x.title || x.name)}</span><span class="ta-q${ok ? " all" : ""}">${esc(ok ? m.title : String(what).slice(0, 400))}</span><a class="ta-open" href="${threadHref(x)}" data-open="${esc(x.name)}">${t(ok ? "Open" : "Open to answer")}</a></div>${opts ? `<div class="q-auto" data-auto="${esc(sk(x))}"></div><div class="ta-opts">${opts}</div>` : ""}</div>`;
   }).join("");
   if (el._html !== html) { el._html = html; el.innerHTML = html; } el._shown = new Map(tAsk.menus); el.querySelectorAll("[data-auto]").forEach((x) => showAuto(x, tAsk.menus.get(x.dataset.auto)?.menu));
@@ -1360,7 +1363,7 @@ async function askedNow(was) {
   const r = was.row, now = await freshRow(r); if (!now || now.id !== r.id || (r.kind === "ask" && now.kind !== "ask")) return { changed: true };
   const { menu } = await api(nb(r.node) + "/api/prompt", { target: `job:${r.id}` });
   if (r.kind !== "ask") return { changed: !!menu, menu };                       // a message to a session that was not asking anything (see unsent): only not into a menu
-  if (was.menu) return { changed: !simpleMenu(menu) || menuSig(menu) !== menuSig(was.menu) || activity(now.job) !== activity(r.job), menu };      // two menus can read the same: the record has moved on between them
+  if (was.menu) return { changed: !offered(menu) || menuSig(menu) !== menuSig(was.menu) || activity(now.job) !== activity(r.job), menu };      // two menus can read the same: the record has moved on between them
   if (menu || now.sig !== r.sig) return { changed: true, menu };
   return { changed: activity(now.job) !== activity(r.job) && (await saidSince(r)), menu };                                                          // the record also grows without a new message (a recap)
 }
@@ -1382,8 +1385,8 @@ function bringBack(r, why, menu) {
 }
 const CHANGED = () => t("The question changed, your answer was not sent — look again");
 function pick(r, n) {
-  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = offered(m) && m.options.find((x) => x.n === n && x.n !== m.input); if (!o) return;
-  hold(r, t("Sending in a moment: {what}", { what: o.label }), { was: { row: r, menu: m }, path: nb(r.node) + "/api/keys", body: { target: `job:${r.id}`, data: String(n), shown: shownAs(m, activity(r.job), newToken()) },
+  const m = hn.shown?.key === r.key ? hn.shown.menu : null, o = offered(m) && choices(m).find((x) => x.n === n); if (!o) return;
+  hold(r, t("Sending in a moment: {what}", { what: o.label }), { was: { row: r, menu: m }, path: nb(r.node) + "/api/keys", body: { target: `job:${r.id}`, data: String(n), shown: shownAs(m, activity(r.job), newToken(), n) },
     done: () => hn.menus.delete(r.key), refused: (why, menu) => bringBack(r, why, menu) });
 }
 function reply(r, text) {
@@ -1432,10 +1435,10 @@ function paneHtml(r) {
   if (r.kind === "ask") {
     const m = pressable(r) ? hn.menus.get(r.key) : undefined, live = offered(m), q = live ? m.title : r.text;
     main = !live && r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq${live ? " live" : ""}">${esc(live ? q : r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
-    if (live) main += `<div class="q-auto" data-auto></div><div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
+    if (live) main += `<div class="q-auto" data-auto></div><div class="dopts">${choices(m).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
     // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
     else if (pressable(r) && !r.menuOnly && ((inWords(r) && !m) || (m === null && r.job?.phase !== "waiting"))) main += doubtNote(r) + replyBox();
-    else if (m !== undefined || !pressable(r)) main += `<div class="dnote">${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
+    else if (m !== undefined || !pressable(r)) main += `<div class="dnote">${m?.typing ? t("The cursor is in the text field there, a number would become part of the text.") + " " : ""}${t("This one has to be answered in the conversation.")} <a href="${convHref(r)}">${t("Open")} ›</a></div>`;
     main += unverified(r) + lastHtml(r, q); if (x?.land?.ahead > 0) acts.push(mergeButton(p, x, true), diffButton(x));
   } else if (r.kind === "paused") {
     main = `<div class="dq">${t("Paused")}: ${esc(t(r.text))}</div><div class="dnote">${t("Nothing is started or sent, and reports wait, until you resume.")}</div>`; acts.push(`<button class="primary" data-resume${target(p)}>${t("Resume")}</button>`); main += lastHtml(r);
@@ -2321,7 +2324,7 @@ $("#composer").onsubmit = async (e) => {
   if (!ctx || (!typed.trim() && !attach.files.length)) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
   const key = ctxKey(ctx), here = () => !!cur && ctxKey(cur) === key; if (sendingTo.has(key)) return;
   if (ctx.kind === "transcript" && !confirm(RESUME_ASK())) return;
-  const profile = $("#resumeProfile")?.value || "default", card = $("#promptCard").hidden ? null : ctx.promptQ, shown = shownAs(card?.menu, 0, newToken(), card?.input);      // the question on the screen, or that there was none
+  const profile = $("#resumeProfile")?.value || "default", card = $("#promptCard").hidden ? null : ctx.promptQ, shown = shownAs(card?.menu, 0, newToken());      // the question on the screen, or that there was none
   const files = attach.files.splice(0); let text = typed, pend = null; input.value = ""; input.style.height = "auto"; renderAttach(); sendingTo.add(key); syncSend();
   try {
     if (files.length) {
@@ -2388,7 +2391,7 @@ function voiceEvents(ctx, d) {
 /** The question on the choice card, or that there is none. */
 function voiceAsk() {
   const q = !$("#promptCard").hidden && cur?.promptWant && cur.promptQ; if (!voiceHere() || !chatInFront()) return;
-  say.ask(q ? menuSig(q.menu, q.input) : "", q ? askText(q.menu, q.input, getLang() === "zh") : "");
+  say.ask(q ? (q.menu.sure === false ? `?${q.menu.title.replace(/\d/g, "")}` : menuSig(q.menu)) : "", q ? askText(q.menu, q.menu.input, getLang() === "zh") : "");
 }
 function setVoice(on) {
   store.set("voice", on ? "1" : "0"); say.stop(); say.ask(""); pauser.clear();
@@ -2471,18 +2474,25 @@ async function recordOf(ctx) {
   try { const d = await api(nb(ctx.node) + "/api/sessions"); return activity(ctx.kind === "job" ? d.jobs.find((j) => j.id === ctx.id) : ctx.kind === "codex" ? (d.codex || []).find((c) => c.id === ctx.id) : null); } catch { return 0; }
 }
 // The keys of one answer on the choice card. They belong to the session and the question the card showed (`q`) when the first was
-// pressed: before each one both are looked at again. Returns false, having said so, when it had to stop.
+// pressed. A step: { key: (menu) => the key, or "" for none, n: (menu) => what it is pressed on (pickOf), need: (menu) => can it be pressed now, wait }.
+// The first goes out for the screen as it was shown. The next ones find a screen that the one before has changed: it is read again, must
+// be the same question (goesOn) in the state that the key needs, and the key goes out for that screen. Returns false, having said so, when it had to stop.
 async function answerKeys(ctx, q, steps) {
   let n = 0;
   const stop = async (why, changed) => {
-    if (ctx === cur) { ctx.promptSig = ""; q.over = true; if (changed) { const m = await readPrompt(ctx); if (m === undefined && ctx === cur && ctx.promptQ?.token === q.token) $("#promptCard").hidden = true; if (m === null) why = t("That question is no longer open"); else if (m && menuSig(m, q.input) !== menuSig(q.menu, q.input)) why = t("That question is gone, another one is open now"); } }
+    if (ctx === cur) { ctx.promptSig = ""; q.over = true; if (changed) { const m = await readPrompt(ctx); if (m === undefined && ctx === cur && ctx.promptQ?.token === q.token) $("#promptCard").hidden = true; if (m === null) why = t("That question is no longer open"); else if (m && menuSig(m) !== menuSig(q.menu)) why = t("That question is gone, another one is open now"); } }
     toast(`${ctx.title}: ${n ? t("stopped halfway — look at the question there") : t("your answer was not sent")}. ${why}`, 10_000, ctx === cur ? {} : { href: ctx.href }); return false;
   };
   if (!signed(q.menu)) return stop(t("That machine runs an older Quarterdeck, which cannot tell its questions apart — answer in the Terminal view, or update it"));
-  for (const [data, wait] of steps) {
+  const read = async () => (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu;
+  let m = q.menu;
+  for (const { key, n: on, need = () => true, wait } of steps) {
     if (ctx !== cur) return stop(t("You had left the conversation"));
-    const shown = shownAs(q.menu, ctx.kind === "job" ? await q.act : 0, q.token, q.input);
-    if (!checksShown(ctx.node)) { const m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu; if (!m || menuSig(m, q.input ?? null) !== shown.menu) return stop(t("The question changed"), true); }
+    try { for (let i = 0; n && i < 8; i++) { m = await read(); if (goesOn(q.menu, m) && need(m)) break; await new Promise((r) => setTimeout(r, 120)); } } catch (e) { return stop(e.message); }
+    if (n ? !goesOn(q.menu, m) || !need(m) : !need(m)) return stop(t("The question changed"), true);
+    const data = key(m); if (!data) continue;
+    const shown = shownAs(m, ctx.kind === "job" ? await q.act : 0, q.token, on?.(m));
+    if (!checksShown(ctx.node)) return stop(t("That machine runs an older Quarterdeck, which cannot tell its questions apart — answer in the Terminal view, or update it"));
     if (ctx !== cur) return stop(t("You had left the conversation"));
     try { await api(nb(ctx.node) + "/api/keys", { target: ctx.target, data, shown }); } catch (e) { return stop(e.changed ? t("The question changed") : e.message, e.changed); }
     n++; if (wait) await new Promise((r) => setTimeout(r, wait));
@@ -2507,12 +2517,21 @@ function renderPrompt(m, sure) {
   }
   clearTimeout(cur.promptGone);
   showAuto(el.querySelector("[data-auto]"), m);
+  // Not read with certainty: its text as it is, and no button of any kind. A countdown in it may run: only the text is written anew.
+  if (m.sure === false) {
+    const same = !el.hidden && cur.promptMenu?.sure === false && el.querySelector(".pc-title"); cur.promptMenu = m; cur.promptSig = "";
+    cur.promptQ = { menu: m, act: 0, token: newToken() }; if (same) { if (same.textContent !== m.title) same.textContent = m.title; voiceAsk(); return; }
+    el.hidden = false; el.innerHTML = `<div class="pc-head"><span class="chip blocked">${t("waiting for your choice")}</span></div><div class="pc-title raw">${esc(m.title)}</div>
+      <div class="pc-foot"><span>${t("This question cannot be read with certainty here — answer it in the Terminal view.")}</span><button type="button" class="primary" data-term>${t("Terminal")}</button></div>`;
+    const say = el.querySelector(".pc-title"); say.scrollTop = say.scrollHeight; el.querySelector("[data-term]").onclick = () => setTab("term"); voiceAsk(); fitTerm(); return;
+  }
   const sig = JSON.stringify({ ...m, auto: null });
   if (sig === cur.promptSig && !el.hidden) return; cur.promptSig = sig;
   const before = cur.promptMenu; cur.promptMenu = m;            // the handlers below always read the latest menu
   // Someone is typing in the card's text field and it is still the same question: do not rebuild the card under their
   // fingers (that drops the focus, the keyboard and an input method's half-typed word) — only update the marks.
-  if (!el.hidden && before && cur.promptQ && menuSig(before, cur.promptQ.input) === menuSig(m, cur.promptQ.input) && document.activeElement?.classList?.contains("pc-text")) {
+  if (!el.hidden && before && cur.promptQ && menuSig(before) === menuSig(m) && document.activeElement?.classList?.contains("pc-text")) {
+    cur.promptQ.menu = m;                                          // the cursor may have moved: Enter is for the row it is on
     for (const o of m.options) {
       const row = el.querySelector(`.pc-opt[data-n="${o.n}"]`); if (!row) continue;
       row.classList.toggle("sel", !!o.selected); row.classList.toggle("on", !!o.checked);
@@ -2529,14 +2548,13 @@ function renderPrompt(m, sure) {
   }).join('<span class="pc-sep">›</span>') : "";
   // Next/Back = Tab / Shift-Tab: moves between questions and to the "Review your answers" page.
   const K = { up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", next: "\t", back: "\x1b[Z" };
-  // The "type your own answer" option. Its number is known while its placeholder shows or the cursor is on it; once
-  // something was typed and the cursor left, the row looks like any option — so remember it for this very question.
-  if (m.input !== null && m.input !== undefined) cur.promptInput = { sig: menuSig(m), n: m.input };
-  const inputN = m.input ?? (cur.promptInput && menuSig(m, cur.promptInput.n) === cur.promptInput.sig ? cur.promptInput.n : null);
+  // The "type your own answer" option, where the screen itself says that it is one. With text in it and the cursor elsewhere it is a row
+  // without a button: nothing on the screen tells it from an option.
+  const inputN = m.input ?? null;
   // What was being typed stays with its question, also when the window's width wraps it in other places.
   const words = String(m.title).replace(/\s+/g, ""); if (cur.promptWords !== words) { if (cur.promptWords !== undefined) cur.promptDraft = ""; cur.promptWords = words; }
-  const ctx = cur, same = ctx.promptQ && !ctx.promptQ.over && menuSig(ctx.promptQ.menu, inputN) === menuSig(m, inputN) ? ctx.promptQ : null;
-  const q = (ctx.promptQ = { menu: m, input: inputN, act: same ? same.act : recordOf(ctx), token: same ? same.token : newToken() });      // what this card shows; redrawn (a tick) it is still the same question
+  const ctx = cur, same = ctx.promptQ && !ctx.promptQ.over && menuSig(ctx.promptQ.menu) === menuSig(m) ? ctx.promptQ : null;
+  const q = (ctx.promptQ = { menu: m, act: same ? same.act : recordOf(ctx), token: same ? same.token : newToken() });      // what this card shows; redrawn (a tick) it is still the same question
   voiceAsk();
   const inLabel = m.options.find((o) => o.n === inputN)?.label || "";
   const typedNow = /^Type something\b/i.test(inLabel) ? "" : inLabel;      // what the terminal already holds in that field
@@ -2545,27 +2563,26 @@ function renderPrompt(m, sure) {
   // One multi-select question on its own: there is no next question — "Next" (Tab) only moved the cursor to the Submit
   // row and then did nothing. It gets one button that submits: Tab to that row (unless already there), then Enter.
   const lone = m.multiSelect && !m.hasTabs;
-  const hint = t(review ? "Check the answers, then tap “Submit answers”" : lone ? "Tick as many as you like, then tap Submit" : m.multiSelect ? "Tick as many as you like, then tap Next ›" : m.hasTabs ? "Pick one — it moves to the next question" : "");
+  const hint = t(review ? "Check the answers, then tap “Submit answers”" : lone ? "Tick as many as you like, then tap Submit" : m.multiSelect ? "Tick as many as you like, then tap Next ›" : m.hasTabs ? "Pick one — it moves to the next question" : ""), still = m.typing ? t("The cursor is in the text field there: write your answer below, or leave the field with ↑ to choose.") : "";
   // Back/Next sit in the header so they stay visible on a phone without scrolling the card.
   const nav = lone ? `<span class="pc-nav"><button data-submit class="primary">${t("Submit ✓")}</button></span>`
     : m.hasTabs || m.multiSelect ? `<span class="pc-nav"><button data-k="back">${t("‹ Back")}</button>${review ? "" : `<button data-k="next" class="primary">${t("Next ›")}</button>`}</span>` : "";
+  // (Arrows only where they lead to something a tap does not. With the cursor off "Yes", a permission question no longer says whether numbers choose.)
   el.innerHTML = `<div class="pc-head"><span class="chip blocked">${t("waiting for your choice")}</span>${steps ? `<span class="pc-tabs">${steps}</span>` : ""}${nav}</div>
     ${m.title ? `<div class="pc-title">${esc(m.title)}</div>` : ""}
     <div class="q-auto" data-auto>${esc(autoText(m))}</div>
-    ${hint ? `<div class="pc-hint">${esc(hint)}</div>` : ""}
+    ${still || hint ? `<div class="pc-hint">${esc(still || hint)}</div>` : ""}
     <div class="pc-opts">${m.options.map((o) => {
       const mark = o.checked !== null ? `<span class="box">${o.checked ? "☑" : "☐"}</span>` : `<b>${o.n}.</b>`;
       const cls = `pc-opt ${o.selected ? "sel" : ""} ${o.checked !== null ? "cb" : ""} ${o.checked ? "on" : ""}`;
       if (o.n === inputN) return `<div class="${cls} pc-input" data-n="${o.n}">${mark}<input type="text" class="pc-text" enterkeyhint="send" autocapitalize="off" placeholder="${t("Type your own answer…")}"><button type="button" class="primary pc-send">${t("Send")}</button></div>`;
+      if (m.typing || o.kind === "filled") return `<div class="${cls} pc-still" data-n="${o.n}">${mark} ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</div>`;
       return `<button class="${cls}" data-n="${o.n}">${mark} ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`;
     }).join("")}</div>
-    <div class="pc-foot"><button data-k="up">↑</button><button data-k="down">↓</button><button data-k="enter">${t("⏎ Enter")}</button><button data-k="esc">Esc</button></div>`;
-  const M = () => (ctx === cur && ctx.promptMenu) || m;
-  const selOf = () => M().options.find((o) => o.selected)?.n ?? null;
+    <div class="pc-foot">${m.typing || m.multiSelect ? '<button data-k="up">↑</button><button data-k="down">↓</button>' : ""}<button data-k="enter">${t("⏎ Enter")}</button><button data-k="esc">Esc</button></div>`;
+  const at = (m) => m.options.find((o) => o.selected)?.n ?? 0, enter = { key: () => K.enter, n: at };                    // Enter is for the row that has the cursor
   el.querySelectorAll("button.pc-opt").forEach((b) => (b.onclick = async () => {
-    b.classList.add("sending"); const n = +b.dataset.n;
-    // With the cursor in the text field a digit would be typed INTO it: step out of the field first.
-    await answerKeys(ctx, q, [...(M().typing && inputN !== null ? [[n < inputN ? K.up : K.down, 180]] : []), [String(n)]]); b.classList.remove("sending");
+    b.classList.add("sending"); const n = +b.dataset.n; await answerKeys(ctx, q, [{ key: () => String(n), n: () => n }]); b.classList.remove("sending");
   }));
   const box = el.querySelector(".pc-text");
   if (box) {
@@ -2574,23 +2591,20 @@ function renderPrompt(m, sure) {
     const sendText = async () => {
       const text = box.value.trim(); if (!text) { box.focus(); return; }
       const btn = el.querySelector(".pc-send"); btn.disabled = true;
-      const m = M(), selN = selOf(), steps = [];
-      if (!m.typing) {                                           // get the cursor into the field
-        const o = m.options.find((x) => x.n === inputN);
-        if (m.multiSelect && o?.checked === false) steps.push([String(inputN), 180]);                    // tick it (the cursor stays where it was)
-        if (!m.multiSelect) steps.push([String(inputN), 220]);                                           // single choice: the digit moves there
-        else if (selN !== null && selN !== inputN) steps.push([(inputN > selN ? K.down : K.up).repeat(Math.abs(inputN - selN)), 220]);
-        else if (selN === null) steps.push([K.up, 220]);                                                 // from the "Submit" row under the list
-      }
-      steps.push(["\x15", 80], [`\x1b[200~${text}\x1b[201~`, 200], ["\r"]);                             // Ctrl+U: clear what was typed there before
+      // Into the field (its number leads there; in a list with boxes the number ticks it, and the arrows lead there), clear it (Ctrl+U), write, Enter.
+      const inField = (m) => m.typing && m.input === inputN, field = () => inputN, down = (m) => (m.onSubmit ? K.up : at(m) < inputN ? K.down.repeat(inputN - at(m)) : ""), steps = [];
+      if (m.multiSelect) steps.push({ key: (m) => (m.typing || m.options.find((o) => o.n === inputN)?.checked ? "" : String(inputN)), n: field, wait: 180 }, { key: (m) => (m.typing ? "" : down(m)), wait: 180 });
+      else steps.push({ key: (m) => (m.typing ? "" : String(inputN)), n: field, wait: 180 });
+      steps.push({ key: () => "\x15", n: field, need: inField, wait: 80 }, { key: () => `\x1b[200~${text}\x1b[201~`, n: field, need: inField, wait: 200 },
+        { ...enter, need: (m) => inField(m) && !/^Type something(?: else)?[.…]?$/.test(m.options[inputN - 1].label) });          // Enter only when the text has arrived
       if (await answerKeys(ctx, q, steps)) ctx.promptDraft = ""; else btn.disabled = false;
     };
     el.querySelector(".pc-send").onclick = sendText;
     box.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendText(); } };
   }
-  el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => answerKeys(ctx, q, [[K[b.dataset.k]]])));
+  el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => answerKeys(ctx, q, [b.dataset.k === "enter" ? enter : { key: () => K[b.dataset.k] }])));
   const sub = el.querySelector("[data-submit]");
-  if (sub) sub.onclick = async () => { sub.disabled = true; if (!(await answerKeys(ctx, q, [...(M().onSubmit ? [] : [[M().typing ? K.enter : K.next, 250]]), [K.enter]]))) sub.disabled = false; };
+  if (sub) sub.onclick = async () => { sub.disabled = true; if (!(await answerKeys(ctx, q, [{ key: (m) => (m.onSubmit ? "" : m.typing ? K.enter : K.next), n: at, wait: 250 }, { ...enter, need: (m) => m.onSubmit }]))) sub.disabled = false; };
 }
 
 // ───────────── turn dots: one dot per message of yours, to jump back to where a turn began ─────────────

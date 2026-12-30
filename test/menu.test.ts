@@ -2,8 +2,9 @@
 // The last option is a text field: this pins down how it is recognised, with and without the cursor in it.
 import { expect, test, describe } from "bun:test";
 import { parseMenu } from "../menu";
-import { isSig, menuSig, signed } from "../public/home.js";
-import { askedElse } from "../lib/asked";
+import { goesOn, isSig, menuSig, pickOf, signed } from "../public/home.js";
+import { askedElse, keyRefused } from "../lib/asked";
+import dialogs from "./fixtures/dialogs.json";
 
 const RULE = "─".repeat(100);
 const head = ["❯ Use the AskUserQuestion tool once", RULE, "  Ask · Colour", "", "  Which colour do you prefer?", ""];
@@ -22,11 +23,11 @@ describe("single choice with a text option", () => {
     expect(m).toMatchObject({ input: 3, typing: true });
     expect(m.options[2].label).toBe("green 绿色");
   });
-  test("text typed, cursor moved away: an ordinary-looking row (the page remembers which one it was)", () => {
+  test("text typed, cursor moved away: a row that is not to be tapped", () => {
     const m = parseMenu([...head, "    1. Red", "       A warm, bold red.", "  ❯ 2. Blue", "       A cool, calm blue.", "    3. xy", "",
       "  ↑/↓ to navigate · enter to select · esc to cancel", RULE])!;
     expect(m).toMatchObject({ input: null, typing: false });
-    expect(m.options[1].selected).toBe(true);
+    expect(m.options[1].selected).toBe(true); expect(m.options.map((o) => o.kind)).toEqual(["option", "option", "filled"]);
   });
 });
 
@@ -64,17 +65,17 @@ describe("several questions (header without boxes)", () => {
   const top = [RULE, "  Ask  Size   Toppings   Submit", "", "  Which size?", ""];
   test("nothing answered yet: still known to be several questions", () => {
     const m = parseMenu([...top, "  ❯ 1. Small", "       Small size", "    2. Large", "       Large size", "    3. Type something else", "",
-      "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"])!;
+      "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel", RULE])!;
     expect(m).toMatchObject({ hasTabs: true, multiSelect: false, tabs: "Ask  Size   Toppings   Submit", title: "Which size?" });
   });
   test("first one answered", () => {
     const m = parseMenu([RULE, "  Ask  Size ✔   Toppings   Submit", "", "  Which toppings?", "", "  ❯ 1. [ ] Cheese", "    2. [ ] Ham", "    3. [ ] Type something else", "       Submit", "",
-      "  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"])!;
+      "  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel", RULE])!;
     expect(m).toMatchObject({ hasTabs: true, multiSelect: true, onSubmit: false, tabs: "Ask  Size ✔   Toppings   Submit" });
   });
-  test("the older header with boxes still works", () => {
+  test("the older header with boxes, a layout that is not known any more: its text, no buttons", () => {
     const m = parseMenu([RULE, "←  ☒ Size  ☐ Toppings  ✔ Submit  →", "", "Which toppings?", "", "❯ 1. [ ] Cheese", "  2. [ ] Ham", "", "Enter to select · Tab/Arrow keys to navigate · Esc to cancel"])!;
-    expect(m).toMatchObject({ hasTabs: true, multiSelect: true });
+    expect(m).toMatchObject({ sure: false, options: [] }); expect(m.title).toContain("Which toppings?");
   });
 });
 test("one multi-select question: the cursor on the Submit row is told apart", () => {
@@ -123,102 +124,134 @@ describe("a question with a countdown", () => {
       "a command that brings the question, too": (n) => [RULE, " Bash command", DOTS, ` ${S(n)}`, "", " Do you want to proceed?", DOTS, "", ...ask],
     };
     for (const [where, q] of Object.entries(cases)) {
-      const a = parseMenu(q(10))!, b = parseMenu(q(50))!; expect([where, a?.options.length, a?.auto]).toEqual([where, 2, null]);
+      const a = parseMenu(q(10))!, b = parseMenu(q(50))!; expect([where, a?.sure ? a.options.length : 2, a?.auto]).toEqual([where, 2, null]);
       expect([where, askedElse({ menu: menuSig(a), act: 1 }, { menu: b, act: 2, tail: () => "" })]).toEqual([where, "menu"]);
     }
   });
   test("auto-continue (known from the program's texts only)", () => {
     const m = (s: number) => parseMenu([...head, "  ❯ 1. Red", "    2. Blue", "", `  ↑/↓ to navigate · enter to select · esc to cancel · auto-continue in ${s}s · any key to stay`, RULE])!;
-    expect(m(9).auto).toEqual({ what: "continue", left: "9s" }); expect({ ...m(9), auto: null }).toEqual({ ...m(8), auto: null });
+    expect(m(9).auto).toEqual({ what: "continue", left: "9s" }); expect(menuSig(m(9))).toBe(menuSig(m(18)));
+    const said = (s: number) => parseMenu([...head, "  ❯ 1. Red", `       auto-continue in ${s}s`, "    2. Blue", "", "  enter to select · esc to cancel", RULE])!; expect(menuSig(said(9))).not.toBe(menuSig(said(8)));
   });
 });
 
-// From the review of the countdown repair (2026-12-30): two different questions had one signature, and the answer to the first went to the
-// second. Each case is a screen that differs in one thing the user reads; layouts as Claude Code 2.1.358 draws them (copied from real screens).
+const D = dialogs as Record<string, string[]>, read = (l: string[]) => parseMenu(l)!, seen = (m: any) => ({ menu: menuSig(m), act: 1 }), now = (menu: any) => ({ menu, act: 2, tail: () => "" });
+const SURE = ["permission", "edit", "edit, 44 columns", "web fetch", "web fetch, 44 columns", "several answers", "several answers, in the text field", "several answers, typed", "several answers, typed, cursor above", "several answers, on Submit"];
+const UNSURE = ["plan approval", "numbers in a description", "numbers in a description, typing, 44 columns", "permission, writing into an option", "permission, text in an option", "permission, text in an option, cursor below"];
+
+// Dialogs of Claude Code 2.1.358, copied from real screens (test/fixtures/dialogs.json; names and paths replaced).
+describe("real dialogs", () => {
+  test("the known layouts are read with certainty; every other one has no options at all, only its text", () => {
+    for (const k of SURE) expect([k, read(D[k])?.sure, read(D[k])?.options.length! >= 2]).toEqual([k, true, true]);
+    for (const k of UNSURE) { const m = read(D[k]); expect([k, m?.sure, m?.options, m?.typing]).toEqual([k, false, [], false]); expect(m.title).toContain("1. "); }
+    expect(parseMenu(D["at work"])).toBeNull(); expect([...SURE, ...UNSURE, "at work"].sort()).toEqual(Object.keys(D).sort());
+  });
+  test("what they say", () => {
+    expect(read(D.permission).options.map((o) => o.label)).toEqual(["Yes", "Yes, and don't ask again for touch w-perm.txt and chmod 600 w-perm.txt commands in /Users/alex/code/demo", "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"]);
+    expect(read(D["several answers"])).toMatchObject({ multiSelect: true, input: 3, typing: false, onSubmit: false }); expect(read(D["several answers, in the text field"])).toMatchObject({ input: 3, typing: true }); expect(read(D["several answers, typed"])).toMatchObject({ input: 3, typing: true });
+    expect(read(D["several answers, typed, cursor above"])).toMatchObject({ input: null, typing: false }); expect(read(D["several answers, typed, cursor above"]).options[2]).toMatchObject({ kind: "filled", label: "basil", checked: true }); expect(read(D["several answers, on Submit"])).toMatchObject({ onSubmit: true, input: null });
+    expect(read(D["web fetch, 44 columns"]).options[1]).toMatchObject({ label: "Yes, and don't ask again for", desc: "example.com" });
+  });
+  // The principle, not a case: there is no place in a dialog where something can differ unseen.
+  test("change any one character anywhere in any of them: an answer to the one is refused by the other", () => {
+    let tried = 0; const same: string[] = [];
+    for (const k of SURE) {
+      const l = D[k], end = l.findLastIndex((x) => x.trim()), a = read(l);
+      for (let y = 1; y < end; y++) for (let x = 0; x < l[y].trimEnd().length; x++) for (const c of ["x", " ", "7", "·", "─"]) {
+        if (l[y][x] === c) continue; const b = [...l]; b[y] = l[y].slice(0, x) + c + l[y].slice(x + 1); tried++;
+        if (askedElse(seen(a), now(parseMenu(b))) !== "menu") same.push(`${k}: ${JSON.stringify(b[y])}`);
+      }
+      for (let y = 1; y < end; y++) { tried++; if (askedElse(seen(a), now(parseMenu([...l.slice(0, y), ...l.slice(y + 1)]))) !== "menu") same.push(`${k}: without line ${y}`); if (askedElse(seen(a), now(parseMenu([...l.slice(0, y), "", ...l.slice(y)]))) !== "menu") same.push(`${k}: an empty line before ${y}`); }
+    }
+    expect(tried).toBeGreaterThan(10_000); expect(same.filter((x) => !/^several answers.*\[[x ✔]\]/.test(x))).toEqual([]);      // (a tick in a box is a check mark)
+  }, 30_000);
+  test("the cursor and the check marks alone change nothing", () => {
+    const at = (k: string, from: number, to: number) => { const l = [...D[k]], f = l.findIndex((x) => x.includes(`❯ ${from}. `)), t = l.findIndex((x) => x.includes(`  ${to}. `)); l[f] = l[f].replace("❯", " "); l[t] = l[t].replace(/ ( )(\d)/, "❯$1$2"); return l; };
+    const a = read(D.permission), b = read(at("permission", 1, 4)); expect(b.options.map((o) => o.selected)).toEqual([false, false, false, true]); expect(menuSig(b)).toBe(menuSig(a)); expect(menuSig(read(at("several answers", 1, 2)))).toBe(menuSig(read(D["several answers"])));
+    const t = D["several answers"].map((l) => l.replace("2. [ ]", "2. [✔]")); expect(read(t).options[1].checked).toBe(true); expect(menuSig(read(t))).toBe(menuSig(read(D["several answers"])));
+  });
+  test("no cursor, two cursors, a gap in the numbers, a number out of line, another hint, something below: no buttons", () => {
+    const e = D.edit, sw = (a: string | RegExp, b: string) => { const l = e.map((x) => x.replace(a, b)); expect(l).not.toEqual(e); return l; };
+    const odd: Record<string, string[]> = { none: sw("❯ 1.", "  1."), two: sw("   3. No", " ❯ 3. No"), "a cursor in a description": e.flatMap((x) => (x.includes("3. No") ? ["      ❯ more", x] : [x])), gap: sw("3. No", "4. No"), "out of line": sw("   3. No", "    3. No"), hint: sw("tab to amend", "tab to amend · keep it"), "a hint that does not say what numbers do": sw("tab to amend", "ctrl+x r to report unwanted prompt"), "no way out": sw(" · esc to cancel", ""),
+      below: [...e, "more"], "no line above": e.slice(1), "text in the first column": sw(" w-edit.txt", "w-edit.txt"), "an empty line between options": e.flatMap((x) => (x.includes("3. No") ? ["", x] : [x])), "a line between": e.flatMap((x) => (x.includes("3. No") ? [" note", x] : [x])), "numbers above": e.flatMap((x) => (x.includes("1. Yes") ? ["   1. first", x] : [x])) };
+    for (const [k, l] of Object.entries(odd)) expect([k, parseMenu(l)?.sure ?? false, parseMenu(l)?.options ?? []]).toEqual([k, false, []]);
+  });
+});
+
+// From the two reviews of 2026-12-30: two different questions had one signature, and the answer to the first went to the second.
 describe("a question that reads differently is another question", () => {
   const DOTS = "╌".repeat(100), yes = ["", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " tab to amend · esc to cancel", RULE];
   const bash = (cmd: string[], over: string[] = [RULE, " Bash command", " Write a file", "", DOTS]) => [...over, ...cmd, DOTS, ...yes];
   const ask = (options: string[], q = ["  Which one?"], foot = ["", "  ↑/↓ to navigate · enter to select · esc to cancel", RULE]) => [RULE, "  Ask · Step", "", ...q, ...options, ...foot];
-  const cases: Record<string, (x: string) => string[]> = {
-    "long: the file name far above the end of a heredoc": (x) => bash([` │ cat > ${x}.txt <<EOF`, ...Array(20).fill(" │ hello"), " │ EOF"]),
-    "long, as older versions draw it": (x) => bash([` cat > ${x}.txt <<EOF`, ...Array(8).fill(" hello"), " EOF"]),
-    "rule: a line of rule characters in a command": (x) => bash([` cat > ${x}.txt <<EOF`, " " + "─".repeat(10), " EOF"]),
-    "rule, as wide as the window": (x) => bash([` cat > ${x}.txt <<EOF`, " " + "━".repeat(98), " EOF"]),
-    "spaces before it": (x) => bash([` cat > ${x}.txt <<EOF`, "     " + "─".repeat(12), " EOF"]),
-    "a tab before it": (x) => bash([` cat > ${x}.txt <<EOF`, "\t" + "─".repeat(12), " EOF"]),
-    "rule in a question": (x) => ask(["  ❯ 1. Red", "    2. Blue"], [`  │ Delete ${x}?`, "  │ " + "─".repeat(16), "  │ Think well"]),
-    "indentation in a command": (x) => bash([" │ if ok:", ` │ ${x === "a" ? "  " : "      "}remove()`]),
-    "a frame inside a command": (x) => bash([` rm ${x}`, " " + DOTS, " ls"]),
-    "a command that looks like a row of steps": (x) => bash([` │ echo ✔ Submit ${x}`, " │ ls"]),
-    "a command that is a row of steps, the top of the dialog out of view": (x) => bash([` ☐ rm ${x} → Submit`, " ls"], []),
-    "the top of the dialog out of view: what is left of the command": (x) => bash([` │ rm ${x}`, ...Array(25).fill(" │ hello")], []),
-    "a line after a command": (x) => [RULE, " Bash command", DOTS, " │ ls", DOTS, "", ` Runs in ${x}`, ...yes],
-    "description that begins with rule characters": (x) => ask(["  ❯ 1. Red", "       " + "─".repeat(12) + ` keep ${x}`, "    2. Blue"]),
-    "description of rule characters only": (x) => ask(["  ❯ 1. Red", "       " + (x === "a" ? "─" : "━").repeat(12), "    2. Blue"]),
-    "description Submit": (x) => ask(["  ❯ 1. Red", "    2. Blue", ...(x === "a" ? ["       Submit"] : [])]),
-    "description: other rows": (x) => ask(["  ❯ 1. Red", "       keep all", `       but ${x}`, "    2. Blue"]),
-    "a list in a description": (x) => ask(["  ❯ 1. Red", "    2. Blue", `       2. ${x}`, "       3. more"]),
-    "input: an option that begins like the text field": (x) => ask([`  ❯ 1. Type something ${x}`, "    2. Blue", "    3. Type something else"]),
-    "input: such an option, the last": (x) => ask(["  ❯ 1. Blue", `    2. Type something ${x}`]),
-    "input: an option with those very words has a description": (x) => ask(["  ❯ 1. Blue", "    2. Type something else", `       remove ${x}`]),
-    "footer: a description that talks like one": (x) => ask(["  ❯ 1. Red", "    2. Blue", `       Esc to cancel ${x}`], undefined, [RULE]),
-    "footer: the same, above another option": (x) => ask(["  ❯ 1. Red", `       Enter to select ${x}`, "    2. Blue"], undefined, [RULE]),
-    "footer: none, and rule characters in the last description": (x) => ask(["  ❯ 1. Red", "    2. Blue", "       " + "─".repeat(12), `       keep ${x}`], undefined, [RULE]),
-    "a line between the options and the footer": (x) => ask(["  ❯ 1. Red", "    2. Type something else"], undefined, ["", `  Red removes ${x}`, "", "  ↑/↓ to navigate · enter to select · esc to cancel", RULE]),
-    "a note right above the footer": (x) => ask(["  ❯ 1. Red", "    2. Blue"], undefined, ["", `  Red removes ${x}`, "  ↑/↓ to navigate · enter to select · esc to cancel", RULE]),
-    "a box in a label": (x) => ask([`  ❯ 1. [${x === "a" ? "x" : " "}] mark`, "    2. Blue"]),
-    "an older dialog that indents nothing, with a rule in its text": (x) => [RULE, `Delete ${x}?`, "─".repeat(14), "Think well", "❯ 1. Yes", "  2. No", "", "Esc to cancel"],
+  // [the screen, are there buttons]
+  const cases: Record<string, [(x: string) => string[], boolean]> = {
+    "long: the file name far above the end of a heredoc": [(x) => bash([` │ cat > ${x}.txt <<EOF`, ...Array(20).fill(" │ hello"), " │ EOF"]), true],
+    "long, as older versions draw it": [(x) => bash([` cat > ${x}.txt <<EOF`, ...Array(8).fill(" hello"), " EOF"]), true],
+    "rule: a line of rule characters in a command": [(x) => bash([` cat > ${x}.txt <<EOF`, " " + "─".repeat(10), " EOF"]), true],
+    "rule, as wide as the window": [(x) => bash([` cat > ${x}.txt <<EOF`, " " + "━".repeat(98), " EOF"]), true],
+    "spaces before it": [(x) => bash([` cat > ${x}.txt <<EOF`, "     " + "─".repeat(12), " EOF"]), true],
+    "a tab before it": [(x) => bash([` cat > ${x}.txt <<EOF`, "\t" + "─".repeat(12), " EOF"]), true],
+    "indentation in a command": [(x) => bash([" │ if ok:", ` │ ${x === "a" ? "  " : "      "}remove()`]), true],
+    "a line that stands further in": [(x) => bash([`${x === "a" ? " " : "     "}ls`]), true],
+    "a frame inside a command": [(x) => bash([` rm ${x}`, " " + DOTS, " ls"]), true],
+    "a command that looks like a row of steps": [(x) => bash([` │ echo ✔ Submit ${x}`, " │ ls"]), true],
+    "the top of the dialog out of view: nobody can see all of it": [(x) => bash([` │ rm ${x}`, ...Array(25).fill(" │ hello")], []), false],
+    "description that begins with rule characters": [(x) => ask(["  ❯ 1. Red", "       " + "─".repeat(12) + ` keep ${x}`, "    2. Blue"]), true],
+    "description Submit": [(x) => ask(["  ❯ 1. Red", "    2. Blue", ...(x === "a" ? ["       Submit"] : [])]), true],
+    "input: an option that begins like the text field": [(x) => ask([`  ❯ 1. Type something ${x}`, "    2. Blue", "    3. Type something else"]), true],
+    "footer: a description that talks like one": [(x) => ask(["  ❯ 1. Red", `       Esc to cancel ${x}`, "    2. Blue"]), true],
+    "no footer": [(x) => ask(["  ❯ 1. Red", "    2. Blue", `       Esc to cancel ${x}`], undefined, [RULE]), false],
+    "a line between the options and the footer": [(x) => ask(["  ❯ 1. Red", "    2. Blue"], undefined, ["", `  Red removes ${x}`, "", "  enter to select · esc to cancel", RULE]), false],
+    "a note right above the footer": [(x) => ask(["  ❯ 1. Red", "    2. Blue"], undefined, ["", `  Red removes ${x}`, "  enter to select · esc to cancel", RULE]), false],
+    "…with a dot in it (the reviewer's case)": [(x) => ask(["  ❯ 1. Red", "    2. Blue"], undefined, ["", `  Keep local · delete ${x}`, "  enter to select · esc to cancel", RULE]), false],
+    "a dot in a description above the footer": [(x) => ask(["  ❯ 1. Red", "    2. Blue", `       Keep local · delete ${x}`]), true],
+    "a dialog that indents nothing": [(x) => [RULE, `Delete ${x}?`, "─".repeat(14), "Think well", "❯ 1. Yes", "  2. No", "", "Esc to cancel", RULE], false],
+    "a list in a description": [(x) => ask(["  ❯ 1. Red", "    2. Blue", `       2. ${x}`, "       3. more"]), false],
   };
-  for (const [what, q] of Object.entries(cases)) test(what, () => {
-    const a = parseMenu(q("a"))!, b = parseMenu(q("b"))!; expect([a?.options.map((o) => o.n), b?.options.length]).toEqual([a.options.length === 3 ? [1, 2, 3] : [1, 2], a.options.length]);
-    expect(askedElse({ menu: menuSig(a), input: a.input, act: 1 }, { menu: b, act: 2, tail: () => "" })).toBe("menu"); expect(menuSig(parseMenu(q("a")))).toBe(menuSig(a));
+  for (const [what, [q, buttons]] of Object.entries(cases)) test(what, () => {
+    const a = parseMenu(q("a"))!, b = parseMenu(q("b"))!; expect([a?.sure, a?.options.length > 0]).toEqual([buttons, buttons]); expect(askedElse(seen(a), now(b))).toBe("menu"); expect(menuSig(parseMenu(q("a")))).toBe(menuSig(a));
   });
-  test("…and is shown whole: the first line of a long command, its own indentation, the descriptions", () => {
-    const m = parseMenu(cases["long: the file name far above the end of a heredoc"]("a"))!; expect(m.title.split("\n").length).toBe(27); expect(m.title).toStartWith("Bash command\nWrite a file\n"); expect(m.title).toContain("│ cat > a.txt <<EOF"); expect(m.title).toEndWith("\nDo you want to proceed?");
-    expect(parseMenu(cases["indentation in a command"]("a"))!.title).toContain("│   remove()"); expect(parseMenu(cases["description that begins with rule characters"]("a"))!.options[0].desc).toBe("─".repeat(12) + " keep a");
-    expect(parseMenu(cases["the top of the dialog out of view: what is left of the command"]("a"))!.title.split("\n")).toEqual(["…", "│ rm a", ...Array(25).fill("│ hello"), "╌".repeat(10), "Do you want to proceed?"]);
-    const bare = parseMenu([...Array(30).fill("  said before"), "  Run rm a?", "› 1. Yes", "  2. No", "", "  Press enter to confirm or esc to cancel"])!; expect(bare.title.split("\n")).toEqual(["…", ...Array(11).fill("said before"), "Run rm a?"]); expect(bare.asked.above.length).toBe(31);      // Codex: no line above
+  test("a long command is shown to its first line", () => {
+    const m = parseMenu(cases["long: the file name far above the end of a heredoc"][0]("a"))!; expect(m.title.split("\n").length).toBe(27); expect(m.title).toStartWith("Bash command\nWrite a file\n"); expect(m.title).toContain("│ cat > a.txt <<EOF"); expect(m.title).toEndWith("\nDo you want to proceed?");
+    expect(parseMenu(cases["the top of the dialog out of view: nobody can see all of it"][0]("a"))!.title).toContain("rm a");
   });
-  test("Codex: no line above, the footer under the numbers", () => {
-    const c = (x: string, d = "remove it") => parseMenu(["  Would you like to run the following command?", "", `  $ rm ${x}`, "", "› 1. Yes, proceed (y)", `     ${d}`, "  2. No (esc)", "", "  Press enter to confirm or esc to cancel"])!;
-    expect(c("a")).toMatchObject({ footer: "Press enter to confirm or esc to cancel", options: [{ n: 1, selected: true, desc: "remove it" }, { n: 2, label: "No (esc)", desc: "" }] });
-    expect(menuSig(c("a"))).toBe(menuSig(c("a"))); expect(menuSig(c("b"))).not.toBe(menuSig(c("a"))); expect(menuSig(c("a", "2. keep"))).not.toBe(menuSig(c("a", "2. leave"))); expect(c("a", "2. keep").options.length).toBe(2);
+  test("the text field is known by its whole placeholder, with nothing under it", () => {
+    const k = (l: string, ...d: string[]) => parseMenu([RULE, "  Which one?", "  ❯ 1. Red", `    2. ${l}`, ...d, "", "  enter to select · esc to cancel", RULE])!.options[1].kind; expect([k("Type something else"), k("Type something."), k("Type something nice"), k("Type something else", "       and delete it")]).toEqual(["field", "field", "option", "option"]);
   });
-  test("the text field is the last option with nothing but its placeholder", () => {
-    const at = (...o: string[]) => parseMenu(ask(o))!.input; expect(at("  ❯ 1. Type something nice", "    2. Blue")).toBeNull(); expect(at("  ❯ 1. Type something else", "    2. Blue")).toBeNull(); expect(at("  ❯ 1. Blue", "    2. Type something.")).toBe(2);
-    expect(at("  ❯ 1. Type something nice", "       Esc to cancel nothing", "    2. Type something else")).toBe(2); expect(at("  ❯ 1. Blue", "    2. Type something.", RULE, "    3. Chat about this")).toBe(2);
+  test("numbered lines in a description never become buttons, also in a narrow window while somebody types (the reviewer's case)", () => {
+    const n = parseMenu([RULE, "  Ask · Step", "", "  What next?", "    1. Keep", "    2. Delete", "       1. Backup", "       2. Remove", "  ❯ 3. custom", "", "  enter to submit · ctrl+g", "  to edit in Vim · esc to", "  cancel", "────────────────── demo ─"])!;
+    expect(n).toMatchObject({ sure: false, options: [] }); for (const w of ["Keep", "Delete", "Backup", "Remove"]) expect(n.title).toContain(w);
+  });
+  test("Codex, whose layout was never compared with a real screen: a question, no buttons", () => {
+    expect(parseMenu(["  Would you like to run the following command?", "", "  $ rm a", "", "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm or esc to cancel"])).toMatchObject({ sure: false, options: [] });
   });
 });
 
-describe("what changes in a question by itself, or by answering it, leaves it the same", () => {
-  const o = (cur: number, ticks: string, field = "Type something else") => ["Cheese", "Ham"].flatMap((x, i) => [`  ${cur === i ? "❯" : " "} ${i + 1}. [${ticks[i]}] ${x}`, `           Some ${x}`]).concat(`  ${cur === 2 ? "❯" : " "} 3. [${ticks[2]}] ${field}`, `  ${cur === 3 ? "❯" : " "}    Next`);
-  const q = (cur: number, ticks = "   ", field?: string, steps = "  Ask  Toppings   Size   Submit", foot = ["  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"]) => parseMenu([RULE, steps, "", "  Which toppings?", ...o(cur, ticks, field), "", ...foot, RULE])!;
-  const same = (a: any, b: any) => expect(menuSig(b, 3)).toBe(menuSig(a, 3));
-  const same2 = (a: any, b: any) => expect(menuSig(b, 2)).toBe(menuSig(a, 2));
-  test("several questions: cursor, ticks, steps done, what is typed, the footer", () => {
-    const a = q(0); expect(a).toMatchObject({ title: "Which toppings?", input: 3, multiSelect: true, hasTabs: true, onSubmit: false }); expect(a.options[2].desc).toBe("");      // "Next" is no description
-    same(a, q(1)); same(a, q(0, "✔ ✔")); same(a, q(0, "   ", undefined, "  Ask  Toppings ✔   Size ✔   Submit"));
-    same(a, q(2, "  ✔", "basil", undefined, ["  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel"])); same(a, q(3, "  ✔", "basil", undefined, ["  ↑/↓ to navigate · enter to confirm · esc to cancel"])); expect(q(3)).toMatchObject({ onSubmit: true });
-    expect(menuSig(q(0, "   ", undefined, "  Ask  Toppings   Colour   Submit"), 3)).not.toBe(menuSig(a, 3));                      // the steps themselves are part of it
-    expect(menuSig(q(1, "   ", "basil"), null)).not.toBe(menuSig(a, null));                                                        // nobody knows it for a text field: then it is an option
+describe("a key is pressed only where it does what the page said", () => {
+  const p = read(D.permission), s = read(D["several answers"]), t = read(D["several answers, typed"]), f = read(D["several answers, typed, cursor above"]), e = read(D["several answers, on Submit"]);
+  test("a number: that option, with that label, of that kind", () => {
+    expect(keyRefused("2", pickOf(p, 2), p)).toBe(""); expect(keyRefused("3", pickOf(s, 3), s)).toBe("");      // the text field: its number leads into it
+    expect(keyRefused("2", pickOf(p, 1), p)).toBe("other"); expect(keyRefused("9", { n: 9, text: "", kind: "option" }, p)).toBe("other"); expect(keyRefused("2", undefined, p)).toBe("other"); expect(keyRefused("2", { ...pickOf(p, 2), text: "   2. Yes" }, p)).toBe("other");
+    const line = (l: string) => parseMenu([RULE, "  Which one?", "  ❯ 1. Red", l, "", "  enter to select · esc to cancel", RULE])!, field = line("    2. Type something else"), del = line("    2. Delete all"); expect([field.options[1].kind, del.options[1].kind]).toEqual(["field", "option"]);
+    expect(keyRefused("2", pickOf(field, 2), del)).toBe("other"); expect(keyRefused("2", { ...pickOf(del, 2), kind: "field" }, del)).toBe("other"); expect(askedElse(seen(field), now(del))).toBe("menu");
   });
-  test("a footer that a narrow window wraps", () => {
-    const a = q(0), n = q(2, "   ", undefined, undefined, ["  ↑/↓ to navigate · enter to confirm ·", "  ctrl+g to edit in Vim ·", "  esc to cancel"]); same(a, n); expect(n).toMatchObject({ typing: true, input: 3, footer: "↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel" });
+  test("…and none while the cursor is in the text field, nor on a row with somebody's text (the reviewer's case)", () => { expect(keyRefused("1", pickOf(t, 1), t)).toBe("typing"); expect(keyRefused("1", pickOf(f, 1), f)).toBe(""); expect(keyRefused("3", pickOf(f, 3), f)).toBe("other"); });
+  test("Enter: the row that had the cursor", () => {
+    expect(keyRefused("\r", pickOf(p, 1), p)).toBe(""); expect(keyRefused("\r", pickOf(p, 4), p)).toBe("other"); expect(keyRefused("\r", undefined, p)).toBe("other"); expect(keyRefused("\r", pickOf(e, 0), e)).toBe(""); expect(keyRefused("\r", pickOf(e, 0), s)).toBe("other"); expect(keyRefused("\r", pickOf(s, 1), e)).toBe("other");
   });
-  test("…also in the middle of \"esc to cancel\" (28 columns, copied from a real screen), and a description there is none", () => {
-    const n = (cur: number, foot: string[]) => parseMenu([RULE, "  Ask · Colour", "", "  Which colour?", `  ${cur === 1 ? "❯" : " "} 1. Red`, "       ──────────── a warm", "       red", `  ${cur === 2 ? "❯" : " "} 2. Type something else`, "", ...foot, "────────────────── demo ─"])!;
-    const on = n(2, ["  enter to submit · ctrl+g", "  to edit in Vim · esc to", "  cancel"]), off = n(1, ["  ↑/↓ to navigate · enter", "  to select · esc to", "  cancel"]); expect(on).toMatchObject({ typing: true, input: 2, footer: "enter to submit · ctrl+g to edit in Vim · esc to cancel" }); same2(on, off);
-    const d = (x: string) => parseMenu([RULE, "  Which?", "  ❯ 1. Red", "    2. Blue", "", `       keep ${x} · esc to`, "       cancel", RULE])!; expect(menuSig(d("a"))).not.toBe(menuSig(d("b")));
+  test("text: only into the text field", () => { for (const k of ["\x15", "\x1b[200~basil\x1b[201~"]) { expect(keyRefused(k, pickOf(t, 3), t)).toBe(""); expect(keyRefused(k, pickOf(s, 3), s)).toBe("other"); expect(keyRefused(k, undefined, t)).toBe("other"); const at = parseMenu([RULE, "  Which one?", "    1. Red", "  ❯ 2. Type something else", "", "  enter to select · esc to cancel", RULE])!; expect(at).toMatchObject({ sure: true, typing: false }); expect(keyRefused(k, pickOf(at, 2), at)).toBe("other"); } });
+  test("the keys that move are free, any other is refused, and so is every key where the screen is not certain", () => {
+    for (const k of ["\x1b[A", "\x1b[B\x1b[B", "\t", "\x1b[Z", "\x1b"]) { expect(keyRefused(k, undefined, p)).toBe(""); expect(keyRefused(k, undefined, read(D["plan approval"]))).toBe("other"); expect(keyRefused(k, undefined, null)).toBe("other"); }
+    for (const k of ["y", "12\r", "1\r", " ", "\x03", "", "\x1b[200~a"]) expect(keyRefused(k, pickOf(p, 1), p)).toBe("other");
   });
-  test("the frame around a command is as long as the window is wide", () => {
-    const w = (n: number, cmd = " ls") => parseMenu(["─".repeat(n), " Bash command", "", "╌".repeat(n), cmd, "╌".repeat(n), "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " esc to cancel"])!;
-    expect(menuSig(w(80))).toBe(menuSig(w(120))); expect(menuSig(w(80, " " + "╌".repeat(20)))).not.toBe(menuSig(w(80, " " + "╌".repeat(30)))); expect(w(80).title).toBe("Bash command\n" + "╌".repeat(10) + "\nls\n" + "╌".repeat(10) + "\nDo you want to proceed?");
+  test("between the keys of one answer: the same question as long as only the field, the cursor and the footer have changed", () => {
+    const g = (a: string, b: string) => goesOn(read(D[a]), read(D[b])); expect(g("several answers", "several answers, typed")).toBe(true); expect(g("several answers, typed", "several answers, on Submit")).toBe(true); expect(g("several answers", "permission")).toBe(false); expect(g("several answers", "plan approval")).toBe(false);
+    const other = (a: string, b: string) => goesOn(s, read(D["several answers, typed"].map((l) => l.replace(a, b)))); expect(other("Which toppings?", "Which sauces?")).toBe(false); expect(other("Sliced cooked", "Raw")).toBe(false); expect(other("[ ] Ham", "[ ] Fish")).toBe(false);
   });
-  test("what stands above the dialog is not part of it", () => { const m = (x: string) => parseMenu([`⏺ Bash(sleep) ${x}`, "", RULE, " Read file", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"]); expect(menuSig(m("3s"))).toBe(menuSig(m("4s"))); });
 });
 
 test("a menu read by an older Quarterdeck, and a page that signs the older way: never the same as one of now", () => {
-  const m = parseMenu([RULE, " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"])!, old = { ...m, asked: undefined, options: m.options.map(({ text, ...o }) => o) } as any, oldPage = JSON.stringify([m.title, false, [[1, ["Yes", ""]], [2, ["No", ""]]]]);
-  expect([signed(m), signed(old), signed({ ...m, options: old.options }), signed(null)]).toEqual([true, false, false, false]); expect(menuSig(old)).not.toBe(menuSig(m)); expect([isSig(menuSig(m)), isSig(menuSig(old)), isSig(oldPage), isSig("")]).toEqual([true, false, false, false]);
-  for (const shown of [oldPage, menuSig(old)]) expect(askedElse({ menu: shown, act: 1 }, { menu: m, act: 1, tail: () => "" })).toBe("menu");
+  const m = read(D.permission), old = { title: m.title, multiSelect: false, options: m.options.map(({ n, label, desc }) => ({ n, label, desc })) } as any, oldPage = JSON.stringify([m.title, false, m.options.map((o) => [o.n, [o.label, o.desc]])]);
+  expect([signed(m), signed(old), signed(null)]).toEqual([true, false, false]); expect(menuSig(old)).not.toBe(menuSig(m)); expect([isSig(menuSig(m)), isSig(menuSig(old)), isSig(oldPage), isSig("")]).toEqual([true, false, false, false]);
+  for (const shown of [oldPage, menuSig(old)]) expect(askedElse({ menu: shown, act: 1 }, now(m))).toBe("menu");
 });

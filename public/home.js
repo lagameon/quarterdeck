@@ -17,15 +17,20 @@ const question = (s) => String(s || "").replace(/^\s*answer:\s*/i, "");
 const threadTitle = (p, x) => { const s = String(x.title || ""), rest = s.toLowerCase().startsWith(p.name.toLowerCase()) ? s.slice(p.name.length).replace(/^[\s·:›–—-]+/, "") : s; return rest || x.name; };
 const RANK = { ask: 0, paused: 1, problems: 0, merge: 1 };
 
-/** Everything a menu shows that makes it this menu, row by row as it stands on the screen (`asked`, and `text` of every option in order;
- *  see parseMenu). Not: where the cursor is, what is ticked, which steps are done, or what has been typed into its text field.
- *  (`input`: the number of its text field, where the caller knows better than the menu itself.)
- *  Page and server both sign with this. The 2 in front is the way of signing: whoever signs in another way (an older Quarterdeck, a page
- *  left open over an update) is never taken to mean the same. Change what is compared → raise it. */
-export const menuSig = (m, input = m?.input) => (!m ? "" : JSON.stringify([signed(m) ? 2 : "unsigned", signed(m) ? m.asked : m.title, !!m.multiSelect, (m.options || []).map((o) => [o.n, o.n === input ? null : signed(m) ? o.text : [o.label, o.desc || ""]])]));
-/** Has the machine that read this menu said all that an answer to it is compared by? An older one (before protocol 4) does not: no answer from here. */
-export const signed = (m) => !!m?.asked && (m.options || []).every((o) => typeof o.text === "string");
+/** Which question it is: the dialog's lines as they stand on the screen (`screen`, see menu.ts), all of them. Page and server both sign with
+ *  this. The 2 in front is the way of signing: whoever signs in another way (an older Quarterdeck, a page left open over an update) is
+ *  never taken to mean the same. Change what is compared → raise it. */
+export const menuSig = (m) => (!m ? "" : signed(m) ? JSON.stringify([2, !!m.sure, m.screen]) : JSON.stringify(["unsigned", m.title, (m.options || []).map((o) => [o.n, o.label, o.desc || ""])]));
+/** Has the machine that read this menu said what an answer to it is compared by? An older one (before protocol 4) does not: no answer from here. */
+export const signed = (m) => Array.isArray(m?.screen);
 export const isSig = (s) => typeof s === "string" && s.startsWith("[2,");
+/** What pressing a key means, sent with it: the option as it was shown, or the row the cursor was on (n 0: the "Submit" row). */
+export const pickOf = (m, n) => { const o = (m?.options || []).find((x) => x.n === n); return o ? { n, text: o.text, kind: o.kind } : { n: 0, text: "", kind: "submit" }; };
+/** Between the keys of ONE answer (into the text field, the text, Enter) the screen changes by those very keys: footer, cursor, the field.
+ *  Is it the same question still? Everything that is asked, and every option but the field, line by line. What the next key needs is
+ *  checked on top of this, and the key is then sent for the screen as it is now. */
+export const goesOn = (a, b) => !!a?.sure && !!b?.sure && JSON.stringify(a.screen.slice(0, a.from)) === JSON.stringify(b.screen.slice(0, b.from)) && a.options.length === b.options.length
+  && a.options.every((o, i) => { const p = b.options[i]; return o.kind === "option" ? p.kind === "option" && o.text === p.text : p.kind !== "option"; });
 /** A thread's latest report as the listing carries it, or null. The one place that knows the names of those fields:
  *  { n, at, result, needs: [what the user must decide], unverified: [what was not checked], review?: { of: the reviewed thread, verdict: "OK"|"PROBLEMS", first: finding } } */
 export function reportOf(x) {

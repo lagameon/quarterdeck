@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseReview } from "../lib/reports";
-import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState, machineTrouble, stillHandled, successorOf, menuSig, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState, machineTrouble, stillHandled, successorOf, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -105,13 +105,6 @@ describe("later is for one question", () => {
     const co = (saidAt: number) => about({ projects: [project("1", [], { coordinator: { id: "c-1", state: "done", last: "NEEDS YOU: go on?" } })], jobs: [job("c-1", "done", 1, { saidAt })] }, "co:"); expect(co(1000)).not.toBe(co(2000)); expect(co(1000)).toBe(co(1000));
   });
 });
-test("a menu is the same one only if everything it says is the same, in the same order (reviewer's case: options reordered)", () => {
-  const o = (n: number, label: string, desc = "", more = {}) => ({ n, label, desc, selected: false, checked: null, ...more }), m = (options: any[], more = {}) => menuSig({ title: "Which?", tabs: "", options, input: null, multiSelect: false, ...more }), was = m([o(1, "Red"), o(2, "Blue")]);
-  expect(m([o(2, "Red"), o(1, "Blue")])).not.toBe(was); expect(m([o(1, "Blue"), o(2, "Red")])).not.toBe(was); expect(m([o(1, "Red", "dark"), o(2, "Blue")])).not.toBe(was); expect(m([o(1, "Red"), o(2, "Blue")], { title: "Which one?" })).not.toBe(was);
-  expect(m([o(1, "Red"), o(2, "Blue", "", { selected: true })])).toBe(was);          // where the cursor is does not matter,
-  expect(m([o(1, "Red"), o(2, "Type something.")], { input: 2 })).toBe(m([o(1, "Red"), o(2, "half a sen")], { input: 2 }));      // nor what is in the text field
-});
-
 describe("reports", () => {
   const rev = (o: any = {}, when = 5) => thread("review-m", "done", { report: { at: min(when), result: "", needs: [], unverified: [], review: { verdict: "PROBLEMS", of: "m", first: "It rejects valid codes.", ...o } } });
   test("without a report, or with one that is not an object, everything goes by state", () => {

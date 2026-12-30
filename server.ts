@@ -13,7 +13,7 @@ import { BLIND_MS, Ledger, REPORT_LIMIT_DEFAULT, changedSince, claudeSaid, codex
 import { pendingQuestion, lastMessageAt, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { applyMarks, dropLater, replaceMark, takeReplaced, type Marks } from "./lib/marks";
-import { askedElse, type Last, type Shown } from "./lib/asked";
+import { askedElse, keyRefused, type Last, type Shown } from "./lib/asked";
 import { isSig } from "./public/home.js";
 import { activity } from "./public/home.js";
 import { addHours, dayHours, hasHours } from "./lib/hours";
@@ -111,6 +111,7 @@ const ZH: Record<string, string> = {
   "This has changed since it was shown — look again": "显示之后它又变了，请再看一下",
   "not sent: it is waiting at a question — answer that first": "没有发出：它正停在一个问题上，请先回答那个问题",
   "not sent: this page is from another version of Quarterdeck — load it again (and update the other machine if that does not help)": "没有发出：这个页面和那台机器上的 Quarterdeck 版本不同。请重新加载页面（还不行就更新另一台机器）",
+  "not sent: the cursor is in the text field there, a number would become part of the text": "没有发出：那边的光标在输入框里，按数字会变成打字",
   "not sent: it began to ask something just then. The text may still be in the session's input box — look there first": "没有发出：它刚好开始问问题。文字可能还留在那个会话的输入框里，请先去看一下",
   "{branch} has changed since it was shown (now {now}). Nothing was merged: look at it again.": "{branch} 在显示之后又变了（现在是 {now}）。没有合并，请再看一下。",
   "This thread was continued in a new session since it was shown. Nothing was merged: look at it again.": "这条对话串在显示之后已经由新会话接续。没有合并，请再看一下。",
@@ -1123,6 +1124,9 @@ async function actKeys(body: any) {
   // An answer that names no question would pass as "none was shown, none is there", and its key would go into a session at work.
   if (body.shown !== undefined && (typeof body.shown?.menu !== "string" || !body.shown.menu)) return json({ error: "the question has changed", changed: true }, 409);
   const no = await elseAsked(key, p, body.shown); if (no) return no;
+  // An answer says what its key means there; looked at on the same screen, nothing in between. (Keys of the key bar carry no `shown`.)
+  const why = body.shown ? keyRefused(data, body.shown.pick, parseMenu(p.lines())) : "";
+  if (why) { console.log(`[act] ${key}: not sent, the key would do something else there (${why})`); return json({ error: why === "typing" ? tr("not sent: the cursor is in the text field there, a number would become part of the text") : "the question has changed", changed: true, why }, 409); }
   wrote(p, body); p.write(data); return json({ ok: true });
 }
 async function actRm(body: any) {

@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canListen, portTest } from "./port";
 import { askedElse, spokenSince } from "../lib/asked";
-import { menuSig } from "../public/home.js";
+import { menuSig, pickOf } from "../public/home.js";
+import { parseMenu } from "../menu";
 
-const opt = (n: number, label: string) => ({ n, label, desc: "", selected: n === 1, checked: null }), menu = (...labels: string[]) => ({ title: "Which?", tabs: "", footer: "", multiSelect: false, hasTabs: false, options: labels.map((l, i) => opt(i + 1, l)), input: null, typing: false, onSubmit: false });
+const RULE = "─".repeat(60), dialog = (...labels: string[]) => [RULE, "  Which colour?", "", ...labels.map((l, i) => `  ${i ? " " : "❯"} ${i + 1}. ${l}`), "", "  ↑/↓ to navigate · enter to select · esc to cancel", RULE], menu = (...labels: string[]) => parseMenu(dialog(...labels));
 const line = (type: string, ts: number, more = {}) => JSON.stringify({ type, timestamp: new Date(ts).toISOString(), message: { content: "x" }, ...more });
 
 describe("the rule", () => {
@@ -42,14 +43,14 @@ describe("the rule", () => {
     expect(askedElse(shown, now({ last: { at: 1500, token: "t1" } }))).toBe(""); expect(askedElse(shown, now({ last: { at: 900, token: "t2" } }))).toBe("");
     expect(askedElse(shown, now({ last: { at: 1500, token: "t2" }, time: 9000 }))).toBe("");      // long since: another device has ticked something, this one may go on
   });
-  test("the text field: what the page knew about it decides", () => { const m = { ...menu("Red", "Type something."), input: 2 }, sig = menuSig(m); expect(askedElse({ menu: sig, input: 2 }, now({ menu: { ...menu("Red", "half a sen"), input: null } }))).toBe(""); });
+  test("an option where the text field was, or somebody's text in it: another question", () => { const f = { menu: menuSig(menu("Red", "Type something.")), act: 1000 }; for (const x of ["Delete all", "half a sen"]) expect(askedElse(f, now({ menu: menu("Red", x) }))).toBe("menu"); });
 });
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-asked-"))), H = join(T, "home"), conf = join(T, "conf"), SID = "aaaa1111-0000-4000-8000-000000000000", rec = join(H, ".claude/projects/p", SID + ".jsonl"), screen = join(T, "screen");
 const typed = () => (existsSync(join(T, "typed")) ? readFileSync(join(T, "typed"), "utf8") : ""), until = async (f: () => unknown, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await f()) return true; return false; };
 let port = 0, server: ReturnType<typeof Bun.spawn>;
 const post = async (path: string, body: object) => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); return { status: r.status, d: (await r.json()) as any }; };
-const draw = (...labels: string[]) => writeFileSync(screen, ["─".repeat(60), "Which colour?", "", ...labels.map((l, i) => `${i ? " " : "❯"} ${i + 1}. ${l}`), "", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\r\n"));
+const draw = (...labels: string[]) => writeFileSync(screen, dialog(...labels).join("\r\n"));
 const said = (ms: number) => { writeFileSync(rec, readFileSync(rec, "utf8") + line("user", ms) + "\n"); utimesSync(rec, ms / 1000, ms / 1000); };
 beforeAll(async () => {
   if (!canListen) return;
@@ -64,14 +65,20 @@ beforeAll(async () => {
 afterAll(async () => { server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });
 
 portTest("the server writes an answer only while its question stands; one answer's keys follow each other", async () => {
-  const target = "job:aaaa1111", seen = async () => { let m: any; await until(async () => (m = (await post("/api/prompt", { target })).d.menu)); return { menu: menuSig(m), input: m.input, act: statSync(rec).mtimeMs, labels: m.options.map((o: any) => o.label) }; };
-  const keys = (shown: any, data: string) => post("/api/keys", { target, data, shown }), shown = await seen(); expect(shown.labels).toEqual(["Red", "Blue"]);
+  const target = "job:aaaa1111", seen = async () => { let m: any; await until(async () => (m = (await post("/api/prompt", { target })).d.menu)); return { m, menu: menuSig(m), act: statSync(rec).mtimeMs, labels: m.options.map((o: any) => o.label) }; };
+  const keys = ({ m, labels, ...shown }: any, data: string) => post("/api/keys", { target, data, shown: { pick: pickOf(m, +data), ...shown } }), shown = await seen(); expect(shown.labels).toEqual(["Red", "Blue"]);
   // the options change places
   draw("Blue", "Red"); await until(async () => (await seen()).labels[0] === "Blue"); expect((await keys(shown, "1")).status).toBe(409); expect((await post("/api/send", { target, text: "72", shown: { menu: "", act: shown.act } })).d.changed).toBe(true); expect(typed()).toBe("");
   // two presses of one answer pass; the same question answered from another device in between does not
-  const b = await seen(); expect((await keys({ ...b, token: "A" }, "x")).status).toBe(200); expect((await keys({ ...b, token: "B" }, "y")).status).toBe(409); expect((await keys({ ...b, token: "A" }, "z")).status).toBe(200); await until(() => typed().length >= 2); expect(typed()).toBe("xz");
+  const b = await seen(); expect((await keys({ ...b, token: "A" }, "1")).status).toBe(200); expect((await keys({ ...b, token: "B" }, "2")).status).toBe(409); expect((await keys({ ...b, token: "A" }, "2")).status).toBe(200); await until(() => typed().length >= 2); expect(typed()).toBe("12");
   // the same menu again, after the session has gone on
-  said(Date.now() + 1000); expect((await keys({ ...b, token: "A" }, "1")).status).toBe(200); const c = await seen(); expect((await keys({ ...c, token: "A" }, "2")).status).toBe(200); await until(() => typed().length >= 4); expect(typed()).toBe("xz12");   // the record grew, the menu on the screen is the same: still the same question
+  said(Date.now() + 1000); expect((await keys({ ...b, token: "A" }, "1")).status).toBe(200); const c = await seen(); expect((await keys({ ...c, token: "A" }, "2")).status).toBe(200); await until(() => typed().length >= 4); expect(typed()).toBe("1212");   // the record grew, the menu on the screen is the same: still the same question
+  // the option at that number is another one than was tapped, or it says nothing of what was tapped: no key
+  const d = await seen(), n = typed(); for (const pick of [{ ...pickOf(d.m, 1), text: "    1. Delete all" }, { ...pickOf(d.m, 1), kind: "field" }, pickOf(d.m, 2), undefined]) expect((await keys({ ...d, token: "A", pick }, "1")).d.why).toBe("other"); expect((await keys({ ...d, token: "A" }, "x")).status).toBe(409);
+  // the cursor is in the text field: a number would be text (reviewer's case)
+  writeFileSync(screen, [RULE, "  Ask · Colour", "", "  Which colour?", "    1. Red", "  ❯ 2. gre", "", "  enter to submit · ctrl+g to edit in Vim · esc to cancel", RULE].join("\r\n")); await until(async () => (await seen()).m.typing); const w = await seen(), no = await keys({ ...w, token: "A" }, "1"); expect([no.status, no.d.why]).toEqual([409, "typing"]); expect(no.d.error).toContain("text field");
+  // a dialog that cannot be read with certainty: no key at all
+  draw("Red", "1. Blue"); writeFileSync(screen, readFileSync(screen, "utf8").replace("    2. 1. Blue", "    2. Blue\r\n       1. Backup\r\n       2. Remove")); await until(async () => !(await seen()).m.sure); const u = await seen(); expect(u.labels).toEqual([]); for (const k of ["1", "\r", "\x1b[A"]) expect((await keys({ ...u, token: "A" }, k)).status).toBe(409); expect(typed()).toBe(n);
   // without saying what it is for, a key is a key
   expect((await post("/api/keys", { target, data: "q" })).status).toBe(200);
 }, 30_000);

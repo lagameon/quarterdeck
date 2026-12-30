@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { menuSig } from "../public/home.js";
+import { menuSig, pickOf } from "../public/home.js";
 import { canListen, portTest } from "./port";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-keys-server-"))), H = join(T, "home"), conf = join(T, "conf");
@@ -21,7 +21,7 @@ beforeAll(async () => {
   writeFileSync(join(T, "claude"), `#!${process.execPath}
 if (process.argv[2] !== "attach") { console.log("[]"); process.exit(0); }
 const { appendFileSync } = require("node:fs"); let ready = false;
-const asks = () => { clearInterval(paint); let left = 119; const rule = "\u2500".repeat(60); setInterval(() => { left--; process.stdout.write(["\\x1b[H\\x1b[2J" + rule, " Bash command", "\u254c".repeat(60), " ls", "\u254c".repeat(60), "", " \u26a0 Claude Code will automatically block this request in 1:" + String(left % 60).padStart(2, "0") + ", to avoid holding up an unattended session", "", " Do you want to proceed?", " \u276f 1. Yes", "   2. No", "", " esc to cancel", rule].join("\\r\\n")); }, 200); };
+const asks = () => { clearInterval(paint); let left = 119; const rule = "\u2500".repeat(60); setInterval(() => { left--; process.stdout.write(["\\x1b[H\\x1b[2J" + rule, " Bash command", "\u254c".repeat(60), " ls", "\u254c".repeat(60), "", " \u26a0 Claude Code will automatically block this request in 1:" + String(left % 60).padStart(2, "0") + ", to avoid holding up an unattended session", "", " Do you want to proceed?", " \u276f 1. Yes", "   2. No", "", " tab to amend \u00b7 esc to cancel", rule].join("\\r\\n")); }, 200); };
 process.stdin.setRawMode(true); process.stdin.on("data", (d) => { if (ready) appendFileSync(${JSON.stringify(join(T, "typed-"))} + process.argv[3], d); });
 const paint = setInterval(() => process.stdout.write("."), 100); setTimeout(() => { ready = true; if (process.argv[3] === "eeee5555") return asks(); if (process.argv[3] === "ffff6666") { clearInterval(paint); return setInterval(() => process.stdout.write("\\x1b[H\\x1b[2J" + require("node:fs").readFileSync(${JSON.stringify(join(T, "asks"))}, "utf8")), 200); } if (process.argv[3] !== "dddd4444") { clearInterval(paint); process.stdout.write("ready"); return; }
   clearInterval(paint); const rule = "\u2500".repeat(60); setInterval(() => process.stdout.write("\\x1b[H\\x1b[2Jworking " + Date.now() + "\\r\\n" + rule + "\\r\\n\u276f \\r\\n" + rule + "\\r\\n"), 100); }, 800);
@@ -52,14 +52,14 @@ portTest("a session at work, whose screen never rests, is ready as soon as its i
 portTest("a question that counts down stays the same question: the answer to it goes in, seconds after it was drawn", async () => {
   const menu = async () => (await post("/api/prompt", { target: "job:eeee5555" })).menu, m = await menu(); expect(m?.auto?.what).toBe("block");
   expect(await until(async () => (await menu())?.auto?.left !== m.auto.left, 5000)).toBe(true);
-  expect(await post("/api/keys", { target: "job:eeee5555", data: "2", shown: { menu: menuSig({ ...m, asked: { ...m.asked, above: [" Another one"] } }), input: null } })).toMatchObject({ changed: true });
-  expect(await post("/api/keys", { target: "job:eeee5555", data: "2", shown: { menu: menuSig(m), input: null } })).toEqual({ ok: true });
+  expect(await post("/api/keys", { target: "job:eeee5555", data: "2", shown: { menu: menuSig({ ...m, screen: [" Another one"] }), pick: pickOf(m, 2) } })).toMatchObject({ changed: true });
+  expect(await post("/api/keys", { target: "job:eeee5555", data: "2", shown: { menu: menuSig(m), pick: pickOf(m, 2) } })).toEqual({ ok: true });
   await until(() => typed("eeee5555"), 3000); expect(typed("eeee5555")).toBe("2");
 }, 20_000);
 portTest("two long commands that differ only in their first line: an answer to the one shown does not go to the other (reviewer's case)", async () => {
   const rule = "─".repeat(100), dots = "╌".repeat(100), put = (...cmd: string[]) => writeFileSync(join(T, "asks"), [rule, " Bash command", "", dots, ...cmd, dots, "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " tab to amend · esc to cancel", rule].join("\r\n"));
   const heredoc = (file: string) => [` │ cat > ${file} <<EOF`, " │ " + "─".repeat(20), ...Array(14).fill(" │ hello"), " │ EOF"], target = "job:ffff6666", menu = async () => (await post("/api/prompt", { target })).menu;
-  put(...heredoc("a")); await until(async () => (await menu())?.title.includes("cat > a"), 5000); const a = await menu(), say = (sig: string) => post("/api/keys", { target, data: "1", shown: { menu: sig, input: null } }); expect(a.title).toContain("cat > a");
+  put(...heredoc("a")); await until(async () => (await menu())?.title.includes("cat > a"), 5000); const a = await menu(), say = (sig: string) => post("/api/keys", { target, data: "1", shown: { menu: sig, pick: pickOf(a, 1) } }); expect(a.title).toContain("cat > a");
   put(...heredoc("b")); expect(await until(async () => (await menu())?.title.includes("cat > b"), 5000)).toBe(true); const b = await menu();
   expect(await say(menuSig(a))).toMatchObject({ changed: true });
   // Signed the way it was before (a page left open over an update): refused, too, with the reason, whatever is on the screen.
@@ -68,7 +68,7 @@ portTest("two long commands that differ only in their first line: an answer to t
 }, 30_000);
 portTest("an answer that names no question is refused, and one to a question that is gone: no key reaches a session at work", async () => {
   const say = (shown: object) => post("/api/keys", { target: "job:dddd4444", data: "1", shown }), before = typed("dddd4444");
-  expect(await say({ menu: "" })).toMatchObject({ changed: true }); for (const odd of [{}, { menu: true }, { menu: [] }, { menu: null }]) expect(await say(odd)).toMatchObject({ changed: true }); expect(await say({ menu: menuSig({ asked: { above: ["Go on?"], below: [] }, options: [{ n: 1, label: "Yes", text: " Yes" }] }) })).toMatchObject({ changed: true });
+  expect(await say({ menu: "" })).toMatchObject({ changed: true }); for (const odd of [{}, { menu: true }, { menu: [] }, { menu: null }]) expect(await say(odd)).toMatchObject({ changed: true }); expect(await say({ menu: menuSig({ sure: true, screen: [" Go on?"] }) })).toMatchObject({ changed: true });
   await Bun.sleep(300); expect(typed("dddd4444")).toBe(before);
 }, 20_000);
 portTest("a conversation's stream says that it is alive when it is asked", async () => {
