@@ -697,6 +697,7 @@ const landText = (land) => `${t("to merge")}: ${esc(land.stat || t("{n} commits"
 // The last merge of a thread that was refused, until it succeeds or the branch moves (kept by the server).
 const refusedText = (x) => (x?.refused ? t("Merge refused at {t}: {why}", { t: clock(x.refused.time), why: x.refused.why }) : ""), refusedHtml = (x) => (x?.refused ? `<div class="trefused">✕ ${esc(refusedText(x))}</div>` : "");
 const threadOf = (j) => { for (const p of data.projects || []) { const x = p.threads.find((y) => y.agent === "claude" && y.id === j.id && (y.node || "") === (j.node || "")); if (x) return x; } return null; };
+const inProject = (j) => !!threadOf(j) || (data.projects || []).some((p) => p.coordinator?.id === j.id && (p.home || "") === (j.node || ""));
 // A button carries what it acts on, as it was when it was drawn: project and machine, thread, session, the branch's commit.
 // Nothing here may look at which project or row is open when it is pressed.
 const target = (p, x) => ` data-pj="${esc(p.id)}" data-home="${esc(p.home || "")}"${x ? ` data-th="${esc(x.name)}" data-sid="${esc(x.id || x.codexId || x.tmux || "")}" data-head="${esc(x.land?.head || "")}"` : ""}`;
@@ -714,7 +715,7 @@ const workButtons = (p, x) => diffButton(x) + reviewButton(p, x) + mergeButton(p
 const overlapHtml = (x) => (x.overlap || []).map((o) => `<span class="toverlap">⚠ ${t("{n} files also changed by {w}", { n: o.n, w: o.with })}: ${esc(o.files.join(", "))}${o.n > o.files.length ? " …" : ""}</span>`).join("");
 function coordBlock(pj) {
   const r = pjRec(pj);
-  if (!r) return `<div class="coord none"><button id="pjCreate">＋ ${t("Add a coordinator")}</button><span class="dim">${t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.")}</span></div>`;
+  if (!r) return `<div class="coord none"><button id="pjCreate">＋ ${t("Make this a project")}</button><span class="dim">${t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.")}</span></div>`;
   const c = r.coordinator, st = !c ? "gone" : c.state, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || "");
   const row = (x) => {
     const land = x.land, stuck = x.agent === "codex" && x.state === "starting" && Date.now() - x.at > 20_000;
@@ -757,7 +758,7 @@ function wireMemory(root, r) {
 }
 function openPjDlg(pj, rec) {
   const nodes = (fleet.nodes || []);
-  $("#pjDlgTitle").textContent = t(rec ? "Project settings" : "Add a coordinator"); $("#pjOk").textContent = t(rec ? "Save" : "Start the coordinator");
+  $("#pjDlgTitle").textContent = rec ? t("Project settings") : t("Make this a project"); $("#pjOk").textContent = t(rec ? "Save" : "Start the coordinator");
   $("#pjName").value = rec?.name || projName(pj.cwd); $("#pjInstr").value = rec?.instructions || ""; $("#pjMax").value = rec?.maxThreads || 4; $("#pjMode").value = rec?.mode === "bypassPermissions" ? "bypassPermissions" : "auto";
   $("#pjCheck").value = rec ? rec.checkMinutes ?? 45 : 45; $("#pjBudget").value = rec?.dailyTokens ? Math.round(rec.dailyTokens / 1e6) : 0; $("#pjQuota").value = rec?.quotaStop || 0; $("#pjQuotaRow").hidden = !rec || rec.quota === null || rec.quota === undefined;
   $("#pjRootsRow").hidden = !nodes.length; $("#pjRootsLabel").textContent = t("The same project on other machines, one per line as machine:folder ({m})", { m: nodes.map((n) => n.id).join(", ") });
@@ -773,6 +774,17 @@ function openPjDlg(pj, rec) {
   }
   if (pj.node) $("#pjRootsRow").hidden = true;                 // a project on another machine stays on that machine
   $("#pjDlg").dataset.cwd = pj.cwd; $("#pjDlg").dataset.node = pj.node || ""; $("#pjDlg").dataset.id = rec?.id || ""; $("#pjDlg").showModal();
+}
+/** The dialog for a new project in a folder; with a session, that one is chosen as the coordinator, wherever it runs on that machine. */
+function makeProject(pj, j) {
+  $("#pjDlg").returnValue = ""; openPjDlg(pj, null); if (!j) return;       // Esc leaves returnValue as it was: an "ok" of the last time would create a project
+  const s = $("#pjCoordPick"); if (![...s.options].some((o) => o.value === j.id)) s.add(new Option(j.name, j.id));      // the dialog lists the sessions of its own folder only
+  s.value = j.id; s.onchange();
+}
+/** From a session's menu. A folder has one project: when the session's has one already, another folder is chosen first. */
+function sessionToProject(j) {
+  if (inProject(j)) { toast(t("This has changed since it was shown — look again"), 6000); return refreshMeta(); }
+  if (pjRec(j)) { newAdopt = { j, host: $("#newHost").value, cwd: $("#newCwd").value }; openNew(); } else makeProject({ cwd: j.cwd, node: j.node || "" }, j);
 }
 $("#pjDlg").addEventListener("close", async () => {
   const d = $("#pjDlg"); if (d.returnValue !== "ok") return;
@@ -1158,7 +1170,7 @@ function renderDash() {
   wireCards($("#dash"));
   if ($("#handleAll")) $("#handleAll").onclick = () => { const xs = [...rest, ...cx.filter((c) => cxState(c) === "done")].filter((x) => !isHandled(x)); if (confirm(t("Mark {n} finished sessions as handled?", { n: xs.length }))) setMark(xs.map((x) => ({ key: markKey(x), handled: true }))); };
   const rec = pj ? pjRec(pj) : null, pjOp = (op, extra) => projectOp(rec, op, extra);
-  if ($("#pjCreate")) $("#pjCreate").onclick = () => openPjDlg(pj, null);
+  if ($("#pjCreate")) $("#pjCreate").onclick = () => makeProject(pj);
   if ($("#pjEdit")) $("#pjEdit").onclick = () => openPjDlg(pj, rec);
   if ($("#pjPause")) $("#pjPause").onclick = () => pjOp("pause");
   if ($("#pjResume")) $("#pjResume").onclick = () => pjOp("resume");
@@ -1598,12 +1610,13 @@ function refreshMeta() {
     const html = `<div class="meta-row"><b class="meta-name">${esc(j.name)}</b>${replacedTag(j)}<span class="chip ${st}">${esc(stLabel(st))}</span>${hostChip(j.node)}<a class="chip proj" href="${projHref(j.cwd, j.node)}" title="${t("Open this project")}">${esc(projName(j.cwd))}</a>${acctBadge(j.profile, j.node)}${ctxChip(j, true)}${notifyChip(j)}<span class="meta-detail">${esc(j.detail)}</span><span class="spacer"></span><button id="pinBtn" class="icon${isPinned(j) ? " on" : ""}" title="${t(isPinned(j) ? "Unpin" : "Pin to the top of the lists")}">📌</button>
       ${extra.map((b, i) => `<button data-pb="${i}" title="${esc(b.title || "")}">${esc(b.label)}</button>`).join("")}${canStop ? `<button id="stopBtn" class="danger">${t("Stop")}</button>` : ""}<button id="moreBtn" class="icon" title="${t("Details and actions")}" aria-expanded="${!!cur.metaOpen}">⋯</button></div>
       ${nt && nt !== j.detail ? `<div class="needs">⚑ ${esc(nt)}</div>` : ""}
-      <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div>${voiceRow()}<div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span>${(() => { const h = (nodeOf(j.node)?.data?.handoffs || (j.node ? {} : data.handoffs) || {})[j.id]; return h && (h.state === "asking" || h.state === "starting") ? `<span class="chip working">${t(h.state === "asking" ? "writing its handoff note…" : "starting the new session…")}</span>` : h?.state === "failed" ? `<span class="chip blocked" title="${esc(h.error || "")}">${t("handover failed")}: ${esc((h.error || "").slice(0, 60))}</span><button id="hoBtn">${t("Try again")}</button>` : h?.state === "done" ? `<a class="chip live" href="${hrefOf("job", h.newId, j.node)}">${t("continued in a new session")} →</a>` : `<button id="hoBtn" title="${t("Ask it for a handoff note and start a new session from that")}">${t("Continue in a fresh session")}</button>`; })()}<button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
+      <div class="meta-more" ${cur.metaOpen ? "" : "hidden"}><div class="mm-detail">${esc(j.detail || j.intent || "")}</div><div class="mm-row mm-notify"><span>${t("Notify me")}:</span>${[["all", t("always")], ["needs", t("only when it needs me")], ["mute", t("never")]].map(([k, l]) => `<button data-nm="${k}" class="${notifyMode(j) === k ? "on" : ""}">${l}</button>`).join("")}</div>${voiceRow()}<div class="mm-row"><span title="${esc(j.cwd)}">${esc(short(j.cwd))}</span><span>${esc(j.id)}</span><span class="spacer"></span>${(() => { const h = (nodeOf(j.node)?.data?.handoffs || (j.node ? {} : data.handoffs) || {})[j.id]; return h && (h.state === "asking" || h.state === "starting") ? `<span class="chip working">${t(h.state === "asking" ? "writing its handoff note…" : "starting the new session…")}</span>` : h?.state === "failed" ? `<span class="chip blocked" title="${esc(h.error || "")}">${t("handover failed")}: ${esc((h.error || "").slice(0, 60))}</span><button id="hoBtn">${t("Try again")}</button>` : h?.state === "done" ? `<a class="chip live" href="${hrefOf("job", h.newId, j.node)}">${t("continued in a new session")} →</a>` : `<button id="hoBtn" title="${t("Ask it for a handoff note and start a new session from that")}">${t("Continue in a fresh session")}</button>`; })()}${inProject(j) ? "" : `<button id="mkPjBtn" title="${t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.")}">${t("Make this session a project")}</button>`}<button id="rmBtn" title="${t("Close and remove from the list (transcript is kept)")}">${t("× Close")}</button></div></div>`;
     if (m._sig === html) return; m._sig = html; m.innerHTML = html; // unchanged → keep the DOM (no flicker, no lost taps)
     const toggle = () => { cur.metaOpen = !cur.metaOpen; m._sig = ""; refreshMeta(); };
     $("#moreBtn").onclick = toggle; m.querySelector(".meta-detail").onclick = toggle;
     $("#rmBtn").onclick = () => removeJob(j.id, j.node);
     if ($("#hoBtn")) $("#hoBtn").onclick = () => handoff(j);
+    if ($("#mkPjBtn")) $("#mkPjBtn").onclick = () => sessionToProject(findJob(j.id, j.node) || j);
     { const h = (nodeOf(j.node)?.data?.handoffs || (j.node ? {} : data.handoffs) || {})[j.id];        // the handover you started from here has finished: go to the new session
       if (cur.handoffWatch === j.id && h?.state === "done" && h.newId) { cur.handoffWatch = ""; toast(t("continued in a new session")); location.hash = hrefOf("job", h.newId, j.node); return; }
       if (cur.handoffWatch === j.id && h?.state === "failed") { cur.handoffWatch = ""; toast(`${t("handover failed")}: ${h.error || ""}`, 9000); } }
@@ -2610,45 +2623,80 @@ function teardown() {
   liveStop(); cur = null; $("#events").innerHTML = ""; $("#xterm").innerHTML = ""; $("#changes").innerHTML = ""; delete $("#changes").dataset.loaded; $("#jump").hidden = true;
 }
 
-// ───────────── new session ─────────────
+// ───────────── new session, or a folder for a new project ─────────────
+// "project" uses only the machine and the folder of this dialog and goes on to the project dialog (makeProject).
+// newAdopt: a session that is to be the coordinator, but whose own folder has a project; with the machine and folder that stood here before.
+let newKind = "session", newAdopt = null, newFiltered = false;      // newFiltered: the filter was filled in here, not by the user
+const newDir = () => $("#newCwd").value.trim().replace(/\/+$/, ""), newProf = () => (newKind === "project" ? "default" : $("#newProfile").value || "default");      // a coordinator starts under the default account
+function drawNew() {
+  const p = newKind === "project", cx = !p && $("#newAgent").value === "codex", j = newAdopt?.j;
+  $("#newTitle").textContent = j ? t("Make this session a project") : p ? t("New project") : t("New background session"); $("#newOk").textContent = p ? t("Continue") : t("Start");
+  $("#newKind").hidden = !!j; $("#newKind").querySelectorAll("button").forEach((b) => { const on = b.dataset.kind === newKind; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  $("#newWhy").hidden = !p; $("#newWhy").textContent = !p ? "" : j ? t("Its folder {dir} has a project already ({name}). Choose a different folder for the new project, a subfolder for example. The session “{s}” stays where it is.", { dir: short(j.cwd), name: pjRec(j)?.name || "", s: j.name }) : t("One conversation that hands work to Claude and Codex threads, is told when they stop, and comes to you with what needs you.");
+  $("#newHost").disabled = !!j; $("#newAgentRow").hidden = $("#newPromptRow").hidden = p; $("#newPrompt").required = !p;
+  $("#newNameRow").hidden = $("#newModeRow").hidden = p || cx; $("#newMem").hidden = cx; $("#newProfileRow").hidden = p || cx || !multiAccount($("#newHost").value);
+  drawTaken();
+}
+/** A folder that has a project is said here, not after the whole form of the project has been filled in. */
+function drawTaken() {
+  const p = newKind === "project", r = p && newDir() ? pjRec({ cwd: newDir(), node: $("#newHost").value }) : null, el = $("#newTaken");
+  el.hidden = !r; el.innerHTML = r ? `${esc(t("This folder has a project already: {name}", { name: r.name }))} <button type="button">${t("Open its page")}</button>` : "";
+  if (r) el.querySelector("button").onclick = () => { $("#newDlg").close("cancel"); location.hash = projHref(r.roots[0].cwd, r.roots[0].node); };
+  $("#newOk").disabled = p && (!!r || !newDir()); return !!r;
+}
+$("#newKind").addEventListener("click", (e) => { const k = e.target.closest("[data-kind]")?.dataset.kind; if (!k || k === newKind) return; newKind = k; drawNew(); loadProjects(); });
+$("#newForm").addEventListener("submit", async (e) => {
+  if (newKind !== "project" || e.submitter?.value !== "ok") return; e.preventDefault();
+  const cwd = newDir(), node = $("#newHost").value, j = newAdopt?.j; if (!cwd || drawTaken()) return;
+  const same = () => $("#newDlg").open && newKind === "project" && newAdopt?.j === j && newDir() === cwd && $("#newHost").value === node;
+  $("#newOk").disabled = true;
+  try { await api(`${nb(node)}/api/memory?profile=default&dir=${encodeURIComponent(cwd)}`); }                                       // is it a folder there at all?
+  catch (err) { if (same()) $("#newMem").innerHTML = `<div class="mtrust">${esc(err.message)}</div>`; drawTaken(); return; }
+  if (!same() || drawTaken()) return drawTaken();
+  $("#newDlg").close("cancel"); makeProject({ cwd, node }, j);
+});
 function openNew() {
+  newKind = newAdopt ? "project" : "session";
   const hosts = [{ id: "", label: hostLabel("") }, ...(fleet.nodes || []).filter((n) => n.online).map((n) => ({ id: n.id, label: n.label }))];
-  const sel = $("#newHost"), keep = sel.value;
+  const sel = $("#newHost"), keep = sel.value, j = newAdopt?.j;
+  if (j && !hosts.some((h) => h.id === (j.node || ""))) hosts.push({ id: j.node, label: hostLabel(j.node) });
   sel.innerHTML = hosts.map((h) => `<option value="${esc(h.id)}">${esc(h.label)}</option>`).join("");
-  sel.value = hosts.some((h) => h.id === keep) ? keep : hosts.some((h) => h.id === cur?.node) ? cur.node : "";
+  sel.value = j ? j.node || "" : hosts.some((h) => h.id === keep) ? keep : hosts.some((h) => h.id === cur?.node) ? cur.node : "";
   $("#newHostRow").hidden = hosts.length < 2;
-  fillNewHost(sel.value !== keep);
-  $("#newDlg").showModal(); $("#newPrompt").focus();
+  $("#newProjFilter").value = j ? short(j.cwd).replace(/^~/, "") + "/" : newFiltered ? "" : $("#newProjFilter").value; newFiltered = !!j;
+  fillNewHost(sel.value !== keep); if (j) { $("#newCwd").value = j.cwd + "/"; drawNew(); }
+  $("#newDlg").showModal(); if (newKind === "session") $("#newPrompt").focus();
 }
 // Codex has no accounts, names or permission modes here; its trust question is answered in its terminal.
-$("#newAgent").addEventListener("change", () => { const cx = $("#newAgent").value === "codex"; $("#newNameRow").hidden = $("#newModeRow").hidden = cx; $("#newMem").hidden = cx; $("#newProfileRow").hidden = cx || !multiAccount($("#newHost").value); });
+$("#newAgent").addEventListener("change", drawNew);
 // Folders and accounts belong to the chosen machine.
 function fillNewHost(resetCwd) {
   const node = $("#newHost").value; const cwds = (node ? nodeOf(node)?.data?.cwds : data.cwds) || [];
   $("#cwdList").innerHTML = cwds.map((c) => `<option value="${esc(c)}">`).join("");
   if (resetCwd) $("#newCwd").value = "";
   $("#newProfileRow").hidden = !multiAccount(node); $("#newProfile").innerHTML = acctOptions($("#newProfile").value || "default", node);
+  drawNew();
   loadProjects();
 }
 // Project picker: the folder decides which CLAUDE.md layers and auto-memory the session loads, so show them.
-let newProj = { list: [] }, memTimer = null;
+let newProj = { list: [] }, newLoad = 0, memTimer = null;
 async function loadProjects() {
-  const node = $("#newHost").value, prof = $("#newProfile").value || "default", list = $("#newProjList");
+  const node = $("#newHost").value, prof = newProf(), list = $("#newProjList"), mine = ++newLoad;      // an answer for the machine chosen before must not fill in its folder
   list.innerHTML = `<div class="empty">${t("loading…")}</div>`;
-  try { newProj = { list: (await api(`${nb(node)}/api/projects?profile=${encodeURIComponent(prof)}`)).projects || [] }; }
-  catch (e) { newProj = { list: [] }; list.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  try { const l = (await api(`${nb(node)}/api/projects?profile=${encodeURIComponent(prof)}`)).projects || []; if (mine !== newLoad) return; newProj = { list: l }; }
+  catch (e) { if (mine !== newLoad) return; newProj = { list: [] }; list.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (!$("#newCwd").value && newProj.list[0]) $("#newCwd").value = newProj.list[0].path;
   renderProjects(); loadMemory();
 }
 function renderProjects() {
-  const q = $("#newProjFilter").value.trim().toLowerCase(), cwd = $("#newCwd").value.trim();
+  drawTaken(); const q = $("#newProjFilter").value.trim().toLowerCase(), cwd = $("#newCwd").value.trim();
   const rows = newProj.list.filter((x) => !q || x.path.toLowerCase().includes(q));
   $("#newProjList").innerHTML = rows.map((x) => `<button type="button" class="pj ${x.path === cwd ? "on" : ""}" data-p="${esc(x.path)}"><b>${esc(x.name)}</b><span class="pjp">${esc(short(x.path))}</span>${x.src === "recent" ? `<span class="pb rc">${t("recent")}</span>` : ""}${x.claudeMd ? `<span class="pb md" title="${t("has its own CLAUDE.md")}">CLAUDE.md</span>` : ""}${x.git ? `<span class="pb">git</span>` : ""}${x.trust !== "yes" ? `<span class="pb warn" title="${x.trust === "parent" ? t("only a folder above it is trusted; background sessions need this folder itself") : t("not trusted yet")}">${t("untrusted")}</span>` : ""}</button>`).join("")
     || `<div class="empty">${t("no match: type the folder below")}</div>`;
   $("#newProjList").querySelectorAll(".pj").forEach((b) => (b.onclick = () => { $("#newCwd").value = b.dataset.p; renderProjects(); loadMemory(); }));
 }
 async function loadMemory() {
-  const node = $("#newHost").value, prof = $("#newProfile").value || "default", dir = $("#newCwd").value.trim().replace(/\/+$/, ""), el = $("#newMem");
+  const node = $("#newHost").value, prof = newProf(), dir = $("#newCwd").value.trim().replace(/\/+$/, ""), el = $("#newMem");
   if (!dir) { el.innerHTML = ""; return; }
   try {
     const m = await api(`${nb(node)}/api/memory?profile=${encodeURIComponent(prof)}&dir=${encodeURIComponent(dir)}`);
@@ -2657,7 +2705,7 @@ async function loadMemory() {
     el.innerHTML = `<div class="mm-h">${t("Memory this session loads, top to bottom")}</div>` +
       m.layers.map((l) => `<div class="ml"><span class="mlk">${esc(t(l.label))}</span><span class="mlp">${pathHtml(l.path)}</span><span class="mls">${kb(l.bytes)}</span>${l.note ? `<div class="mln">${esc(l.note)}</div>` : ""}</div>`).join("") +
       (m.layers.length ? "" : `<div class="mln">${t("no CLAUDE.md or memory files for this folder")}</div>`) +
-      (m.trust !== "yes" ? `<div class="mtrust">${t("⚠ Not trusted yet: a background session can't start here until Claude Code trusts this folder itself")}${m.trust === "parent" ? t(" (a folder above it is trusted, but that doesn't count for background sessions)") : ""}. <button type="button" id="trustBtn">${t("Open Claude here to trust it")}</button></div>` : "");
+      (m.trust !== "yes" && !(newKind === "project" && m.trust === "parent") ? `<div class="mtrust">${t("⚠ Not trusted yet: a background session can't start here until Claude Code trusts this folder itself")}${m.trust === "parent" ? t(" (a folder above it is trusted, but that doesn't count for background sessions)") : ""}. <button type="button" id="trustBtn">${t("Open Claude here to trust it")}</button></div>` : "");
     if ($("#trustBtn")) $("#trustBtn").onclick = () => { $("#newDlg").close("cancel"); location.hash = `#/here/${encodeURIComponent(prof + ":" + dir)}${node ? "/" + node : ""}`; };
   } catch (e) { el.innerHTML = `<div class="mtrust">${esc(e.message)}</div>`; }
 }
@@ -2668,6 +2716,8 @@ $("#newHost").onchange = () => fillNewHost(true);
 $("#newBtn").onclick = openNew;
 $("#newPrompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#newDlg").close("ok"); } });
 $("#newDlg").addEventListener("close", async () => {
+  if (newAdopt) { $("#newHost").value = newAdopt.host; $("#newCwd").value = newAdopt.cwd; newAdopt = null; }
+  if (newKind === "project") return;                              // it has gone on to the project dialog, or was left
   if ($("#newDlg").returnValue !== "ok") return;
   try {
     const node = $("#newHost").value;

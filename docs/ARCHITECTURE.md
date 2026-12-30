@@ -402,7 +402,8 @@ no Enter while a question is on the screen: it looks before the text goes in and
 
 **Coordinated projects on the page:**
 
-- *Project page*: `coordBlock` (coordinator, threads grouped by what they need), `openPjDlg` (settings), `renderPjStrip`, `bigCard` (cards on the home page). Buttons are wired in `renderDash`.
+- *Project page*: `coordBlock` (coordinator, threads grouped by what they need), `openPjDlg` (settings, and the form of a new project), `renderPjStrip`, `bigCard` (cards on the home page). Buttons are wired in `renderDash`.
+- *Making a project*: always `makeProject`, which opens that form, from three places: the folder's page (`#pjCreate`), a session's `⋯` (`sessionToProject`; not for a coordinator or a thread, `inProject`) and *New* (`newKind` = `project`: the dialog then asks for machine and folder only, `drawNew`). `drawTaken` says there that a folder has a project (`pjRec`), so that nobody fills in a form the server refuses. A session whose own folder has one goes through *New* first (`newAdopt`), for another folder: a coordinator need not run in its project's folder. *Known limit:* the page compares paths as text; a symbolic link to a folder that has a project is refused only by the server. Test: `pagecheck.py newproject` and `newcases`.
 - *Thread bar*: `threadBarHtml`, `renderThreadBar`, `threadBarTap`: the project's conversations across the top.
 - *Threads view*: `renderPeer`, `peerThread`, `peerLayout`: one thread beside its coordinator, drawn by `miniChat`, a smaller reader of the same stream. Without an open thread `peerThread` is null: no pane, and the thread bar (`doneBit`) says so; a message being written there (`peerBusy`) keeps the pane until it is gone. Test: `pagecheck.py threads`.
 - *Waiting questions*: `threadAsksTick` (every 3 s) lists asking threads above the message box; it answers only if the question is still the same.

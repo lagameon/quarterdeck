@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
 about 40 seconds. QD_DEMO_PORT changes the first port.
 """
 import copy, datetime, json, os, subprocess, sys, time
+from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).parent))
@@ -614,7 +615,73 @@ def memory(b):
     Z.locator(".pjmem summary").tap(); pause(Z, 300); zh = Z.inner_text(".pjmem"); ok("Chinese", all(x in zh for x in ("项目记忆 · 3 · 上次整理后新增 12 条 · 3 条放不进开场文字", "协调者", "日期不详", "置顶", "删除")) and not any(x in zh for x in ("Project memory", "Delete", "Pinned", "new since", "left out")))
     return [T, W, N, SW, SN, Z, O, ON, OS]
 
-PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory}
+def newproject_kit(b):
+    """Three ways to a coordinated project, one dialog: "New", a session's menu, the folder's page. A folder that has a project is said before the form."""
+    H = F.H
+    def at(w, h, look_="classic", lang="en", hash_="", edit=None):
+        pg = open_page(b, w, h, lang=lang); pg.evaluate("([k, l]) => { localStorage.setItem('look', k); localStorage.setItem('lang', l); localStorage.setItem('home', 'old') }", [look_, lang]); pg.set_default_timeout(6000); pg.d = pg.st["api"]["/api/sessions"]
+        if edit: edit(pg)
+        def memory(route):                                       # as the server does: only a folder that exists has an answer
+            q = parse_qs(urlparse(route.request.url).query); d = q["dir"][0]; pg.looked.append((route.request.url.split(str(S.PORT))[1].split("?")[0], d, q["profile"][0]))
+            if "typo" in d: return route.fulfill(status=400, content_type="application/json", body='{"error": "not a folder under your home folder"}')
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({**F.MEMORY, "dir": d, "trust": "parent" if "legacy" in d else "no" if "stranger" in d else "yes"}))
+        pg.looked = []; pg.route("**/api/memory**", memory); pg.goto(S.BASE + "/" + hash_); pg.reload(); return pg
+    is_open = lambda pg, i: pg.evaluate(f"document.querySelector('{i}').open"); ops = lambda pg: [x for u, x in pg.posts if u.endswith("/api/project")]
+    fits = lambda pg, i: pg.evaluate(f"(() => {{ const d = document.querySelector('{i}'), c = d.getBoundingClientRect(); return c.left >= 0 && c.right <= innerWidth && d.scrollWidth <= d.clientWidth && [...d.querySelectorAll('button, .flabel, #newWhy, #newTaken')].every(e => !e.offsetHeight || e.getBoundingClientRect().right <= c.right) }})()")
+    fields = lambda pg: pg.evaluate("[...document.querySelectorAll('#newForm > *')].filter(e => e.offsetHeight).map(e => e.id || e.querySelector('[id]')?.id || e.className)")
+    def shot(pg, name):
+        if os.environ.get("QD_SHOTS"): pg.screenshot(path=f"{os.environ['QD_SHOTS']}/newproject-{name}.png")
+    def new(pg):
+        if pg.is_hidden("#newBtn"): pg.goto(S.BASE + "/#"); pause(pg, 300)         # on a phone it is not there in a conversation
+        pg.click("#newBtn"); pause(pg, 300)
+    def folder(pg, d): pg.fill("#newCwd", d); pause(pg, 550)
+    def menu(pg, id, node=""): pg.goto(S.BASE + f"/#/job/{id}" + (f"/{node}" if node else "")); pause(pg, 500); pg.click("#moreBtn"); pause(pg, 100); return pg.locator("#mkPjBtn")
+    return SimpleNamespace(**locals())
+
+def newproject(b):
+    print("making a project"); k = newproject_kit(b); H, at, is_open, ops, fits, fields, shot, new, menu = k.H, k.at, k.is_open, k.ops, k.fits, k.fields, k.shot, k.new, k.menu; HINT = "One conversation that hands work"
+    W, N, SW, SN = at(1180, 820), at(390, 844), at(1180, 820, "soft"), at(390, 844, "soft"); pause(SN, 1500)
+    for name, pg in (("tablet", W), ("phone", N), ("Soft, tablet", SW), ("Soft, phone", SN)):
+        new(pg); kinds = pg.locator("#newKind button"); ok(f"{name}: New offers a session, chosen, and a project, in plain sight", kinds.all_inner_texts() == ["A session", "A project (with a coordinator)"] and kinds.nth(1).is_visible() and kinds.nth(0).get_attribute("aria-pressed") == "true")
+        ok(f"{name}: a session asks for what it asked for before", fields(pg) == ["newTitle", "newKind", "newHostRow", "newAgentRow", "newProfileRow", "flabel", "newProjWrap", "newCwd", "newMem", "newNameRow", "newPromptRow", "newModeRow", "newOk"] and pg.inner_text("#newOk") == "Start" and pg.inner_text("#newTitle") == "New background session")
+        kinds.nth(1).tap(); pause(pg, 300); ok(f"{name}: a project asks for machine and folder only", fields(pg) == ["newTitle", "newKind", "newWhy", "newHostRow", "flabel", "newProjWrap", "newCwd"] + (["newTaken"] if pg.locator("#newTaken").is_visible() else []) + ["newMem", "newOk"] and HINT in pg.inner_text("#newWhy"))
+        pg.locator(f'#newProjList [data-p="{H}/code/search"]').tap(); pause(pg, 200); ok(f"{name}: a folder with a project: said in that place, and no way on to the form", "has a project already: Search rewrite" in pg.inner_text("#newTaken") and pg.is_disabled("#newOk") and fits(pg, "#newDlg")); shot(pg, "taken-" + name.replace(", ", "-"))
+        pg.locator("#newTaken button").tap(); pause(pg, 400); ok(f"{name}: …its page instead", "/proj/%2FUsers%2Falex%2Fcode%2Fsearch" in pg.url and not is_open(pg, "#newDlg") and pg.locator(".coord .chead").count() == 1)
+        new(pg); ok(f"{name}: the next New is about a session again", pg.inner_text("#newOk") == "Start" and pg.is_visible("#newPrompt") and pg.is_enabled("#newOk")); pg.locator("#newKind button").nth(1).tap()
+        pg.locator(f'#newProjList [data-p="{H}/code/site"]').tap(); pause(pg, 200); ok(f"{name}: a folder without one", pg.is_hidden("#newTaken") and pg.is_enabled("#newOk")); shot(pg, "new-" + name.replace(", ", "-")); pg.click("#newOk"); pause(pg, 400)
+        ok(f"{name}: on to the project dialog, for that folder, with a new coordinator", is_open(pg, "#pjDlg") and not is_open(pg, "#newDlg") and pg.inner_text("#pjDlgTitle") == "Make this a project" and pg.input_value("#pjName") == "site" and pg.input_value("#pjCoordPick") == "" and fits(pg, "#pjDlg")); shot(pg, "form-" + name.replace(", ", "-"))
+        pg.click("#pjOk"); pause(pg, 400); got = ops(pg); ok(f"{name}: created there, and no session started beside it", len(got) == 1 and got[0]["op"] == "create" and got[0]["cwd"] == f"{H}/code/site" and got[0]["coordinatorId"] == "" and not sent(pg, "/api/new"))
+        m = menu(pg, "0b5e55ed"); ok(f"{name}: a session's menu has it", m.is_visible() and m.inner_text() == "Make this session a project" and pg.evaluate("document.querySelector('#meta').scrollWidth <= innerWidth && document.querySelector('#mkPjBtn').getBoundingClientRect().right <= innerWidth")); shot(pg, "menu-" + name.replace(", ", "-"))
+        m.tap(); pause(pg, 300); ok(f"{name}: …the project dialog, with that session as the coordinator", is_open(pg, "#pjDlg") and not is_open(pg, "#newDlg") and pg.input_value("#pjCoordPick") == "0b5e55ed" and "landing page copy" not in pg.inner_text("#pjThreadPick") and "cookie banner" in pg.inner_text("#pjThreadPick"))
+        pg.click("#pjOk"); pause(pg, 400); ok(f"{name}: …created in its folder", len(ops(pg)) == 2 and ops(pg)[1]["cwd"] == f"{H}/code/site" and ops(pg)[1]["coordinatorId"] == "0b5e55ed")
+        menu(pg, "c0ffee12").tap(); pause(pg, 400); why = pg.inner_text("#newWhy"); ok(f"{name}: its folder has a project: a different folder is asked for first, and it says why", is_open(pg, "#newDlg") and not is_open(pg, "#pjDlg") and "~/code/shop-api has a project already (Release 3.9)" in why and "“dependency upgrade plan” stays where it is" in why and pg.is_disabled("#newOk") and pg.is_hidden("#newKind") and pg.is_disabled("#newHost") and fits(pg, "#newDlg")); shot(pg, "other-" + name.replace(", ", "-"))
+        ok(f"{name}: …with the folders below it in the picker", pg.locator("#newProjList .pj").all_inner_texts() != [] and all("shop-api/" in x for x in pg.locator("#newProjList .pj").all_inner_texts())); pg.locator(f'#newProjList [data-p="{H}/code/shop-api/legacy"]').tap(); pause(pg, 300); pg.click("#newOk"); pause(pg, 400)
+        ok(f"{name}: …then the project dialog, that session still the coordinator", is_open(pg, "#pjDlg") and pg.input_value("#pjName") == "legacy" and pg.input_value("#pjCoordPick") == "c0ffee12"); pg.click("#pjOk"); pause(pg, 400); ok(f"{name}: …created in the other folder", ops(pg)[2]["cwd"] == f"{H}/code/shop-api/legacy" and ops(pg)[2]["coordinatorId"] == "c0ffee12" and len(ops(pg)) == 3)
+        new(pg); ok(f"{name}: nothing of it is left in New", pg.input_value("#newProjFilter") == "" and pg.input_value("#newCwd") == f"{H}/code/site" and pg.is_enabled("#newHost") and pg.is_visible("#newKind") and pg.inner_text("#newOk") == "Start"); pg.keyboard.press("Escape")
+    return [W, N, SW, SN]
+
+def newcases(b):
+    print("making a project: the cases beside it"); k = newproject_kit(b); H, at, is_open, ops, shot, new, folder, menu = k.H, k.at, k.is_open, k.ops, k.shot, k.new, k.folder, k.menu
+    pg, Z = at(1180, 820), at(1180, 820, "soft", "zh"); W = pg; pause(Z, 1500)
+    m = menu(pg, "0b5e55ed"); m.tap(); pause(pg, 200); pg.click("#pjOk"); pause(pg, 300); ok("a first project, made", len(ops(pg)) == 1)
+    for i, node, what in (("c0de0002", "", "a coordinator"), ("5e010001", "", "a thread"), ("9a1d0002", "gpu", "a thread on another machine")):
+        ok(f"not in the menu of {what}", menu(pg, i, node).count() == 0 and pg.is_visible("#rmBtn"))
+    same_id = lambda pg: pg.st["api"]["/api/fleet"]["nodes"][0]["data"]["jobs"][0].update({"id": "c0de0002"}); X = at(1180, 820, edit=same_id); pause(X, 700); ok("…but in that of another machine's session with the same id", menu(X, "c0de0002", "laptop").count() == 1)
+    m = menu(pg, "51de0a11", "laptop"); m.tap(); pause(pg, 300); ok("a folder of the same path on another machine is another folder", is_open(pg, "#pjDlg") and pg.input_value("#pjCoordPick") == "51de0a11"); n = len(pg.posts); pg.click("#pjOk"); pause(pg, 300); ok("…and its machine is asked", [(u, x["coordinatorId"]) for u, x in pg.posts[n:] if u.endswith("/api/project")] == [("/n/laptop/api/project", "51de0a11")])
+    new(pg); pg.locator("#newKind button").nth(1).tap(); pg.select_option("#newHost", "laptop"); pause(pg, 400); folder(pg, f"{H}/code/search"); ok("New: also there", pg.is_hidden("#newTaken") and pg.is_enabled("#newOk")); pg.select_option("#newHost", ""); pause(pg, 400); folder(pg, f"{H}/code/search/"); ok("…and here it has one, with a slash at the end too", pg.is_visible("#newTaken") and pg.is_disabled("#newOk"))
+    folder(pg, f"{H}/code/typo"); pg.click("#newOk"); pause(pg, 300); ok("a folder that is not there: said, and no form", is_open(pg, "#newDlg") and not is_open(pg, "#pjDlg") and "not a folder" in pg.inner_text("#newMem"))
+    folder(pg, ""); ok("no folder, no way on", pg.is_disabled("#newOk")); folder(pg, f"{H}/code/stranger"); ok("a folder that nothing trusts is warned about", pg.locator("#newMem .mtrust").count() == 1); folder(pg, f"{H}/code/legacy"); ok("…not one below a trusted folder: a project's sessions can start in that", pg.locator("#newMem .mtrust").count() == 0)
+    pg.locator("#newKind button").nth(0).tap(); pause(pg, 400); ok("…while a session cannot", pg.locator("#newMem .mtrust").count() == 1 and pg.is_visible("#newPrompt")); pg.locator("#newKind button").nth(1).tap(); pause(pg, 300)
+    pg.d["projects"][1]["roots"][0]["cwd"] = f"{H}/code/legacy"; pause(pg, 4300); pg.click("#newOk", force=True); pause(pg, 300); ok("a project made there on another device meanwhile", is_open(pg, "#newDlg") and not is_open(pg, "#pjDlg") and pg.is_visible("#newTaken")); pg.keyboard.press("Escape"); pg.d["projects"][1]["roots"][0]["cwd"] = f"{H}/code/search"; pause(pg, 4300)
+    n = len(ops(pg)); m = menu(pg, "0b5e55ed"); m.tap(); pause(pg, 200); pg.keyboard.press("Escape"); pause(pg, 300); ok("Esc in the project dialog creates nothing, also after one was created", not is_open(pg, "#pjDlg") and len(ops(pg)) == n)
+    m = menu(pg, "c0ffee12"); m.tap(); pause(pg, 200); pg.keyboard.press("Escape"); pause(pg, 200); new(pg); pg.fill("#newPrompt", "look at it"); pg.click("#newOk"); pause(pg, 300); ok("New still starts a session, in the folder that stood there", [x["cwd"] + "|" + x["prompt"] for x in sent(pg, "/api/new")] == [f"{H}/code/legacy|look at it"] and len(ops(pg)) == n)
+    X.evaluate("localStorage.setItem('home', 'new')"); X.goto(S.BASE + "/#"); X.reload(); pause(X, 900); X.click("#listHead [data-new]"); pause(X, 300); ok("the ＋ of the one list opens the same dialog", X.locator("#newKind button").nth(1).is_visible())
+    pg.goto(S.BASE + "/#/proj/%2FUsers%2Falex%2Fcode%2Fops"); pause(pg, 500); ok("the folder's page: the same name", pg.inner_text("#pjCreate").strip() == "＋ Make this a project"); pg.click("#pjCreate"); pause(pg, 200); ok("…and the same dialog", is_open(pg, "#pjDlg") and pg.inner_text("#pjDlgTitle") == "Make this a project" and pg.input_value("#pjName") == "ops")
+    pg = Z; new(pg); ok("Chinese: New", pg.locator("#newKind button").all_inner_texts() == ["一个会话", "建成项目（带协调者）"]); pg.locator("#newKind button").nth(1).tap(); pg.locator(f'#newProjList [data-p="{H}/code/search"]').tap(); pause(pg, 200); ok("…a folder with a project", "这个文件夹已经有项目了：Search rewrite" in pg.inner_text("#newTaken") and pg.inner_text("#newOk") == "继续"); shot(pg, "zh-new"); pg.keyboard.press("Escape")
+    m = menu(pg, "c0ffee12"); ok("…the menu", m.inner_text() == "把这个会话建成项目"); m.tap(); pause(pg, 300); ok("…another folder", "已经有项目了（Release 3.9）" in pg.inner_text("#newWhy")); shot(pg, "zh-other"); pg.keyboard.press("Escape"); pg.goto(S.BASE + "/#/proj/%2FUsers%2Falex%2Fcode%2Fops"); pause(pg, 500); ok("…the folder's page", pg.inner_text("#pjCreate").strip() == "＋ 建成项目"); pg.click("#pjCreate"); pause(pg, 200); ok("…the dialog", pg.inner_text("#pjDlgTitle") == "建成项目")
+    return [W, Z, X]
+
+PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

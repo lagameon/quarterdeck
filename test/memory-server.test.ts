@@ -142,6 +142,10 @@ portTest("a project that is removed while its coordinator is still being told ke
   const other = await removed("untold"), bad = await session("eeee0002"); writeFileSync(join(hub.dir, "deaf-" + bad), ""); expect((await post("/api/project", { op: "create", cwd: other, name: "again", coordinatorId: bad })).status).toBe(502); expect(all().kept[other]?.list.length).toBe(1);
   expect(await at(await create(cwd), "", "notes")).toContain("kept of adopted"); expect(all().kept[cwd]).toBeUndefined();
 }, 40_000);
+portTest("a session can coordinate a project in another folder than its own (the page's \"Make this session a project\"): it is told, and stays where it is", async () => {
+  const cwd = folder("elsewhere"), id = await session("eeee0003"), r = await post("/api/project", { op: "create", cwd, name: "elsewhere", coordinatorId: id }); expect(r.status).toBe(200);
+  const p = all().projects.find((x: any) => x.roots[0].cwd === cwd); expect(p.coordinator.id).toBe(id); expect((await get("/api/sessions")).jobs.find((j: any) => j.id === id).cwd).toBe(hub.proj); expect(hub.proj).not.toBe(cwd);
+}, 20_000);
 portTest("a session whose start was reported as failed cannot act as the thread that was started under its name afterwards", async () => {
   const id = await create(folder("receipt")); writeFileSync(join(hub.dir, "lost"), ""); expect(await at(id, "", "start", "--name", "w", "do it")).toStartWith("could not start w"); unlinkSync(join(hub.dir, "lost")); const stray = commandIn(read(join(hub.dir, "claude-text")));
   expect(await at(id, "", "start", "--name", "w", "do it")).toStartWith("started w"); const real = commandIn(read(join(hub.dir, "claude-text"))); expect(await sh(["sh", "-c", `${real} note 'of the second'`])).toStartWith("noted as #1");

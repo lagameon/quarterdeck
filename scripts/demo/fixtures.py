@@ -104,7 +104,8 @@ PROJECTS = {"home": H, "projects": [
     {"path": f"{H}/code/shop-web", "name": "shop-web", "src": "recent", "git": True, "claudeMd": True, "trust": "yes"},
     {"path": f"{H}/code/search", "name": "search", "src": "root", "git": True, "claudeMd": False, "trust": "yes"},
     {"path": f"{H}/code/site", "name": "site", "src": "root", "git": True, "claudeMd": False, "trust": "yes"},
-    {"path": f"{H}/code/experiments", "name": "experiments", "src": "root", "git": True, "claudeMd": False, "trust": "parent"}]}
+    {"path": f"{H}/code/experiments", "name": "experiments", "src": "root", "git": True, "claudeMd": False, "trust": "parent"},
+    {"path": f"{H}/code/shop-api/legacy", "name": "legacy", "src": "trusted", "git": False, "claudeMd": False, "trust": "yes"}]}
 MEMORY = {"dir": f"{H}/code/shop-api", "trust": "yes", "layers": [
     {"label": "global", "path": "~/.claude/CLAUDE.md", "bytes": 6200},
     {"label": "parent", "path": "~/code/CLAUDE.md", "bytes": 3100},

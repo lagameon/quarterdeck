@@ -20,6 +20,10 @@ Changes since 0.4.0, up to 2026-12-28.
 
 - A second look, switched off by default: *Look: Classic · Soft* beside the language at the bottom of the home page, kept on the device. The same colours in rounder shapes: every session in the sidebar a small card, coloured as a whole only when it wants something of you — amber: it needs you or is paused; red: a problem (a failed session, a review with problems, a report that was not saved or not delivered), with the words that say what. Work is a blue dot before the name, finished or ready to merge a green one, quiet has none; the line at the left edge is gone, in a coordinator's conversation as well. Tags and buttons are capsules, with a little more air. In it a day of the activity map can be chosen (tap or Enter): its tokens, sessions and busiest sessions take the place of today's; a second tap leads back. The output of a finished session, and what a thread has to merge, is in ordinary text colours. The switches for sounds and notifications are line icons.
 
+### Making a project
+
+- *＋ New* has a second choice, *A project (with a coordinator)*, and a session's `⋯` has *Make this session a project*: that session becomes the coordinator. On a folder's page the button that was *Add a coordinator* is now *Make this a project*. A folder that has a project already is said when it is chosen, with a button to the project's page; a session in such a folder can coordinate a project in another folder and stays where it is.
+
 ### In a conversation
 
 - A message with files goes to the conversation it was written in, also when another one is open by the time the files are there; the page then says so. One that could not be sent waits there with its files. A half-written message stays with its conversation when you look at another one.

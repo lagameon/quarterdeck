@@ -336,6 +336,8 @@ details.unchanged > summary { color: var(--dim); font-size: 13px; cursor: pointe
 .hint.warn small { color: var(--dim); }
 
 /* new session: project picker + memory layers */
+#newKind { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; } #newKind[hidden] { display: none; } #newKind button.on { border-color: var(--accent); color: var(--accent2); }
+#newWhy { font-size: 13px; color: var(--dim); margin-bottom: 10px; } #newTaken { font-size: 13px; color: var(--warn); margin: -4px 0 12px; } #newTaken button { margin-left: 4px; font-size: 12px; }
 .flabel { font-size: 13px; color: var(--dim); margin-bottom: 4px; }
 #newProjWrap { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
 #newProjFilter { border: none; border-bottom: 1px solid var(--line); border-radius: 0; font-size: 13px; padding: 6px 10px; }
