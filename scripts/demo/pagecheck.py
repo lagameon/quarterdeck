@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs|closed]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs|closed|seen]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -54,7 +54,7 @@ def open_page(b, w, h, marks=None, lang="en"):
     def on_marks(route):
         pg.posts.append(("/api/marks", route.request.post_data_json))
         for it in route.request.post_data_json["items"]:
-            if "handled" in it: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], int(time.time() * 1000) + 5000)
+            if "handled" in it: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], it["upTo"])
             if "later" in it: m["later"].pop(it["key"], None) if it["later"] is None else m["later"].__setitem__(it["key"], it["later"])
         route.fulfill(status=200, content_type="application/json", body=json.dumps(m))
     pg.route("**/api/marks", on_marks)
@@ -188,11 +188,11 @@ def leaving(b):
     for x in (data(H), *[n["data"] for n in H.st["api"]["/api/fleet"]["nodes"]]): x["machine"] = {**x["machine"], "quarterdeck": {**x["machine"]["quarterdeck"], "protocol": 2}}
     pause(H, 4300); H.locator(".dreply textarea").fill("72"); H.click(".dreply button"); pause(H, 600); ok("with an older server nothing is held: sent at once, no Undo", len(sent(H, "/api/send")) == 1 and H.is_hidden("#undoBar"))
     print("handled is for what was shown")
-    row(E, PAY).click(); pause(E, 500); j = job(E, "a41c07e2"); j["activityAt"] += 1000; j["needs"] = "And may I delete the queue?"; E.keyboard.press("e"); pause(E, 4500); ok("a question that came just before E is still there", PAY in keys(E)[:6] and "delete the queue" in row(E, PAY).inner_text())
+    row(E, PAY).click(); pause(E, 500); j = job(E, "a41c07e2"); j["activityAt"] += 1000; j["needs"] = "And may I delete the queue?"; E.keyboard.press("e"); pause(E, 4500); ok("a question with buttons cannot be marked handled, and the page says why", not sent(E, "/api/marks") and PAY in keys(E)[:6] and "delete the queue" in row(E, PAY).inner_text())
     row(E, IMPORT).click(); E.keyboard.press("e"); pause(E, 4500); ok("…the one that was shown is gone", IMPORT not in keys(E)[:6] and "5 need you" in head(E))
     c = job(E, "c0de0001"); c["saidAt"] = c["activityAt"]; pause(E, 4300); row(E, REL).click(); E.keyboard.press("e"); pause(E, 600); gone = REL not in keys(E)[:6]; c["saidAt"] = c["activityAt"] = c["activityAt"] + 1000; pause(E, 4300); ok("the same sentence asked again, never seen at work in between, is there", gone and REL in keys(E)[:6])
     K = "job:/c0ffee12"; row(I, K).click(); pause(I, 300); job(I, "c0ffee12")["activityAt"] += 60_000; I.keyboard.press("e"); pause(I, 700); ok("a session at rest that has gone on since is not marked", not sent(I, "/api/marks") and sel(I) == K and "gone on since" in I.inner_text("#toasts"))
-    pause(I, 4300); I.keyboard.press("e"); pause(I, 500); ok("…then it is", sent(I, "/api/marks")[-1]["items"] == [{"key": ":c0ffee12", "handled": True}])
+    pause(I, 4300); I.keyboard.press("e"); pause(I, 500); ok("…then it is", sent(I, "/api/marks")[-1]["items"] == [{"key": ":c0ffee12", "handled": True, "upTo": job(I, "c0ffee12")["activityAt"]}])
     pause(D, max(0, int((11.5 - (time.time() - closed)) * 1000))); row(D, IMPORT).click(); pause(D, 700)
     ok("a reply that may not have arrived is in the box again, and says so", D.locator(".dreply textarea").input_value() == "Leave them out" and "See whether it has arrived" in D.inner_text("#paneTop"))
     return [A, B, C, D, E, G, H, I]
@@ -498,14 +498,16 @@ def traces(b):
     WHY = "/Users/alex/code/search has changes that are not committed: src/query/score.ts. Nothing was merged."; PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
     def at(look_="classic", lang="en", w=1180, h=820, hash_="", home="old"):
         st = S.home_state(); d = copy.deepcopy(F.HOME); fl = copy.deepcopy(F.HOME_FLEET); st["api"].update({"/api/sessions": d, "/api/fleet": fl, "/api/ui": {"lang": lang}}); st.pop("chats")
-        old = lambda: F.job("0a1d0001", "Shop release · coordinator", "blocked", "waits for your word", f"{F.H}/code/search", 3, needs="Keep 72 hours?", tempo="blocked", phase="idle"); new = lambda: F.job("0b2e0002", "Shop release · coordinator", "done", "carries on from the note", f"{F.H}/code/search", 1)
+        old = lambda: F.job("0a1d0001", "Shop release · coordinator", "blocked", "waits for your word", f"{F.H}/code/search", 3, needs="Keep 72 hours?", tempo="blocked", phase="idle") | {"saidAt": F.NOW - 181_000}; new = lambda: F.job("0b2e0002", "Shop release · coordinator", "done", "carries on from the note", f"{F.H}/code/search", 1)
         d["jobs"] += [old(), new()]; fl["nodes"][0]["data"]["jobs"] += [old(), new()]; m = d["marks"]; m["replaced"] = {k + "0a1d0001": {"by": "0b2e0002", "at": F.NOW} for k in (":", "laptop:")}; m["handled"].update({k: F.NOW + 5000 for k in m["replaced"]})
         d["jobs"].append(F.job("0c3f0003", "price list", "blocked", "waits", f"{F.H}/code/search", 4, needs="Net or gross?", tempo="blocked", phase="idle")); m["handled"][":0c3f0003"] = F.NOW + 5000      # handled, but not replaced: its question stands
         next(x for x in d["projects"][1]["threads"] if x["name"] == "ranking")["refused"] = {"time": F.NOW, "why": WHY, "head": "77ab10c"}
         ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script(f"localStorage.setItem('home', '{home}'); localStorage.setItem('look', '{look_}'); localStorage.setItem('grp:handled', '1')")
         pg.errs, pg.d, pg.fl = [], d, fl; pg.on("pageerror", lambda e: pg.errs.append(str(e)))
         def on_marks(route):
-            for it in route.request.post_data_json["items"]: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], int(time.time() * 1000) + 5000)
+            for it in route.request.post_data_json["items"]:
+                if "later" in it: m["later"].pop(it["key"], None) if it["later"] is None else m["later"].__setitem__(it["key"], it["later"])
+                if "handled" in it: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], it["upTo"])
             route.fulfill(status=200, content_type="application/json", body=json.dumps(m))
         pg.route("**/api/marks", on_marks); pg.route("**/n/laptop/api/stop", lambda r: r.fulfill(status=502, content_type="application/json", body=json.dumps({"error": "Laptop is unreachable (The operation timed out.)", "unreachable": {"label": "Laptop", "raw": "The operation timed out."}})))
         pg.goto(S.BASE + "/" + hash_); return pg
@@ -861,17 +863,18 @@ def closed(b):
     CX = "01a2b3c4-0000-7000-8000-0000000000ff"; FIN = ["thread here", "thread there", "thread codex"]; PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
     def at(finished=True, w=1180, h=820, look_="classic", lang="en", home="old", hash_="", marks=None):
         st = S.home_state(); d = copy.deepcopy(F.HOME); fl = copy.deepcopy(F.HOME_FLEET); st["api"].update({"/api/sessions": d, "/api/fleet": fl, "/api/ui": {"lang": lang}}); st.pop("chats"); d["marks"] = m = marks or server_marks()
-        words = lambda id, name, **k: {**F.job(id, name, "blocked", "waits for a word", f"{F.H}/code/search", 3, needs=f"Agree, {name}?", tempo="blocked", phase="idle"), "saidAt": F.NOW - 180_000, **k}
+        words = lambda id, name, **k: {**F.job(id, name, "blocked", "waits for a word", f"{F.H}/code/search", 3, needs=f"Agree, {name}?", tempo="blocked", phase="idle"), "saidAt": F.NOW - 181_000, **k}
         d["jobs"] += [words("dd010987", FIN[0]), words("0c3f0003", "price list")]; fl["nodes"][0]["data"]["jobs"].append(words("dd030888", FIN[1]))
         d["codex"].append({**copy.deepcopy(d["codex"][0]), "id": CX, "title": FIN[2], "state": "done", "tmux": "cx-ff01", "cwd": f"{F.H}/code/search"}); d["tmux"].append({"kind": "tmux", "name": "cx-ff01", "windows": 1, "attached": 0, "activity": F.NOW, "path": F.H, "command": "codex", "agent": {"name": "codex", "event": "needs", "at": F.NOW - 180_000, "message": "Agree, thread codex?"}})
         T = {x["name"]: x for x in d["projects"][1]["threads"]}; T["api-draft"]["node"] = "laptop"; T["query-parser"].update({"agent": "codex", "id": None, "tmux": "cx-ff01", "codexId": CX})
         for n in ("tokenizer", "api-draft", "query-parser"): T[n].update({"state": "done", "done": F.NOW} if finished else {"state": "idle", "done": 0})
-        for j in d["jobs"]: j.setdefault("saidAt", j["activityAt"])
+        for j in d["jobs"]: j.setdefault("saidAt", j["activityAt"] - 1000)
+        for p in d["projects"]: p["coordinator"]["said"] = next(j for j in d["jobs"] if j["id"] == p["coordinator"]["id"])["saidAt"]
         ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script(f"localStorage.setItem('home', '{home}'); localStorage.setItem('look', '{look_}'); localStorage.setItem('lang', '{lang}'); localStorage.setItem('grp:handled', '1')")
         pg.errs, pg.d, pg.fl, pg.T, pg.m = [], d, fl, T, m; pg.on("pageerror", lambda e: pg.errs.append(str(e)))
         def on_marks(route):
             for it in route.request.post_data_json["items"]:
-                if "handled" in it: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], int(time.time() * 1000) + 5000)
+                if "handled" in it: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], it["upTo"])
                 if "later" in it: m["later"].pop(it["key"], None) if it["later"] is None else m["later"].__setitem__(it["key"], it["later"])
             route.fulfill(status=200, content_type="application/json", body=json.dumps(m))
         pg.route("**/api/marks", on_marks); pg.goto(S.BASE + "/" + hash_); return pg
@@ -902,7 +905,39 @@ def closed(b):
     Z = at(lang="zh", hash_=PROJ, h=2600); pause(Z, 2000); ok("Chinese", mark(Z, "price list").get_attribute("title") == "已处理：它说了新的话才会再出现")
     return [O, C, SO, PH, PO, PR, SP, LI, L2, L3, C2, Z]
 
-PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs, "closed": closed}
+def seen(b):
+    """A mark says what was seen: what has come since, and the page does not show yet, stays; and a dialog cannot be marked handled at all."""
+    CX = "01a2b3c4-0000-7000-8000-0000000000ee"; A, B = (F.NOW - 180_000) // 1000 * 1000, F.NOW - 5000; W = f"{F.H}/code/search"
+    words = lambda id, name, **k: {**F.job(id, name, "blocked", "waits for a word", W, 3, needs="Question A?", tempo="blocked", phase="idle"), "saidAt": A, "activityAt": A, **k}
+    def kit(home="old", w=1180, h=820, hash_="", marks=None):
+        m = marks or server_marks(); pg = open_page(b, w, h, marks=m); d = pg.st["api"]["/api/sessions"]; pg.d, pg.m = d, m
+        d["jobs"] += [words("0c3f0003", "price list"), {**F.job("0c3f0004", "tax table", "done", "answer A", W, 3, phase="idle"), "saidAt": A, "activityAt": F.NOW - 170_000}, words("0c3f0005", "Search rewrite · reporter"), words("0c3f0006", "Search rewrite · helped", subagent=True, bg=1), words("0c3f0007", "delete it", phase="waiting", needs="answer: Delete it?")]
+        P = d["projects"][1]; P["threads"] += [{**copy.deepcopy(P["threads"][0]), "name": n, "id": i, "state": st, "land": None, "note": "Question A?", **more} for n, i, st, more in (("reporter", "0c3f0005", "idle", {"report": {"n": 41, "at": A, "said": A, "result": "A", "needs": ["Question A?"], "unverified": [], "delivery": "delivered"}}), ("helped", "0c3f0006", "done", {"done": F.NOW}))]
+        d["codex"].append({**copy.deepcopy(d["codex"][0]), "id": CX, "title": "codex asks", "state": "done", "tmux": "cx-ee01", "cwd": W, "mtime": A}); d["tmux"].append({"kind": "tmux", "name": "cx-ee01", "windows": 1, "attached": 0, "activity": F.NOW, "path": F.H, "command": "codex", "agent": {"name": "codex", "event": "needs", "at": A, "message": "Question A?"}})
+        c = next(j for j in d["jobs"] if j["id"] == "c0de0001"); c.update({"saidAt": A, "activityAt": A, "updatedAt": F.iso(3), "state": "blocked", "tempo": "blocked", "needs": "Question A?"}); d["projects"][0]["coordinator"].update({"state": "blocked", "last": "NEEDS YOU: Question A?", "said": A})
+        pg.evaluate(f"localStorage.setItem('home', '{home}'); localStorage.setItem('grp:handled', '1')"); pg.goto("about:blank"); pg.goto(S.BASE + "/" + hash_); return pg
+    jb = lambda pg, i: next(j for j in pg.d["jobs"] if j["id"] == i); PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
+    cards = lambda pg: pg.evaluate("[...document.querySelectorAll('#dash h2')].filter(h => h.textContent.startsWith('Needs you')).flatMap(h => [...h.parentElement.querySelectorAll('.card .name')].map(x => x.textContent))"); handled = lambda pg: pg.evaluate("[...document.querySelectorAll('#dash .grp.handled .name')].map(x => x.textContent)"); tick = lambda pg, i: pg.locator(f"#dash [data-mark=':{i}']").evaluate("e => e.click()")
+    needs = lambda pg: pg.evaluate("[...document.querySelectorAll('#sideList .lr.needs')].map(e => e.dataset.k)"); JOB, REP, HLP = "job:/0c3f0003", "th:/5ea2c4/reporter", "th:/5ea2c4/helped"
+    CO, CT, L, PH = kit(hash_=PROJ, h=2600), kit(hash_=PROJ, h=2600), kit("new"), kit("new", 390, 844); pause(PH, 1500)
+    print("an old card's ✓"); jb(CO, "0c3f0003").update({"state": "done", "tempo": "idle", "needs": None, "detail": "answer B", "saidAt": B, "activityAt": B, "updatedAt": F.iso(0)}); jb(CO, "0c3f0004").update({"detail": "answer B", "saidAt": B, "activityAt": B, "updatedAt": F.iso(0)})
+    shown = CO.inner_text("#dash"); tick(CO, "0c3f0003"); tick(CO, "0c3f0004"); pause(CO, 5000); ok("a new answer from another device is not put away with the old question", "Question A?" in shown and "price list" not in handled(CO) and "answer B" in CO.locator("#dash .card", has_text="price list").inner_text())
+    ok("…nor with the old answer", "tax table" not in handled(CO) and CO.locator("#dash .card", has_text="tax table").count() == 1); tick(CO, "0c3f0004"); pause(CO, 600); ok("(once seen, it can be)", "tax table" in handled(CO))
+    jb(CT, "0c3f0003").update({"needs": "Question B?", "saidAt": B, "activityAt": B, "updatedAt": F.iso(0)}); tick(CT, "0c3f0003"); pause(CT, 5000); ok("nor a new question", "price list" in cards(CT) and "Question B?" in CT.inner_text("#dash"))
+    print("E on an old report, while the session has said something new"); jb(L, "0c3f0005").update({"needs": "Question B?", "saidAt": B, "activityAt": B, "updatedAt": F.iso(0)}); row(L, REP).click(); pause(L, 4600); ok("(the report shown is still the old one)", "Question A?" in L.inner_text("#paneTop") and REP in needs(L)); L.keyboard.press("e"); pause(L, 600); ok("it is gone", REP not in needs(L))
+    C2 = kit(hash_=PROJ, h=2600, marks=L.m); jb(C2, "0c3f0005").update({"needs": "Question B?", "saidAt": B, "activityAt": B, "updatedAt": F.iso(0)}); pause(C2, 4600); ok("the new question stands on the other home page", "Search rewrite · reporter" in cards(C2)); next(x for x in L.d["projects"][1]["threads"] if x["name"] == "reporter")["report"].update({"n": 42, "at": B, "said": B, "needs": ["Question A?"]}); pause(L, 4600); ok("…and here, once its report is in, though it reads the same", REP in needs(L))
+    j = jb(L, "c0de0001"); j.update({"saidAt": B, "activityAt": B, "updatedAt": F.iso(0)}); row(L, REL).click(); pause(L, 4600); L.keyboard.press("e"); pause(L, 600); gone = REL not in needs(L); L.d["projects"][0]["coordinator"].update({"said": B}); pause(L, 4600); ok("a coordinator: the same", gone and REL in needs(L) and L.m["later"][":c0de0001"]["said"] == A)
+    print("a swipe during which another question comes"); K = f"cx:/{CX}"; touch = lambda t, x: PH.evaluate("""([k, t, x]) => { const el = window._row ||= document.querySelector(`#sideList [data-k="${k}"]`), e = new Event(t, { bubbles: true, cancelable: true }), p = [{ clientX: x, clientY: 300 }]; e.touches = t === "touchend" ? [] : p; e.changedTouches = p; (el.isConnected ? el : document.querySelector("#sideList")).dispatchEvent(e) }""", [K, t, x])
+    ok("(it is listed)", K in needs(PH)); touch("touchstart", 100); touch("touchmove", 160); tm = next(x for x in PH.d["tmux"] if x["name"] == "cx-ee01"); tm["agent"].update({"at": B, "message": "Question B?"}); next(c for c in PH.d["codex"] if c["id"] == CX)["mtime"] = B; pause(PH, 4600); touch("touchmove", 260); touch("touchend", 260); pause(PH, 5000)
+    mk = PH.m["later"].get(":cx:" + CX, {}); ok("Codex: the new one stays", K in needs(PH) and "Question B?" in row(PH, K).inner_text() and mk.get("said") in (None, A))
+    print("a dialog, any way"); D1, D2, D3 = kit("new"), kit("new", 390, 844), kit(w=390, h=844); pause(D3, 1500); K = "job:/0c3f0007"; row(D1, K).click(); pause(D1, 500); D1.keyboard.press("e"); pause(D1, 700)
+    ok("E: nothing is stored, and it says why", not sent(D1, "/api/marks") and K in needs(D1) and "stays until it is answered" in D1.inner_text("#toasts")); ok("no button for it", D1.locator("#paneTop [data-e]").count() == 0 and D1.locator("#paneTop [data-h]").count() == 1)
+    D2.evaluate("""(k) => { const el = document.querySelector(`#sideList [data-k="${k}"]`), f = (t, x) => { const e = new Event(t, { bubbles: true, cancelable: true }), p = [{ clientX: x, clientY: 300 }]; e.touches = t === "touchend" ? [] : p; el.dispatchEvent(e) }; f("touchstart", 60); f("touchmove", 150); f("touchmove", 380); f("touchend", 380) }""", K); pause(D2, 500); ok("a swipe", not sent(D2, "/api/marks") and K in needs(D2)); ok("a card", "delete it" in cards(D3) and D3.locator("#dash [data-mark=':0c3f0007']").count() == 0)
+    print("a finished thread whose sub-agent may ask"); ok("both home pages list it, neither lets it be handled", HLP in needs(D1) and "Search rewrite · helped" in cards(D3) and D3.locator("#dash [data-mark=':0c3f0006']").count() == 0); row(D1, HLP).click(); pause(D1, 400); ok("…", D1.locator("#paneTop [data-e]").count() == 0)
+    Z = open_page(b, 1180, 820, lang="zh"); Z.evaluate("localStorage.setItem('lang', 'zh')"); Z.reload(); pause(Z, 1200); row(Z, PAY).click(); pause(Z, 400); Z.keyboard.press("e"); pause(Z, 300); ok("Chinese", "这个问题要回答后才会消失" in Z.inner_text("#toasts"))
+    return [CO, CT, L, PH, C2, D1, D2, D3, Z]
+
+PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs, "closed": closed, "seen": seen}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

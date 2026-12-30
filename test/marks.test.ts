@@ -4,8 +4,8 @@ import { ABOUT_MAX, applyMarks, takeReplaced, type Marks } from "../lib/marks";
 const NOW = 1_800_000_000_000, KEY = ":a41c07e2", fresh = (): Marks => ({ pinned: {}, handled: {}, later: {}, replaced: {} }), put = (m: Marks, ...items: any[]) => applyMarks(m, items, NOW);
 
 test("each mark is set and taken away by itself", () => {
-  const m = fresh(); put(m, { key: KEY, pinned: true }, { key: KEY, handled: true }, { key: KEY, later: { until: NOW + 5000, about: "Which colour?" } });
-  expect(m).toEqual({ pinned: { [KEY]: NOW }, handled: { [KEY]: NOW }, later: { [KEY]: { until: NOW + 5000, about: "Which colour?" } }, replaced: {} });
+  const m = fresh(); put(m, { key: KEY, pinned: true }, { key: KEY, handled: true, upTo: NOW - 7 }, { key: KEY, later: { until: NOW + 5000, about: "Which colour?" } });
+  expect(m).toEqual({ pinned: { [KEY]: NOW }, handled: { [KEY]: NOW - 7 }, later: { [KEY]: { until: NOW + 5000, about: "Which colour?" } }, replaced: {} });
   put(m, { key: KEY, handled: false }); expect(m.handled).toEqual({}); expect(m.later[KEY]).toBeDefined(); expect(m.pinned[KEY]).toBe(NOW);
   put(m, { key: KEY, later: null }); expect(m.later).toEqual({}); expect(m.pinned[KEY]).toBe(NOW);
 });
@@ -18,8 +18,8 @@ test("what is over is dropped the next time something is marked", () => {
   const m = put(fresh(), { key: KEY, later: { until: NOW + 1000, about: "" } }); applyMarks(m, [{ key: ":bbbbbbbb", pinned: true }], NOW + 2000); expect(m.later).toEqual({});
 });
 test("only keys of sessions are taken", () => {
-  for (const key of ["", "a41c07e2", ":../../x", "__proto__", ":a41", null, 5]) expect(put(fresh(), { key, handled: true, later: { until: NOW + 1, about: "" } })).toEqual(fresh());
-  expect(Object.keys(put(fresh(), { key: "gpu:cx:01a2b3c4-0000-7000", handled: true }).handled)).toEqual(["gpu:cx:01a2b3c4-0000-7000"]);
+  for (const key of ["", "a41c07e2", ":../../x", "__proto__", ":a41", null, 5]) expect(put(fresh(), { key, handled: true, upTo: NOW, later: { until: NOW + 1, about: "" } })).toEqual(fresh());
+  expect(Object.keys(put(fresh(), { key: "gpu:cx:01a2b3c4-0000-7000", handled: true, upTo: NOW }).handled)).toEqual(["gpu:cx:01a2b3c4-0000-7000"]);
 });
 test("each kind keeps its newest 2000", () => {
   const m = fresh(); for (let i = 0; i < 2001; i++) m.later[`:${(0xa00000 + i).toString(16)}`] = { until: NOW + 1000 + i, about: "" }; put(m, {});
@@ -35,4 +35,8 @@ test("a page cannot say that a session was replaced", () => { expect(put(fresh()
 test("a question in words that was handled keeps when it was said; only one that was handled, and only a time", () => {
   const of = (later: object) => put(fresh(), { key: KEY, later: { until: NOW + 1, about: "", ...later } }).later[KEY];
   expect(of({ done: true, said: NOW - 5 })).toEqual({ until: NOW + 1, about: "", done: true, said: NOW - 5 }); expect(of({ said: NOW })).not.toHaveProperty("said"); for (const said of ["x", -1, NaN, Infinity, null, {}]) expect(of({ done: true, said })).not.toHaveProperty("said");
+});
+test("handled says up to where the session was seen: that and nothing later; without it nothing is marked", () => {
+  expect(put(fresh(), { key: KEY, handled: true, upTo: NOW - 60_000 }).handled[KEY]).toBe(NOW - 60_000);
+  for (const upTo of [undefined, null, 0, -1, NaN, Infinity, "x"]) expect(put(fresh(), { key: KEY, handled: true, upTo }).handled).toEqual({});
 });

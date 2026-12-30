@@ -9,7 +9,8 @@ const at = (x) => (typeof x === "number" ? x : Date.parse(x) || 0);
 // Which asking it is, for "later" and "handled": the time of the session's last message, not the words — the same sentence can be
 // asked again about something else, and a Codex terminal has none. (No such time: the record's own.) null = nothing to go by.
 export const activity = (s) => at(s?.activityAt ?? s?.mtime ?? s?.updatedAt);
-const placed = (s, text) => { const when = at(s?.saidAt) || activity(s); return when ? `${when}|${text || ""}` : null; };
+// While the session's state is older than its last message, `text` is still what it asked before: then the state's time counts.
+const placed = (s, text, said) => { const when = said || (waitsInWords(s) && at(s.updatedAt) && at(s.updatedAt) < at(s.saidAt) ? at(s.updatedAt) : at(s?.saidAt)) || activity(s); return when ? `${when}|${text || ""}` : null; };
 // Claude Code writes a waiting question as "answer: Which one? (A · B)": the question is what matters here. (Never over a menu's
 // buttons: there stands the menu's own title, whole — "Cancel Deploy?" also ends like "Deploy?".)
 const question = (s) => String(s || "").replace(/^\s*answer:\s*/i, "");
@@ -35,11 +36,11 @@ export const answerOf = (m, text) => ({ field: text === undefined ? m?.field ?? 
 export const goesOn = (a, b) => !!a?.sure && !!b?.sure && JSON.stringify(a.screen.slice(0, a.from)) === JSON.stringify(b.screen.slice(0, b.from)) && a.plan === b.plan && a.options.length === b.options.length
   && a.options.every((o, i) => { const p = b.options[i]; return o.kind === "option" ? p.kind === "option" && o.text === p.text : p.kind !== "option"; });
 /** A thread's latest report as the listing carries it, or null. The one place that knows the names of those fields:
- *  { n, at, result, needs: [what the user must decide], unverified: [what was not checked], review?: { of: the reviewed thread, verdict: "OK"|"PROBLEMS", first: finding } } */
+ *  { n, at, result, said: when the session said it, needs: [what the user must decide], unverified: [what was not checked], review?: { of: the reviewed thread, verdict: "OK"|"PROBLEMS", first: finding } } */
 export function reportOf(x) {
   const r = x.report; if (!r || typeof r !== "object") return null;
   const list = (v) => (Array.isArray(v) ? v : []).map((y) => plain(typeof y === "string" ? y : y?.text)).filter((y) => y && !/^(nothing|none|no|-|–|无|没有)\.?$/i.test(y)), v = r.review && typeof r.review === "object" ? r.review : {}, verdict = v.verdict === "OK" || v.verdict === "PROBLEMS" ? v.verdict : "";
-  return { n: Number(r.n) || 0, at: at(r.at), result: plain(r.result), needs: list(r.needs), unverified: list(r.unverified), verdict, of: String(v.of || ""), finding: plain(v.first) };
+  return { n: Number(r.n) || 0, at: at(r.at), ...(r.said ? { said: at(r.said) } : {}), result: plain(r.result), needs: list(r.needs), unverified: list(r.unverified), verdict, of: String(v.of || ""), finding: plain(v.first) };
 }
 /** The latest review of a thread's work: { by, verdict, finding }, as long as it describes the work as it is now: not once
  *  the thread has reported again since. */
@@ -54,33 +55,36 @@ const gone = (x) => x.state === "done" || x.state === "gone" || (x.state === "id
 
 /** The groups. `h` holds the page's own rules:
  *   jobs · jobState · cxState · cxTmux · tmuxNeeds · cxLinked · needsText · outText
- *   aside(key, about, session, asks, question)  the user has put this row aside: "handled", "later", "sent" (just answered), or "".
- *     `asks`: it wants something from the user; then `about` says what, and only that can have been put aside; `question`: that is a question, not work to look at */
+ *   aside(key, about, session, asks, wait)  the user has put this row aside: "handled", "later", "sent" (just answered), or "".
+ *     `asks`: it wants something from the user; then `about` says what, and only that can have been put aside; `wait`: how it asks, "words" or "dialog"; "" = it is work to look at.
+ *   A row that asks has `wait` too, and `said`: when the words it SHOWS were said (0 = not known). The session may have said more since. */
 export function listRows(d, h) {
   const g = { needs: [], review: [], working: [], quiet: [] }, mine = new Set();
   const job = (node, id) => (d.jobs || []).find((j) => (j.node || "") === (node || "") && j.id === id);
   const cxOf = (x) => (d.codex || []).find((c) => (c.node || "") === (x.node || "") && c.id === x.codexId);
+  const speaker = (s, cx) => (cx ? h.cxTmux(s) : s), dialogOn = (s, cx) => { const v = s && speaker(s, cx); return !!v && (cx ? h.tmuxNeeds(v) : h.jobState(s) === "blocked") && !waitsInWords(v); };
   for (const p of d.projects || []) {
     const c = p.coordinator, home = p.home || "", cj = c && job(home, c.id), kids = []; if (c) mine.add(`job:${home}/${c.id}`);
     for (const x of p.threads) {
       if (x.id) mine.add(`job:${x.node || ""}/${x.id}`); if (x.codexId) mine.add(`cx:${x.node || ""}/${x.codexId}`); if (x.tmux) mine.add(`tmux:${x.node || ""}/${x.tmux}`);
-      if (gone(x) && !(x.state === "idle" && reportOf(x)?.needs.length)) continue;
-      const s = x.agent === "codex" ? cxOf(x) : job(x.node, x.id), rep = reportOf(x), asks = x.state === "idle" || x.state === "offline" ? rep?.needs || [] : [], kind = x.state === "asking" || asks.length ? "ask" : toReview(p, x), note = x.note || rep?.result || lastLine(s);
+      const s = x.agent === "codex" ? cxOf(x) : job(x.node, x.id), dialog = x.state === "asking" || dialogOn(s, x.agent === "codex");      // a sub-agent of a thread at work, or finished, can ask
+      if (gone(x) && !dialog && !(x.state === "idle" && reportOf(x)?.needs.length)) continue;
+      const rep = reportOf(x), asks = x.state === "idle" || x.state === "offline" ? rep?.needs || [] : [], kind = dialog || asks.length ? "ask" : toReview(p, x), note = x.note || rep?.result || lastLine(s);
       const r = { key: `th:${home}/${p.id}/${x.name}`, who: "thread", p, x, job: x.agent === "claude" ? s : null, cx: x.agent === "codex" ? s : null, id: x.id, node: x.node || "", name: threadTitle(p, x), at: at(s?.updatedAt || s?.mtime || x.at) };
-      const busy = x.state === "working" || x.state === "starting"; r.asks = asks; r.sig = asks.length ? `report ${rep.n || rep.at}|${asks.join("\n")}` : x.note || "";
-      r.about = asks.length ? r.sig : kind === "ask" ? placed(s, x.note) : `${kind} ${x.land?.head || ""} ${kind === "problems" ? lastReview(p, x).at : ""}`; r.aside = kind ? h.aside(r.key, r.about, s, true, kind === "ask") : "";
+      const busy = x.state === "working" || x.state === "starting"; r.asks = asks; r.wait = kind !== "ask" ? "" : dialog ? "dialog" : "words"; r.said = r.wait === "words" ? rep.said || 0 : 0; r.sig = asks.length ? `report ${rep.n || rep.at}|${asks.join("\n")}` : x.note || "";
+      r.about = asks.length ? r.sig : kind === "ask" ? placed(s, x.note) : `${kind} ${x.land?.head || ""} ${kind === "problems" ? lastReview(p, x).at : ""}`; r.aside = kind ? h.aside(r.key, r.about, s, true, r.wait) : "";
       if (kind && !r.aside) (kind === "ask" ? g.needs : g.review).push({ ...r, kind, asks, text: asks.length ? asks[0] + (asks.length > 1 ? ` (+${asks.length - 1})` : "") : kind === "problems" ? lastReview(p, x).finding : question(note) });
       else kids.push({ ...r, kind: busy ? "work" : "rest", text: note, at: busy ? at(x.since) || r.at : r.at });
     }
     // The project's own row. While its coordinator is at work it is already dealing with an answer: an old "NEEDS YOU" no longer counts.
     const need = needsYou(c?.last), menu = c?.state === "blocked" && (!need || cj?.phase === "waiting"), asks = c && (menu || (need && c.state !== "working")), kind = asks ? "ask" : p.paused ? "paused" : "";
     const text = menu ? question(h.needsText(cj?.needs) || cj?.detail) : asks ? plain(need) : p.paused || "";
-    const r = { key: `co:${home}/${p.id}`, who: "coordinator", p, job: cj, id: c?.id, node: home, name: p.name, kids, at: at(cj?.updatedAt), menuOnly: menu, sig: menu ? text : String(c?.last || ""), about: placed(cj, text) }; r.aside = kind ? h.aside(r.key, r.about, cj, true, kind === "ask") : "";
+    const r = { key: `co:${home}/${p.id}`, who: "coordinator", p, job: cj, id: c?.id, node: home, name: p.name, kids, at: at(cj?.updatedAt), menuOnly: menu, sig: menu ? text : String(c?.last || ""), wait: !asks ? "" : dialogOn(cj) ? "dialog" : "words", said: !asks ? 0 : menu ? wordsSeen(cj) : c.said || 0, about: placed(cj, text, menu ? 0 : c?.said || at(cj?.saidAt)) }; r.aside = kind ? h.aside(r.key, r.about, cj, true, r.wait) : "";
     if (kind && !r.aside) g.needs.push({ ...r, kind, text });
     else { const busy = c?.state === "working" || kids.some((k) => k.kind === "work"); g[busy ? "working" : "quiet"].push({ ...r, kind: busy ? "work" : "rest", text: plain(beforeNeed(c?.last)) }); }
   }
   const single = (key, st, s, r) => {
-    if (mine.has(key)) return; const aside = h.aside(key, st !== "blocked" ? "" : placed(s, r.ask), s, st === "blocked", st === "blocked"), row = { key, name: r.name, at: r.at, kids: [], sig: r.ask, about: st !== "blocked" ? "" : placed(s, r.ask), aside, ...r.ref };
+    if (mine.has(key)) return; const v = speaker(s, r.ref.who === "codex"), wait = st !== "blocked" ? "" : waitsInWords(v) ? "words" : "dialog", aside = h.aside(key, st !== "blocked" ? "" : placed(s, r.ask), s, st === "blocked", wait), row = { key, wait, said: wait === "words" ? wordsSeen(v) : 0, name: r.name, at: r.at, kids: [], sig: r.ask, about: st !== "blocked" ? "" : placed(s, r.ask), aside, ...r.ref };
     if (st === "blocked" && !aside) g.needs.push({ ...row, kind: "ask", text: question(r.ask) });
     else if (st === "working" || (st === "blocked" && aside === "sent")) g.working.push({ ...row, kind: "work", text: r.text });      // just answered: it goes on
     else if (aside !== "handled" || st === "blocked") g.quiet.push({ ...row, kind: "rest", text: r.text });      // handled and at rest: it has left the list
@@ -121,9 +125,11 @@ export function offlineWhy(raw) {
 }
 /** When a session last did something. (Its machine's clock.) */
 export const stampOf = (x) => (x.kind === "codex" ? x.mtime : Math.max(Date.parse(x.updatedAt) || 0, x.activityAt || 0)) || 0;
-/** Is a mark "handled" (`mark`: its time) still true? Only until the session does something again. One that was continued in a new session (`replaced`)
+/** …as far as a list SHOWS it: while the state is older than the last message, what stands there (its result, its question) is from before that message. */
+export const seenStamp = (x) => (x.kind !== "codex" && at(x.saidAt) > at(x.updatedAt) ? at(x.updatedAt) : stampOf(x));
+/** Is a mark "handled" still true? `mark` is how far the session was when the user saw it (stampOf): anything it does after that ends it. One that was continued in a new session (`replaced`)
  *  goes by its last message: its old question is written down again after the handover, with nothing new said. */
-export const stillHandled = (x, mark, replaced = false) => (mark || 0) >= ((replaced && x.saidAt) || stampOf(x)) - 2000;
+export const stillHandled = (x, mark, replaced = false) => (mark || 0) >= ((replaced && x.saidAt) || stampOf(x));
 /* Does something that waits still need the user? Decided here and nowhere else: the page asks for every list, count, colour and toast, the server
    before it sends a notification. `x`: a Claude Code session, or the tmux session of a Codex one (`codex`: that session, where it is known). */
 export const markKeyOf = (x) => `${x.node || ""}:${x.kind === "codex" ? "cx:" : ""}${x.id}`;
@@ -132,6 +138,8 @@ export const markKeyOf = (x) => `${x.node || ""}:${x.kind === "codex" ? "cx:" : 
 export const waitsInWords = (x) => (x?.kind === "tmux" ? !x.ask && /^cx-/.test(x.name) : x?.phase === "idle" && !x.subagent);
 /** When it said that. 0 = not known. */
 export const saidLast = (x) => at(x?.kind === "tmux" ? x.agent?.at : x?.saidAt);
+/** …of the words a list shows for it (`needs`; a hook's message): 0 while its state is older than its last message, for then they are the words before that one. */
+export const wordsSeen = (x) => (!waitsInWords(x) || (x.kind !== "tmux" && at(x.updatedAt) < at(x.saidAt)) ? 0 : saidLast(x));
 /** The user has marked these very words handled (`later`: a mark of lib/marks.ts), and it has said nothing since. */
 export const dealtWith = (x, later) => !!later?.done && saidLast(x) > 0 && saidLast(x) <= (later.said || 0);
 /** When the coordinator (or the user) marked the thread that runs in `x` finished. 0 = it is no thread, or an open one in any project. */
@@ -146,7 +154,7 @@ export function closedAt(projects, x) {
  *  thread that was marked finished after them (what a thread writes goes to its coordinator, who has closed the matter) and for words the user has handled. */
 export function listState(state, x, { marks, projects, codex } = {}) {
   if (state !== "blocked") return state; const k = markKeyOf(codex || x), mark = marks?.handled?.[k];
-  if (marks?.replaced?.[k] && mark && stillHandled(x, mark, true)) return "done"; if (!waitsInWords(x)) return state;
+  if (!waitsInWords(x)) return state; if (marks?.replaced?.[k] && mark && stillHandled(x, mark, true)) return "done";
   const closed = closedAt(projects, x); return (closed && saidLast(x) <= closed) || dealtWith(x, marks?.later?.[k]) ? "done" : state;
 }
 /** The session in which `id` was continued. Where that one was continued and closed in its turn: the next one that is there. "" = none is. */

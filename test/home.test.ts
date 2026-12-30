@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseReview } from "../lib/reports";
-import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState as stateOf, closedAt, dealtWith, waitsInWords, machineTrouble, stillHandled, successorOf, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState as stateOf, closedAt, dealtWith, waitsInWords, machineTrouble, seenStamp, stillHandled, successorOf, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -206,7 +206,7 @@ describe("why a machine is offline", () => {
 });
 
 describe("a session that was continued in a new one", () => {
-  const x = { id: "a", updatedAt: new Date(T + 60_000).toISOString(), activityAt: T + 60_000, saidAt: T - 5000 };
+  const x = { id: "a", phase: "idle", updatedAt: new Date(T + 60_000).toISOString(), activityAt: T + 60_000, saidAt: T - 5000 };
   const listState = (state: string, s: any, mark: number | undefined, replaced: boolean) => stateOf(state, s, { marks: { handled: mark ? { ":a": mark } : {}, replaced: replaced ? { ":a": { by: "b" } } : {} } });
   test("handled holds although its old question is written down again, until something new is said", () => {
     expect(listState("blocked", x, T, true)).toBe("done"); expect(listState("blocked", { ...x, saidAt: T + 30_000 }, T, true)).toBe("blocked");
@@ -214,6 +214,10 @@ describe("a session that was continued in a new one", () => {
     expect(listState("blocked", x, T + 90_000, false)).toBe("blocked");               // any other session: a question is not hidden by the mark
     expect(["working", "done", "failed"].map((s) => listState(s, x, T, true))).toEqual(["working", "done", "failed"]);
     expect([stillHandled(x, T, true), stillHandled(x, T, false), stillHandled(x, T + 60_000, false)]).toEqual([true, false, true]);
+  });
+  test("a dialog is not hidden by it", () => { for (const o of [{ phase: "waiting" }, { subagent: true }]) expect(listState("blocked", { ...x, ...o }, T, true)).toBe("blocked"); });
+  test("what a list shows is no newer than the session's state (reviewer's case): the result there is the one before its last message", () => {
+    const y = { updatedAt: new Date(T).toISOString(), saidAt: T - 10, activityAt: T + 5 }; expect(seenStamp(y)).toBe(T + 5); expect(seenStamp({ ...y, saidAt: T + 4 })).toBe(T); expect(stillHandled({ ...y, saidAt: T + 4 }, T)).toBe(false); expect(stillHandled(y, seenStamp(y))).toBe(true); expect(stillHandled({ ...y, activityAt: T + 6 }, seenStamp(y))).toBe(false);
   });
   test("its successor: on the same machine, and the next one when that was continued and closed, too", () => {
     const r = { ":a": { by: "b" }, ":b": { by: "c" }, "box:a": { by: "z" }, ":l": { by: "m" }, ":m": { by: "l" } }, to = (id: string, there: string[], node = "") => successorOf(r, node, id, (y: string) => there.includes(y));
@@ -243,6 +247,24 @@ describe("something that waits and is dealt with no longer needs the user", () =
     expect(by(words(), m)).toBe("done"); expect(by(words({ saidAt: T - 4999 }), m)).toBe("blocked"); expect(by(words({ phase: "waiting" }), m)).toBe("blocked");
     expect(by(words(), { ...m, done: undefined })).toBe("blocked"); expect(by(words(), { ...m, said: undefined })).toBe("blocked"); expect(by(words({ node: "box" }), m)).toBe("blocked"); expect(dealtWith(words({ saidAt: undefined }), m)).toBe(false);
     expect(by(term(), m, { kind: "codex", id: "c1", node: "" })).toBe("done"); expect(by(term({ ask: true }), m, { kind: "codex", id: "c1", node: "" })).toBe("blocked");
+  });
+  // a row as the list draws it, with the time of the words it shows
+  const S = (o: any = {}) => ({ kind: "job", name: "a", state: "blocked", needs: "A?", phase: "idle", updatedAt: new Date(T).toISOString(), saidAt: T - 5000, activityAt: T, ...o }), one = (g: any, key: string) => flat(g).find((r: any) => r.key.startsWith(key));
+  test("a row knows when the words it shows were said, not what was said since (reviewer's cases)", () => {
+    const B = T + 60_000, newer = { saidAt: B, activityAt: B };
+    const rep = rows({ projects: [project("1", [thread("x", "idle", { id: "s1", report: { n: 1, at: T, said: T - 5000, needs: ["A?"] } })])], jobs: [S({ id: "s1", ...newer })] }); expect(one(rep, "th:").said).toBe(T - 5000);
+    const co = rows({ projects: [project("1", [], { coordinator: { id: "c-1", state: "blocked", last: "NEEDS YOU: A?", said: T - 5000 } })], jobs: [S({ id: "c-1", ...newer })] }); expect(one(co, "co:").said).toBe(T - 5000); expect(one(co, "co:").about).toBe(`${T - 5000}|A?`);
+    expect(one(rows({ jobs: [S({ id: "s1" })] }), "job:").said).toBe(T - 5000); const late = one(rows({ jobs: [S({ id: "s1", ...newer })] }), "job:"); expect([late.said, late.about]).toEqual([0, `${T}|A?`]);      // its state still has the words before
+  });
+  test("a dialog is marked as one, words are not: only words can be handled", () => {
+    const w = (d: any, key: string) => one(rows(d), key).wait, t = (st: string, s: any, o: any = {}) => ({ projects: [project("1", [thread("x", st, { id: "s1", ...o })])], jobs: [S({ id: "s1", ...s })] });
+    expect([w({ jobs: [S({ id: "a" })] }, "job:"), w({ jobs: [S({ id: "a", phase: "waiting" })] }, "job:"), w({ jobs: [S({ id: "a", subagent: true })] }, "job:")]).toEqual(["words", "dialog", "dialog"]);
+    expect([w(t("asking", { phase: "waiting" }), "th:"), w(t("idle", {}, { report: { n: 1, needs: ["A?"] } }), "th:")]).toEqual(["dialog", "words"]);
+    const c = (phase: string, last: string) => w({ projects: [project("1", [], { coordinator: { id: "c-1", state: "blocked", last } })], jobs: [S({ id: "c-1", phase })] }, "co:"); expect([c("waiting", "x"), c("idle", "NEEDS YOU: A?"), c("idle", "x")]).toEqual(["dialog", "words", "words"]);
+  });
+  test("a thread whose sub-agent may ask is listed, at work or finished: as on the other home page (reviewer's case)", () => {
+    for (const st of ["working", "done"]) { const d = { projects: [project("1", [thread("x", st, { id: "s1", done: st === "done" ? T : 0 })])], jobs: [S({ id: "s1", subagent: true })] }; expect(where(rows(d), "P1/x")).toEqual(["needs"]); expect(stateOf("blocked", { ...d.jobs[0], node: "" }, { projects: d.projects })).toBe("blocked"); }
+    expect(where(rows({ projects: [project("1", [thread("x", "done", { id: "s1" })])], jobs: [S({ id: "s1", state: "done" })] }), "P1/x")).toEqual([]);
   });
   test("only what waits is touched", () => { for (const s of ["working", "done", "failed"]) expect(stateOf(s, words(), { projects: [pj({ done: T })] })).toBe(s); expect(closedAt([pj({ done: T })], words())).toBe(T); });
 });

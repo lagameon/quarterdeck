@@ -1,6 +1,6 @@
 // Marks on sessions, shared by every device. Keys: "<node>:<id>" for Claude Code sessions, "<node>:cx:<id>" for Codex.
 //   pinned   kept at the top (the time it was pinned)
-//   handled  dealt with: out of the way until the session does something again (the time it was marked)
+//   handled  dealt with: out of the way until the session does something again (how far it was when the user SAW it, by its machine's clock — not when it was marked)
 //   later    out of the way until a time, or until it asks something else (`about` is what it was put off for);
 //            `done`: not put off but dealt with — this question, or this state of a branch, and no other;
 //            `said`: of a question in words, when the session said it (its machine's clock): handled in every list until it says something new
@@ -10,12 +10,12 @@ export type Marks = { pinned: Record<string, number>; handled: Record<string, nu
 export const ABOUT_MAX = 300, LATER_MAX_MS = 366 * 86400_000;
 
 /** Applies what a page sent. Anything malformed is left out; what is over is dropped; each kind keeps its newest 2000.
- *  `seen`: when a session last did something, by its own machine's clock. "Handled" is compared with that, so where that clock is ahead, the mark is as late. */
-export function applyMarks(marks: Marks, items: any[], now = Date.now(), seen: (key: string) => number = () => 0): Marks {
+ *  A mark says what was seen: "handled" without `upTo` is refused, for the session may have gone on since the page was drawn. */
+export function applyMarks(marks: Marks, items: any[], now = Date.now()): Marks {
   for (const it of items.slice(0, 500)) {
     const key = String(it?.key || ""); if (!/^[\w.-]*:(cx:)?[0-9a-f-]{6,40}$/.test(key)) continue;
     if (typeof it.pinned === "boolean") { if (it.pinned) marks.pinned[key] = now; else delete marks.pinned[key]; }
-    if (typeof it.handled === "boolean") { if (it.handled) marks.handled[key] = Math.max(now, seen(key) || 0); else delete marks.handled[key]; }
+    if (typeof it.handled === "boolean") { if (!it.handled) delete marks.handled[key]; else if (it.upTo > 0 && Number.isFinite(it.upTo)) marks.handled[key] = it.upTo; }
     if (it.later === null) delete marks.later[key];
     else if (it.later && typeof it.later.until === "number" && it.later.until < now + LATER_MAX_MS) marks.later[key] = { until: Math.round(it.later.until), about: String(it.later.about ?? "").slice(0, ABOUT_MAX), ...(it.later.done === true ? { done: true as const, ...(it.later.said > 0 && Number.isFinite(it.later.said) ? { said: it.later.said } : {}) } : {}) };
   }

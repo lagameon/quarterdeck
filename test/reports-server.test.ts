@@ -107,6 +107,8 @@ const PARTS = ["\nRESULT: The long one is done.\nNEEDS THE USER: 1. Merge it? 2.
 portTest.concurrent("a report of 12,000 characters: its end and a line about the cut arrive; the record has all of it, its files and its opening lines; pictures are served from it", async () => {
   const [c, t] = ids.a1; expect(LONG.length).toBeGreaterThan(11_900); parts(t, ...PARTS);
   expect(await until(() => heard(c).length)).toBe(true); const s = heard(c)[0];
+  // the listing says when the words it shows were said, of the report and of the coordinator: a mark "handled" goes by that
+  const when = (id: string) => Date.parse(JSON.parse(read(talk(id)).trim().split("\n").findLast((l) => l.includes('"assistant"') && l.includes("timestamp"))!).timestamp); expect((await thread("a1")).report.said).toBe(when(t)); expect((await project("a1")).coordinator.said).toBeGreaterThan(0);
   expect(s).toContain("[report from thread x (claude)] It has stopped. Its last message: (report #1, project a1)\n\nRESULT: The long one"); expect(s).toContain("LAST-LINE-MARK"); expect(s).toMatch(/\[… \d+ characters left out here\. To read all of it: .*scripts\/qd" --port \d+ -p a1 report x 1 …\]/);
   expect(s).toContain("Files it added or changed (2): bild ü.png, draft.md"); expect(await qd("a1", "report", "x")).toBe(LONG); expect(await qd("a1", "report", "x", "1")).toBe(LONG); expect(await qd("a1", "read", "x")).toContain("LAST-LINE-MARK");
   expect(await until(async () => (await thread("a1")).report?.delivery === "delivered", 6000)).toBe(true); const x = await thread("a1");

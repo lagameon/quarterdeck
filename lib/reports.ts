@@ -15,6 +15,7 @@ export type Report = {
   project: string; n: number; thread: string; agent: "claude" | "codex"; node: string; at: number;
   state: "idle" | "asking" | "gone";                                        // what the thread did that caused it
   text: string; msg: string;                                                // its last message, whole · that message's mark (msgMark)
+  said?: number;                                                             // idle: when that message was said, by its machine's clock
   needs?: string;                                                            // asking: the question
   branch?: string; head?: string; stat?: string;                            // the thread's branch, when it has one
   dir?: string; root?: string;                                              // its working copy · the project folder on its machine

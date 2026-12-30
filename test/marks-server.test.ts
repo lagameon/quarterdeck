@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canListen, portTest } from "./port";
 // @ts-ignore — a plain browser module
-import { listRows, listState, stillHandled } from "../public/home.js";
+import { listRows, listState, stampOf, stillHandled } from "../public/home.js";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-marks-server-")));
 const until = async (what: () => unknown, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(15)) if (await what()) return true; return false; };
@@ -65,18 +65,18 @@ else console.log("[]");
 afterAll(async () => { await Promise.all([stop(hub), stop(box)]); rmSync(T, { recursive: true, force: true }); });
 
 portTest("a mark set on the hub's page for another machine's session is kept by the hub, not by that machine, and outlives a restart", async () => {
-  const key = "box:bbbb0001"; await post(hub, "/api/marks", { items: [{ key, handled: true, pinned: true, later: { until: Date.now() + 3600_000, about: "Which?" } }] });
+  const key = "box:bbbb0001"; await post(hub, "/api/marks", { items: [{ key, handled: true, upTo: Date.now(), pinned: true, later: { until: Date.now() + 3600_000, about: "Which?" } }] });
   const kept = async () => { const { marks: m } = await get(hub, "/api/sessions"); return [m.handled[key] > 0, m.pinned[key] > 0, m.later[key]?.about, Object.keys(m.handled).length]; };
   expect(await kept()).toEqual([true, true, "Which?", 1]);                          // …and not on the hub's own session with the same id
   expect((await get(box, "/api/sessions")).marks).toMatchObject({ handled: {}, pinned: {} });
   await stop(hub); await boot(hub); expect(await kept()).toEqual([true, true, "Which?", 1]);
 }, 40_000);
 
-portTest("handled is as late as the session's own clock says, where that machine's clock is ahead", async () => {
+portTest("handled holds for what was seen, also where that machine's clock is ahead; an answer that came since stays to be looked at", async () => {
   const at = Date.now() + 300_000; state(box, "bbbb0001", { updatedAt: new Date(at).toISOString() });
   const listed = async () => (await get(hub, "/api/fleet")).nodes[0].data.jobs.find((j: any) => j.id === "bbbb0001"); expect(await until(async () => Date.parse((await listed()).updatedAt) === at)).toBe(true);
-  const m = await post(hub, "/api/marks", { items: [{ key: "box:bbbb0001", handled: true }] }); expect(stillHandled(await listed(), m.handled["box:bbbb0001"])).toBe(true);
-  expect((await post(hub, "/api/marks", { items: [{ key: ":bbbb0001", handled: true }] })).handled[":bbbb0001"]).toBeLessThan(Date.now() + 1000);      // the hub's own session of that id: its own clock
+  const seen = stampOf(await listed()), tap = async () => (await post(hub, "/api/marks", { items: [{ key: "box:bbbb0001", handled: true, upTo: seen }] })).handled["box:bbbb0001"]; expect(stillHandled(await listed(), await tap())).toBe(true);
+  state(box, "bbbb0001", { updatedAt: new Date(at + 500).toISOString() }); expect(await until(async () => Date.parse((await listed()).updatedAt) === at + 500)).toBe(true); expect(stillHandled(await listed(), await tap())).toBe(false);      // the tap comes after it, from a page that has not seen it
 }, 20_000);
 portTest("a handover, here and on the other machine: the old session is handled and names its successor; the user can take that back, and it stays taken back", async () => {
   expect([await shown("", "cccc0001"), await shown("box", "cccc0001")]).toEqual(["needs", "needs"]);

@@ -108,6 +108,8 @@ const BIND_TS = (process.env.QUARTERDECK_BIND_TS ?? (CONFIG.bindTailscale === fa
 const LANG: string = ["en", "zh"].includes(CONFIG.lang) ? CONFIG.lang : "en";
 const ZH: Record<string, string> = {
   "This has changed since it was shown — look again": "显示之后它又变了，请再看一下",
+  "it waits at a question for the user": "它正停在一个等你回答的问题上",
+  "its turn is over, but a sub-agent it started still runs and the session shows as waiting: it may have a question open for the user. Try again when the sub-agent has ended": "它这一轮结束了，但它派出的子代理还在运行，会话显示为在等待：可能有一个问题等你回答。等子代理结束后再标记完成",
   "not sent: it is waiting at a question — answer that first": "没有发出：它正停在一个问题上，请先回答那个问题",
   "not sent: this page is from another version of Quarterdeck — load it again (and update the other machine if that does not help)": "没有发出：这个页面和那台机器上的 Quarterdeck 版本不同。请重新加载页面（还不行就更新另一台机器）",
   "not sent: the cursor is in the text field there, a number would become part of the text": "没有发出：那边的光标在输入框里，按数字会变成打字",
@@ -1595,7 +1597,14 @@ function nodeStamp(key: string): number {
 const waitsFor = () => ({ marks, projects: [...pj.projects, ...FLEET.nodes.flatMap((n) => (nodeState.get(n.id)?.data?.projects || []).map((p: any) => ({ ...p, home: n.id, threads: (p.threads || []).map((t: any) => ({ ...t, node: t.node || n.id })) })))] });
 /** Marked finished now; by the clock of the thread's machine where that is ahead, so that what it said before counts as before. */
 const closeThread = (t: Thread) => { t.done = Math.max(Date.now(), nodeStamp(`${t.node}:${t.agent === "codex" ? `cx:${t.codexId}` : t.id}`)); };
-function setMarks(b: any) { markedAt = Date.now(); applyMarks(marks, Array.isArray(b?.items) ? b.items : [b], markedAt, nodeStamp); confWrite("marks.json", marks); return json(marks); }
+/** Marks a thread finished, or says why not: where the lists would go on showing it as waiting (they ask listState, and so does this), it is not finished. */
+function finishThread(t: Thread, snap: { jobs: any[] }): string {
+  const j = jobOfThread(t, snap), was = t.done; closeThread(t);
+  if (!j || listState(jobStateOf(j), j, waitsFor()) !== "blocked") return "";
+  if (was) t.done = was; else delete t.done;
+  return j.subagent && j.phase !== "waiting" ? tr("its turn is over, but a sub-agent it started still runs and the session shows as waiting: it may have a question open for the user. Try again when the sub-agent has ended") : tr("it waits at a question for the user");
+}
+function setMarks(b: any) { markedAt = Date.now(); applyMarks(marks, Array.isArray(b?.items) ? b.items : [b], markedAt); confWrite("marks.json", marks); return json(marks); }
 // "Later" ends when the session goes on, also while no page is open to see it. Not right after a mark was set: the listings used
 // here are up to a few seconds old and may still show the session at work before it began to ask.
 setInterval(() => {
@@ -1761,7 +1770,7 @@ function pjSave() {
 // of threads the project may have — 30 for each, at least 40 — unless config.json sets "projectTripsPerHour" for all projects.
 const tripsMax = (p: Project) => (CONFIG.projectTripsPerHour != null ? Number(CONFIG.projectTripsPerHour) || 40 : Math.max(40, 30 * (p.maxThreads || MAX_THREADS_DEFAULT)));
 const pjLimiter = new Map<string, Limiter>(), pjSteady = new Map<string, { sig: string; since: number; done?: boolean }>(), pjLandCache = new Map<string, { key: string; at: number; info: any }>();
-const pjCoord = new Map<string, { stamp: string; text: string; state: string }>();
+const pjCoord = new Map<string, { stamp: string; text: string; state: string; said?: number }>();
 let pjCodexLocal: any[] = [];
 // "projectThreadModel" in config.json: the model of the Claude threads a coordinator starts, reviewers included; absent = the account's default.
 const PJ_MODEL = String(CONFIG.projectThreadModel || "").trim();
@@ -1817,7 +1826,7 @@ function pjView() {
   return pj.projects.map((p) => {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
     return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, checkMinutes: p.checkMinutes ?? CHECK_MINUTES_DEFAULT, paused: p.paused || "", notes: memoryOf(p).list.length, notesRev: memoryOf(p).rev, ...tidyShown(memoryOf(p)), reportLimit: reportLimitOf(p), unwritten: p.threads.flatMap((t) => (pjUnwritten.has(`${p.id}/${t.name}`) ? [{ thread: t.name, why: pjUnwritten.get(`${p.id}/${t.name}`)! }] : [])), undelivered: ledger.list(p.id).filter((r) => r.delivery.state === "failed").length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
-      coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
+      coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "", said: pjCoord.get(p.id)?.said || 0 } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap); const mine = pjLandCache.get(`${p.id}/${t.name}`)?.info;
         // files this thread's unmerged work shares with another thread's unmerged work: merging both will need care
         const overlap = mine?.ahead > 0 && mine.files?.length ? p.threads.filter((o) => o !== t && !o.done).map((o) => { const li = pjLandCache.get(`${p.id}/${o.name}`)?.info; if (!li?.ahead || li.root !== mine.root || o.node !== t.node) return null;
@@ -1852,7 +1861,7 @@ async function pjTick() {
         const stamp = `${cj.updatedAt}|${cj.activityAt}`, had = pjCoord.get(p.id);
         if (cj.phase !== "working" && had?.stamp !== stamp) {
           const f = findSessionFile(cj.sessionId); const text = f ? lastText(f) : "";
-          pjCoord.set(p.id, { stamp, text, state: jobStateOf(cj) });
+          pjCoord.set(p.id, { stamp, text, state: jobStateOf(cj), said: cj.saidAt });
           if (had && text && text !== had.text && needsUser(text)) sendAll({ title: `⚑ ${p.name}`, body: (text.split(/NEEDS YOU:\**/)[1] || text).trim().slice(0, 180), url: `/#/job/${cj.id}`, tag: `pj:${p.id}` });
         }
       } else if (p.coordinator && Date.now() - p.coordinator.at > 90_000 && !p.paused) { p.paused = "the coordinator's session was closed"; dirty = true; }
@@ -1909,7 +1918,7 @@ const pjReport = (url: URL) => { const p = pj.projects.find((x) => x.id === url.
 /** A thread's latest report as the project listing carries it: what the user has to know without the coordinator repeating it. */
 function pjLatest(p: Project, t: Thread) {
   const r = ledger.latest(p.id, t.name, "idle"); if (!r) return null;
-  return { n: r.n, at: r.at, result: r.block?.result || "", needs: r.block?.needs || [], unverified: r.block?.unverified || [], delivery: r.delivery.state, ...(r.review ? { review: r.review } : {}) };
+  return { n: r.n, at: r.at, ...(r.said ? { said: r.said } : {}), result: r.block?.result || "", needs: r.block?.needs || [], unverified: r.block?.unverified || [], delivery: r.delivery.state, ...(r.review ? { review: r.review } : {}) };
 }
 /** What the user wrote to a thread from the page, kept for that thread's next report. `node`: the machine the message went to. */
 function userSaid(node: string, target: string, text: string) {
@@ -1943,7 +1952,7 @@ async function pjRecord(p: Project, t: Thread, st: "idle" | "asking" | "gone", m
     const use = { ...(j?.use ? { today: j.use.d, week: j.use.w } : {}), ...(j?.ctx?.used ? { context: j.ctx.used } : {}), ...(tokens ? { total: tokens } : {}) }; if (Object.keys(use).length) more.use = use;
   }
   const b = st === "idle" ? parseBlock(msg.text) : null, review = st === "idle" && /^review-/.test(t.name) ? parseReview(msg.text) : null;
-  let r: Report; try { r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(st !== "asking" ? { noted: (t.noted || []).filter((n) => memoryOf(p).list.some((e) => e.n === n)).length } : {}), ...(review ? { review } : {}) }); }
+  let r: Report; try { r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "idle" && j?.saidAt ? { said: j.saidAt } : {}), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(st !== "asking" ? { noted: (t.noted || []).filter((n) => memoryOf(p).list.some((e) => e.n === n)).length } : {}), ...(review ? { review } : {}) }); }
   catch (e: any) {
     const why = String(e?.message || e).slice(0, 200), key = `${p.id}/${t.name}`; if (!pjUnwritten.has(key)) sendAll({ title: `⚠ ${p.name}`, body: tr("The report of {name} could not be saved ({why}). It is tried again.", { name: t.name, why }), url: "/", tag: `pjwrite:${p.id}` });
     pjUnwritten.set(key, why); console.warn(`[project] ${p.name}: the report of ${t.name} could not be written down: ${why}`); return false;
@@ -2173,8 +2182,9 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     if (st === "offline") return away(t);
     if (st === "asking") return `${t.name} waits at a question for the user — not finished`;
     const land = pjLandCache.get(`${p.id}/${t.name}`)?.info;
-    closeThread(t); pjSave(); console.log(`[project] ${p.name}: ${t.name} marked finished`);
-    return `${t.name} is marked finished: it has left the user's lists and no longer counts towards the limit. Its session is kept; "send ${t.name} …" brings it back.${land?.ahead ? ` Note: its branch still has ${land.ahead} commit${land.ahead > 1 ? "s" : ""} the user has not merged — tell them, the Merge button stays on the project page.` : ""}`;
+    const why = finishThread(t, snap); if (why) return `${t.name} is NOT marked finished: ${why}.`;
+    pjSave(); console.log(`[project] ${p.name}: ${t.name} marked finished`);
+    return `${t.name} is marked finished: it has left the user's lists and no longer counts towards the limit. Its session is kept; "send ${t.name} …" brings it back.${jobOfThread(t, snap)?.subagent ? " A sub-agent it started still runs: while that has a question open, the user sees the session listed again." : ""}${land?.ahead ? ` Note: its branch still has ${land.ahead} commit${land.ahead > 1 ? "s" : ""} the user has not merged — tell them, the Merge button stays on the project page.` : ""}`;
   }
   if (cmd === "rename") {                                    // the session's name as the user sees it in every list; the thread's handle stays
     const who = rest[0] || "", title = rest.slice(1).join(" ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -2343,7 +2353,7 @@ async function pjDo(b: any) {
   }
   if (b.op === "done" || b.op === "reopen") {                 // the user's own button on the project page
     const t = p.threads.find((x) => x.name === String(b.thread || "")); if (!t) return json({ error: "no such thread" }, 404);
-    if (b.op === "done") closeThread(t); else delete t.done;
+    if (b.op === "done") { const why = finishThread(t, pjSnapshot()); if (why) return json({ error: `${t.name}: ${why}` }, 409); } else delete t.done;
     pjSave(); console.log(`[project] ${p.name}: ${t.name} ${b.op === "done" ? "marked finished" : "open again"} by the user`); return json({ ok: true });
   }
   return json({ error: "bad op" }, 400);

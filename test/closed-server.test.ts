@@ -36,11 +36,11 @@ beforeAll(async () => {
     mkdirSync(join(m.home, "proj"), { recursive: true }); put(join(T, m.id, "claude"), "#!/bin/sh\necho '[]'\n"); chmodSync(join(T, m.id, "claude"), 0o755);
     put(join(m.conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port: m.port, bindTailscale: false, claude: join(T, m.id, "claude"), tailscale: "/usr/bin/false", lang: "en", nodeId: m.id, nodeLabel: m.id, ...(m === hub ? { nodes: [{ id: "box", label: "Box", url: `http://127.0.0.1:${box.port}` }] } : {}) }));
   }
-  for (const [m, id, name] of [[hub, "aaaa0001", "near"], [box, "aaaa0001", "far"], [hub, "aaaa0002", "asks"], [hub, "aaaa0003", "plain"], [hub, "aaaa0004", "marked"], [hub, "aaaa0005", "old"]] as const) { put(talk(m, id), ""); told(m, id, "do it"); const at = Date.now() + (m === box ? AHEAD : 0); said(m, id, "Agree to go live?", at); state(m, id, name, {}, at); }
+  for (const [m, id, name] of [[hub, "aaaa0001", "near"], [box, "aaaa0001", "far"], [hub, "aaaa0002", "asks"], [hub, "aaaa0003", "plain"], [hub, "aaaa0004", "marked"], [hub, "aaaa0005", "old"], [hub, "aaaa0007", "helped"]] as const) { put(talk(m, id), ""); told(m, id, "do it"); const at = Date.now() + (m === box ? AHEAD : 0); said(m, id, "Agree to go live?", at); state(m, id, name, {}, at); }
   // a dialog that has been open for an hour: nothing was written since
   told(hub, "aaaa0005", "go on"); waits(hub, "aaaa0005", "old", Date.now() - 3590_000); utimesSync(talk(hub, "aaaa0005"), Date.now() / 1000 - 3600, Date.now() / 1000 - 3600);
   const t = (name: string, node: string, id: string, more: object = {}) => ({ name, agent: "claude", node, at: 1, id, state: "idle", ...more });
-  put(join(hub.conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") }], maxThreads: 9, mode: "auto", coordinator: null, notes: [], created: 1, threads: [t("near", "", "aaaa0001"), t("far", "box", "aaaa0001"), t("asks", "", "aaaa0002"), t("old", "", "aaaa0005"),
+  put(join(hub.conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") }], maxThreads: 9, mode: "auto", coordinator: null, notes: [], created: 1, threads: [t("near", "", "aaaa0001"), t("far", "box", "aaaa0001"), t("asks", "", "aaaa0002"), t("old", "", "aaaa0005"), t("helped", "", "aaaa0007"),
     { name: "cx-done", agent: "codex", node: "", at: 1, tmux: "cx-ab11", state: "idle", done: Date.now() + 3600_000 }, { name: "cx-open", agent: "codex", node: "", at: 1, tmux: "cx-ab12", state: "idle" }] }] }));
   await Promise.all([hub, box].map(async (m) => {
     const out = Bun.file(join(T, m.id, "log")); m.proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { PATH: process.env.PATH || "", HOME: m.home, TMUX_TMPDIR: T, QUARTERDECK_PORT: String(m.port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: m.conf, QUARTERDECK_DATA_DIR: m.conf }, stdout: out, stderr: out });
@@ -66,6 +66,12 @@ portTest.concurrent("a dialog on a finished thread's screen does: it is open aga
 portTest.concurrent("a dialog that has been open for an hour is still one: the thread asks, and cannot be marked finished", async () => {
   expect((await listed(hub, "aaaa0005")).phase).toBe("waiting"); expect((await thread("old")).state).toBe("asking"); expect(await qd("done", "old")).toContain("waits at a question");
 }, 20_000);
+portTest.concurrent("done says what is true: refused while a sub-agent still runs and the session waits, by the coordinator and by the button; possible once that has ended", async () => {
+  const runs = { inFlight: { tasks: 1, queued: 0, kinds: ["local_agent"] } }, button = () => post("/api/project", { op: "done", id: "abc123", thread: "helped" });
+  state(hub, "aaaa0007", "helped", { state: "blocked", tempo: "blocked", needs: "May I?", ...runs }); await Bun.sleep(1300); const no = await qd("done", "helped"); expect(no).toContain("NOT marked finished"); expect(no).toContain("sub-agent"); expect((await button()).error).toContain("sub-agent"); expect((await thread("helped")).done).toBe(0); expect(await shown(hub, "aaaa0007")).toBe("blocked");
+  state(hub, "aaaa0007", "helped", { state: "working", ...runs }); await Bun.sleep(1300); const yes = await qd("done", "helped"); expect(yes).toContain("is marked finished"); expect(yes).toContain("sub-agent"); await qd("reopen", "helped");
+  waits(hub, "aaaa0007", "helped"); await Bun.sleep(1300); expect(await qd("done", "helped")).toContain("has left the user's lists"); expect(await shown(hub, "aaaa0007")).toBe("done");
+}, 30_000);
 portTest.concurrent("what still runs after the turn: a sub-agent may put a dialog on the screen, a command cannot", async () => {
   const runs = async (kinds: unknown) => { state(hub, "aaaa0006", "busy", { state: "working", inFlight: { tasks: 1, queued: 0, kinds } }); await Bun.sleep(1300); const j = await listed(hub, "aaaa0006"); return [j.bg, !!j.subagent]; };
   expect([await runs(["local_bash"]), await runs(["local_bash", "local_agent"]), await runs(undefined)]).toEqual([[1, false], [1, true], [1, true]]);

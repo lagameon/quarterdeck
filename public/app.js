@@ -7,7 +7,7 @@ import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
-import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, dealtWith, saidLast, waitsInWords, markKeyOf, successorOf, threadTone } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, seenStamp, stampOf, stillHandled, listState, dealtWith, wordsSeen, waitsInWords, markKeyOf, successorOf, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -930,14 +930,14 @@ const anyCard = (x, opt) => (x.kind === "codex" ? codexCard(x, opt) : jobCard(x,
 // ✓ on a finished session: handled, out of the pile to look at. ↩ in the handled list brings it back.
 function markBtn(x, st, opt = {}) {
   // What asks in words can be handled: those words (`data-said`), until it says something new. A dialog cannot: it stays open until it is answered.
-  // (One that was continued elsewhere can be handled although its old question stands.)
-  const s = speaker(x), asks = st === "blocked" || (x.kind !== "codex" && (data.projects || []).some((r) => r.coordinator?.id === x.id && (r.home || "") === (x.node || "") && needsYou(coordOf(r)?.last))), said = asks && waitsInWords(s) ? saidLast(s) : 0;
-  if (st === "working" || (st === "blocked" && !said && !data.marks?.replaced?.[markKey(x)])) return "";
+  const s = speaker(x), asks = st === "blocked" || (x.kind !== "codex" && (data.projects || []).some((r) => r.coordinator?.id === x.id && (r.home || "") === (x.node || "") && needsYou(coordOf(r)?.last))), said = !asks ? 0 : st === "blocked" ? wordsSeen(s) : waitsInWords(s) ? coordOf((data.projects || []).find((r) => r.coordinator?.id === x.id && (r.home || "") === (x.node || ""))).said || 0 : 0;
+  if (st === "working" || (st === "blocked" && !said)) return "";
   return opt.handled ? `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="0" title="${t("Back to the sessions to look at")}" aria-label="${t("Back to the sessions to look at")}">↩</button>`
-    : `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="1"${said ? ` data-said="${said}"` : ""} title="${t(said ? "Handled — it comes back when it says something new" : "Handled — take it out of this list")}" aria-label="${t("Handled")}">✓</button>`;
+    : `<button class="x mk" data-mark="${esc(markKey(x))}" data-h="1" data-upto="${seenStamp(x)}"${said ? ` data-said="${said}"` : ""} title="${t(said ? "Handled — it comes back when it says something new" : "Handled — take it out of this list")}" aria-label="${t("Handled")}">✓</button>`;
 }
-/** What a tap on ✓ or ↩ stores. ✓ on a question in words: that question; ↩ takes back either kind. */
-const markOf = ({ mark: key, h, said }) => (h !== "1" ? { key, handled: false, ...(data.marks?.later?.[key]?.done ? { later: null } : {}) } : said ? { key, handled: true, later: { until: Date.now() + YEAR, about: `${said}|`, done: true, said: +said } } : { key, handled: true });
+/** What a tap on ✓ or ↩ stores. A mark says what was SEEN, as it was drawn with the button: these words (`said`), or the session as far as it was then (`upto`).
+ *  What has come since, and the page does not show yet, stays to be looked at. ↩ takes back either kind. */
+const markOf = ({ mark: key, h, said, upto }) => (h !== "1" ? { key, handled: false, ...(data.marks?.later?.[key]?.done ? { later: null } : {}) } : said ? { key, later: { until: Date.now() + YEAR, about: `${said}|`, done: true, said: +said } } : { key, handled: true, upTo: +upto });
 const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}"><div class="l1"><span class="name">${esc(t.title)}</span><span class="age">${ago(t.mtime)}</span></div><div class="l2">${esc(t.lastPrompt)}</div><div class="l2 lm">${hostChip(t.node)}${esc(short(t.cwd))}</div></a>`;
 // A tmux session whose agent reported through its hook (scripts/qd-notify): "needs you" / "finished".
 // An agent's hook said so, or a Codex terminal shows a question — unless that is dealt with (listState).
@@ -1209,7 +1209,7 @@ function renderDash() {
   $("#dash").scrollTop = y;
   if ($("#shellBtn")) $("#shellBtn").onclick = () => (location.hash = "#/shell");
   wireCards($("#dash"));
-  if ($("#handleAll")) $("#handleAll").onclick = () => { const xs = [...rest, ...cx.filter((c) => cxState(c) === "done")].filter((x) => !isHandled(x)); if (confirm(t("Mark {n} finished sessions as handled?", { n: xs.length }))) setMark(xs.map((x) => ({ key: markKey(x), handled: true }))); };
+  if ($("#handleAll")) $("#handleAll").onclick = () => { const xs = [...rest, ...cx.filter((c) => cxState(c) === "done")].filter((x) => !isHandled(x)); if (confirm(t("Mark {n} finished sessions as handled?", { n: xs.length }))) setMark(xs.map((x) => ({ key: markKey(x), handled: true, upTo: seenStamp(x) }))); };
   const rec = pj ? pjRec(pj) : null, pjOp = (op, extra) => projectOp(rec, op, extra);
   if ($("#pjCreate")) $("#pjCreate").onclick = () => makeProject(pj);
   if ($("#pjEdit")) $("#pjEdit").onclick = () => openPjDlg(pj, rec);
@@ -1273,10 +1273,10 @@ function wireCards(root) {
 const hn = { sel: null, more: false, menus: new Map(), drafts: new Map(), last: new Map(), sent: new Map(), held: new Map(), going: new Map(), doubt: new Set(), open: new Set(), later: false, shown: null, undo: null, undoTimer: 0, asking: false };
 const byPj = () => store.get("listBy") === "project";
 const snoozeOf = (s) => (s ? data.marks?.later?.[markKey(s)] : null);
-function aside(key, about, s, asks, question) {
+function aside(key, about, s, asks, wait) {
   if (hn.held.has(key) || hn.sent.get(key) > Date.now() - 20_000) return "sent";       // just answered: gone at once, back if it still waits
-  const z = about === null ? null : snoozeOf(s); if (z && z.until > Date.now() && z.about === String(about).slice(0, 300)) return z.done ? "handled" : "later";   // a new question comes back at once
-  if (question && waitsInWords(speaker(s)) && dealtWith(speaker(s), z)) return "handled";      // …these words, handled on the session's card
+  const z = about === null ? null : snoozeOf(s); if (z && z.until > Date.now() && z.about === String(about).slice(0, 300) && !(z.done && wait === "dialog")) return z.done ? "handled" : "later";   // a new question comes back at once
+  if (wait === "words" && dealtWith(speaker(s), z)) return "handled";      // …these words, handled on the session's card
   return !asks && s && isHandled(s) ? "handled" : "";      // "handled" at some time says nothing about a question: it may have come a moment before
 }
 const listNow = (out = aside) => listRows(data, { jobs: listedJobs(), jobState: (j) => jobState(j, true), cxState: (c) => cxState(c, true), cxTmux, cxLinked, tmuxNeeds: (s) => tmuxNeeds(s, true), needsText, outText, aside: out });
@@ -1286,7 +1286,7 @@ const pressable = (r) => (r.who === "session" || r.who === "coordinator" || (r.w
 const markable = (r) => (r.job ? r.job : r.cx);
 const inWords = (r) => (r.who === "coordinator" && !r.menuOnly) || !!r.asks?.length;      // asked in a message or a report, not by a menu on the screen
 const YEAR = 365 * 86400_000;
-const canHandle = (r) => r.kind !== "work" && r.kind !== "paused" && !!markable(r) && !(r.who === "coordinator" && r.kind === "rest");
+const canHandle = (r) => r.kind !== "work" && r.kind !== "paused" && !!markable(r) && r.wait !== "dialog" && !(r.who === "coordinator" && r.kind === "rest");      // a dialog stays until it is answered
 const canLater = (r) => hot(r) && !!markable(r) && r.about !== null;
 const hot = (r) => ["ask", "paused", "problems", "merge"].includes(r.kind);
 const lookOf = (r) => ({ ask: "needs", paused: "needs", problems: "bad", merge: r.x?.refused ? "bad" : "review", work: "working", rest: "quiet" })[r.kind];
@@ -1300,7 +1300,7 @@ function rowHtml(r, o = {}) {
     (k && open ? r.kids.map((x) => rowHtml(x, { ...o, kid: true })).join("") : "");
 }
 function renderList() {
-  const g = listNow(), n = counts(g), q = $("#sideFilter").value.trim().toLowerCase(), here = isDashView(route().view) ? "" : location.hash;
+  const g = listNow(); hn.rows = new Map(flat(g).map((r) => [r.key, r])); const n = counts(g), q = $("#sideFilter").value.trim().toLowerCase(), here = isDashView(route().view) ? "" : location.hash;
   if (!here) settle(g);
   // Seen at work or at rest: what it was put off for is over, and asking the same again is a new question.
   const over = flat(g).filter((r) => !hot(r) && !r.aside && snoozeOf(markable(r)) && !dealtWith(speaker(markable(r)), snoozeOf(markable(r)))).map((r) => markKey(markable(r)));
@@ -1369,16 +1369,16 @@ function flushHeld(leaving = false) { if (hn.held.size) hideUndo(); for (const f
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushHeld(true); });
 addEventListener("pagehide", () => flushHeld(true)); addEventListener("hashchange", () => flushHeld());
 // "Handled" is for what the row shows. A question or a piece of work: this one and no other (a mark with `about`), so that one
-// which came a moment before the key was pressed is not swept along. A session at rest: only if it has not gone on since.
+// which came a moment before the key was pressed is not swept along. A session at rest: as far as it was when the row was drawn.
 function handle(r) {
-  flushHeld(); const s = markable(r); if (!s || !canHandle(r)) return; const key = markKey(s); let off = false; data.marks ||= {};
+  flushHeld(); const s = markable(r); if (r.wait === "dialog") toast(t("This question stays until it is answered")); if (!s || !canHandle(r)) return; const key = markKey(s); let off = false; data.marks ||= {};
   if (hot(r)) {
-    const w = r.kind === "ask" && waitsInWords(speaker(s)) ? saidLast(speaker(s)) : 0, mark = { until: Date.now() + YEAR, about: String(r.about ?? "").slice(0, 300), done: true, ...(w ? { said: w } : {}) }; data.marks.later = { ...data.marks.later, [key]: mark }; setMark([{ key, later: mark }]);
+    const mark = { until: Date.now() + YEAR, about: String(r.about ?? "").slice(0, 300), done: true, ...(r.said ? { said: r.said } : {}) }; data.marks.later = { ...data.marks.later, [key]: mark }; setMark([{ key, later: mark }]);
     showUndo(t("Handled"), async () => { await setMark([{ key, later: null }]); select(r.key); }); return goNext(r.key);
   }
-  data.marks.handled = { ...data.marks.handled, [key]: Date.now() + 5000 };
+  data.marks.handled = { ...data.marks.handled, [key]: seenStamp(s) };
   showUndo(t("Handled"), async () => { off = true; await setMark([{ key, handled: false }]); select(r.key); }); goNext(r.key);
-  freshRow(r).then((now) => { if (off) return; if (now && now.id === r.id && now.kind === r.kind && activity(markable(now)) === activity(s)) return setMark([{ key, handled: true }]); delete data.marks.handled?.[key]; hideUndo(); bringBack(r, t("It has gone on since — not marked")); }).catch((e) => { toast(e.message); poll(); });
+  freshRow(r).then((now) => { if (off) return; if (now && now.id === r.id && now.kind === r.kind && seenStamp(s) === stampOf(s) && activity(markable(now)) === activity(s)) return setMark([{ key, handled: true, upTo: seenStamp(s) }]); delete data.marks.handled?.[key]; hideUndo(); bringBack(r, t("It has gone on since — not marked")); }).catch((e) => { toast(e.message); poll(); });
 }
 const later = (r, until) => { if (!canLater(r)) return; flushHeld(); const key = markKey(markable(r)), about = String(r.about || "").slice(0, 300); (data.marks ||= {}).later = { ...data.marks.later, [key]: { until, about } }; setMark([{ key, later: { until, about } }]); showUndo(t("Back at {t}", { t: clock(until) }), async () => { await setMark([{ key, later: null }]); select(r.key); }); goNext(r.key); };
 // Before an answer goes out, the question it was given to is compared with what is asked now — all of it. `was` is what was
@@ -1527,7 +1527,7 @@ $("#sideList").addEventListener("click", (e) => {
 });
 { // one way = handled, the other = later (an hour); the sheet has both as buttons
   let s = null; const list = $("#sideList"), done = () => { if (s) { s.el.style.transform = ""; s.el.classList.remove("swh", "swl"); } s = null; };
-  list.addEventListener("touchstart", (e) => { const el = e.target.closest(".lr[data-k]"); s = newHome() && el && !sideOn() && e.touches.length === 1 ? { el, r: rowOf(el.dataset.k), x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0 } : null; }, { passive: true });
+  list.addEventListener("touchstart", (e) => { const el = e.target.closest(".lr[data-k]"); s = newHome() && el && !sideOn() && e.touches.length === 1 ? { el, r: hn.rows?.get(el.dataset.k), x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0 } : null; }, { passive: true });
   list.addEventListener("touchmove", (e) => { if (!s?.r) return; const dx = e.touches[0].clientX - s.x, dy = e.touches[0].clientY - s.y; if (!s.on) { if (Math.abs(dy) > 10) return void (s = null); if (Math.abs(dx) < 12) return; s.on = true; }
     const ok = dx > 0 ? canHandle(s.r) : canLater(s.r); s.dx = ok ? dx : dx / 5; s.ok = ok; e.preventDefault(); s.el.style.transform = `translateX(${s.dx}px)`; s.el.classList.toggle("swh", dx > 0 && ok); s.el.classList.toggle("swl", dx < 0 && ok); }, { passive: false });
   list.addEventListener("touchend", () => { const x = s; done(); if (!x?.on) return; x.el._swiped = true; setTimeout(() => (x.el._swiped = false), 400); if (!x.ok || Math.abs(x.dx) < 80) return; x.dx > 0 ? handle(x.r) : later(x.r, Date.now() + 3600_000); hn.sel = ""; renderPane(); });
