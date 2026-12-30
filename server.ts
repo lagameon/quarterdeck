@@ -14,6 +14,7 @@ import { pendingQuestion, lastMessageAt, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { applyMarks, dropLater, replaceMark, takeReplaced, type Marks } from "./lib/marks";
 import { askedElse, type Last, type Shown } from "./lib/asked";
+import { isSig } from "./public/home.js";
 import { activity } from "./public/home.js";
 import { addHours, dayHours, hasHours } from "./lib/hours";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
@@ -109,6 +110,7 @@ const LANG: string = ["en", "zh"].includes(CONFIG.lang) ? CONFIG.lang : "en";
 const ZH: Record<string, string> = {
   "This has changed since it was shown — look again": "显示之后它又变了，请再看一下",
   "not sent: it is waiting at a question — answer that first": "没有发出：它正停在一个问题上，请先回答那个问题",
+  "not sent: this page is from another version of Quarterdeck — load it again (and update the other machine if that does not help)": "没有发出：这个页面和那台机器上的 Quarterdeck 版本不同。请重新加载页面（还不行就更新另一台机器）",
   "not sent: it began to ask something just then. The text may still be in the session's input box — look there first": "没有发出：它刚好开始问问题。文字可能还留在那个会话的输入框里，请先去看一下",
   "{branch} has changed since it was shown (now {now}). Nothing was merged: look at it again.": "{branch} 在显示之后又变了（现在是 {now}）。没有合并，请再看一下。",
   "This thread was continued in a new session since it was shown. Nothing was merged: look at it again.": "这条对话串在显示之后已经由新会话接续。没有合并，请再看一下。",
@@ -1103,6 +1105,8 @@ function opensOverview(key: string, p: Pty, data: string): boolean {
 // in between. A menu can be missing for a moment while the program repaints: then once more.
 async function elseAsked(key: string, p: Pty, shown: Shown | undefined) {
   if (!shown || typeof shown !== "object") return null;
+  // Signed in another way than here (a page left open over an update, a hub that is not updated yet): it cannot be told whether it is the same question.
+  if (shown.menu && !isSig(shown.menu)) { console.log(`[act] ${key}: not sent, the page is of another version`); return json({ error: tr("not sent: this page is from another version of Quarterdeck — load it again (and update the other machine if that does not help)") }, 409); }
   for (let i = 0; i < 4 && shown.menu && !parseMenu(p.lines()); i++) await Bun.sleep(150);
   const job = key.startsWith("job:") ? listJobs().find((j) => j.id === key.slice(4)) : undefined, f = job?.sessionId ? findSessionFile(job.sessionId) : null;
   const act = f ? statSync(f).mtimeMs : job ? activity(job) : 0, why = askedElse(shown, { menu: parseMenu(p.lines()), act, tail: () => (f ? readTail(f, 400_000) : ""), last: p.last });

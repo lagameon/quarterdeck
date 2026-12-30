@@ -10,19 +10,22 @@ const at = (x) => (typeof x === "number" ? x : Date.parse(x) || 0);
 // asked again about something else, and a Codex terminal has none. (No such time: the record's own.) null = nothing to go by.
 export const activity = (s) => at(s?.activityAt ?? s?.mtime ?? s?.updatedAt);
 const placed = (s, text) => { const when = at(s?.saidAt) || activity(s); return when ? `${when}|${text || ""}` : null; };
-// Claude Code writes a waiting question as "answer: Which one? (A · B)": the question is what matters here.
+// Claude Code writes a waiting question as "answer: Which one? (A · B)": the question is what matters here. (Never over a menu's
+// buttons: there stands the menu's own title, whole — "Cancel Deploy?" also ends like "Deploy?".)
 const question = (s) => String(s || "").replace(/^\s*answer:\s*/i, "");
-/** What a menu asks. Its title on the screen can carry the step's header in front ("Ask · Colour Pick a colour?"): where the
- *  session's record has the question itself, that is taken. */
-export function menuQuestion(title, text) { const q = plain(question(text)).replace(/\s*\([^()]*\)$/, ""), m = plain(title); return !m ? q : q && m.endsWith(q) ? q : m; }
 // A thread's title is its session's name; one that was named after the project does not say the project twice.
 const threadTitle = (p, x) => { const s = String(x.title || ""), rest = s.toLowerCase().startsWith(p.name.toLowerCase()) ? s.slice(p.name.length).replace(/^[\s·:›–—-]+/, "") : s; return rest || x.name; };
 const RANK = { ask: 0, paused: 1, problems: 0, merge: 1 };
 
-/** Everything a menu shows that makes it this menu: its title and every option in order. Not: where the cursor
- *  is, what is ticked, which steps are done, or what has been typed into its text field.
- *  (`input`: the number of its text field, where the caller knows better than the menu itself.) */
-export const menuSig = (m, input = m?.input) => (m ? JSON.stringify([m.title, !!m.multiSelect, (m.options || []).map((o) => [o.n, o.n === input ? null : [o.label, o.desc || ""]])]) : "");
+/** Everything a menu shows that makes it this menu, row by row as it stands on the screen (`asked`, and `text` of every option in order;
+ *  see parseMenu). Not: where the cursor is, what is ticked, which steps are done, or what has been typed into its text field.
+ *  (`input`: the number of its text field, where the caller knows better than the menu itself.)
+ *  Page and server both sign with this. The 2 in front is the way of signing: whoever signs in another way (an older Quarterdeck, a page
+ *  left open over an update) is never taken to mean the same. Change what is compared → raise it. */
+export const menuSig = (m, input = m?.input) => (!m ? "" : JSON.stringify([signed(m) ? 2 : "unsigned", signed(m) ? m.asked : m.title, !!m.multiSelect, (m.options || []).map((o) => [o.n, o.n === input ? null : signed(m) ? o.text : [o.label, o.desc || ""]])]));
+/** Has the machine that read this menu said all that an answer to it is compared by? An older one (before protocol 4) does not: no answer from here. */
+export const signed = (m) => !!m?.asked && (m.options || []).every((o) => typeof o.text === "string");
+export const isSig = (s) => typeof s === "string" && s.startsWith("[2,");
 /** A thread's latest report as the listing carries it, or null. The one place that knows the names of those fields:
  *  { n, at, result, needs: [what the user must decide], unverified: [what was not checked], review?: { of: the reviewed thread, verdict: "OK"|"PROBLEMS", first: finding } } */
 export function reportOf(x) {

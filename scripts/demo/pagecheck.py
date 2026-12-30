@@ -21,7 +21,7 @@ def ok(name, cond):
 
 def sig(m, inp):
     """menuSig of public/home.js"""
-    return json.dumps([m["title"], bool(m.get("multiSelect")), [[o["n"], None if o["n"] == inp else [o["label"], o.get("desc") or ""]] for o in m["options"]]], separators=(",", ":"), ensure_ascii=False) if m else ""
+    m = F.signed(m); return json.dumps([2, m["asked"], bool(m.get("multiSelect")), [[o["n"], None if o["n"] == inp else o["text"]] for o in m["options"]]], separators=(",", ":"), ensure_ascii=False) if m else ""
 server_marks = lambda: {"pinned": {}, "handled": {}, "later": {}}
 def open_page(b, w, h, marks=None, lang="en"):
     """A page with a small stand-in for the server: marks are kept (share `marks` between two pages = two devices)."""
@@ -498,7 +498,7 @@ def voice_kit(b):
     def msg(text, k="assistant", **kw): seq[0] += 1; return F.ev(k, seq[0], 0, text=text, **kw)
     said = lambda pg: " ".join(pg.evaluate("SP.said")); clear = lambda pg: pg.evaluate("SP.said.length = 0"); end = lambda pg: (pg.evaluate("SP.end()"), pause(pg, 80))
     quiet = lambda pg: (pg.evaluate("SP.end(); SP.end(); SP.end()"), pause(pg, 60), clear(pg)); talking = lambda pg: pg.evaluate("speechSynthesis.speaking"); bar = lambda pg: pg.inner_text("#voiceBar") if pg.is_visible("#voiceBar") else ""
-    menu = lambda pg, m: (pg.st["prompts"].__setitem__("job:1a9047c3", m), pg.st["tail"].send(json.dumps({"t": "menu", "menu": m})), pause(pg, 150))
+    menu = lambda pg, m: (pg.st["prompts"].__setitem__("job:1a9047c3", m), pg.st["tail"].send(json.dumps({"t": "menu", "menu": F.signed(m)})), pause(pg, 150))
     return SimpleNamespace(**locals())
 def voice(b):
     """What is read and what is not, and what stops it."""
@@ -696,10 +696,10 @@ def stale(b):
     def at(lang="en", menu=ONE, w=1180, h=820):
         pg = open_page(b, w, h, lang=lang); pg.st["prompts"][T] = menu; pg.tails, pg.deaf = [], False
         def tail(ws):
-            i = len(pg.tails); pg.tails.append(ws); ws.send(json.dumps({"t": "events", "evs": F.CHAT, "initial": True, "truncated": False})); ws.send(json.dumps({"t": "menu", "menu": pg.st["prompts"].get(T)}))
+            i = len(pg.tails); pg.tails.append(ws); ws.send(json.dumps({"t": "events", "evs": F.CHAT, "initial": True, "truncated": False})); ws.send(json.dumps({"t": "menu", "menu": pg.st.get("read", F.signed)(pg.st["prompts"].get(T))}))
             ws.on_message(lambda m: None if pg.deaf and i == 0 else ws.send('{"t": "alive"}'))      # deaf: the first connection leads nowhere, and the browser does not know
         pg.route_web_socket("**/ws/tail**", tail); pg.evaluate("l => localStorage.setItem('lang', l)", lang); pg.goto(S.BASE + W); pause(pg, 200); pg.tails.clear(); pg.reload(); return pg
-    card, title = lambda pg: pg.is_visible("#promptCard"), lambda pg: pg.inner_text("#promptCard .pc-title"); frame = lambda pg, m: pg.tails[-1].send(json.dumps({"t": "menu", "menu": m})); press = lambda pg, n: pg.locator(f'#promptCard button.pc-opt[data-n="{n}"]').click()
+    card, title = lambda pg: pg.is_visible("#promptCard"), lambda pg: pg.inner_text("#promptCard .pc-title"); frame = lambda pg, m: pg.tails[-1].send(json.dumps({"t": "menu", "menu": F.signed(m)})); press = lambda pg, n: pg.locator(f'#promptCard button.pc-opt[data-n="{n}"]').click()
     left = lambda s: {**ONE, "auto": {"what": "block", "left": s}}; toast = lambda pg: pg.inner_text("#toasts")
     A, B, C, D, E, G, H, Z, L = at(menu=left("1:45")), at(), at(), at(), at(), at(), at(), at("zh", left("1:45")), open_page(b, 1180, 820); pause(L, 2200)
     ok("(the cards are there, one stream each)", all(card(x) and len(x.tails) == 1 for x in (A, B, C, D, E, G, H, Z)))
@@ -739,12 +739,36 @@ def stale(b):
         pg.route("**/api/prompt", h)
     def let_go(pg, how):
         held, pg.held = pg.held, None
-        for r, m in held: r.abort() if how == "fail" else r.fulfill(status=200, content_type="application/json", body=json.dumps({"menu": m}))
+        for r, m in held: r.abort() if how == "fail" else r.fulfill(status=200, content_type="application/json", body=json.dumps({"menu": F.signed(m)}))
         return len(held)
     for pg in (M, N): hold(pg); pg.st["prompts"][T] = OTHER; press(pg, 1); pause(pg, 300)
     M.st["prompts"][T] = THIRD; frame(M, THIRD); pause(M, 200); n = let_go(M, "late"); pause(M, 400); ok("a late answer to a refresh does not put an older question back", n > 0 and card(M) and title(M) == "Third question?")
     N.evaluate("location.hash = '#/job/7be2190d'"); pause(N, 700); there = card(N); n = let_go(N, "fail"); pause(N, 300); ok("…nor does one that fails take away another conversation's card", n > 0 and there and card(N))
-    return [A, B, C, D, E, G, H, Z, L, R, Q, M, N]
+    # the same, in the conversation of the newer question: a refresh that fails late leaves it alone, whether it came during the refresh or just before it
+    V, Y = at(), at(); hold(V); V.st["prompts"][T] = OTHER; press(V, 1); pause(V, 300); V.st["prompts"][T] = THIRD; frame(V, THIRD); pause(V, 200); n = let_go(V, "fail"); pause(V, 400)
+    ok("a refresh that fails late does not hide a newer question of the same session", n > 0 and card(V) and title(V) == "Third question?"); press(V, 1); pause(V, 300); ok("…which can be answered", len(sent(V, "/api/keys")) == 1)
+    slow = []; Y.route("**/api/keys", lambda r: slow.append(r)); hold(Y); press(Y, 1); pause(Y, 200); Y.st["prompts"][T] = THIRD; frame(Y, THIRD); pause(Y, 200); slow[0].fulfill(status=409, content_type="application/json", body='{"error": "the question has changed", "changed": true}'); pause(Y, 300); n = let_go(Y, "fail"); pause(Y, 300)
+    ok("…nor one that came while the answer was being refused", n > 0 and card(Y) and title(Y) == "Third question?")
+    U = at(); hold(U); U.st["prompts"][T] = OTHER; press(U, 1); pause(U, 300); let_go(U, "fail"); pause(U, 300); ok("(the refused question itself is not left standing)", not card(U)); pause(U, 3300); ok("…and what is asked now comes with the next look", card(U) and title(U) == "Deploy it now?")
+    # a menu's own question, whole, over its buttons: a report that asks "Deploy?" and a menu that asks "Cancel Deploy?" (a reviewer's case)
+    long = "Bash command\n│ cat > a.txt <<EOF\n" + "│ hello *\n" * 20 + "│ EOF\nDo you want to proceed?"; YN = [{"n": 1, "label": "Yes", "desc": "", "selected": True, "checked": None}, {"n": 2, "label": "No", "desc": "", "selected": False, "checked": None}]
+    P = open_page(b, 1180, 820); PH = open_page(b, 390, 844)
+    for pg in (P, PH): next(j for j in pg.st["api"]["/api/sessions"]["jobs"] if j["id"] == "a41c07e2")["needs"] = "answer: Deploy?"; pg.st["prompts"][T] = {**ONE, "title": "Ask · Release\nCancel Deploy?", "input": None, "options": YN}
+    pause(P, 2200); row(P, PAY).click(); pause(P, 700); ok("over the buttons stands the menu's own question, not a report's that ends alike", dq(P) == "Ask · Release\nCancel Deploy?" and buttons(P) == 2)
+    for pg in (P, PH): pg.st["prompts"][T] = {**ONE, "title": long, "input": None, "options": YN}
+    pause(P, 4500); ok("…a long one to its first line, as on the screen", dq(P) == long and P.evaluate("(e => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY)(document.querySelector('#paneTop .dq'))") == "auto" and (lambda x, e: x["y"] + x["height"] <= e["y"] + e["height"])(P.locator("#paneTop .dopts button").last.bounding_box(), P.locator("#paneTop").bounding_box())); os.environ.get("QD_SHOTS") and P.screenshot(path=os.environ["QD_SHOTS"] + "/long-question-list.png")
+    PH.goto(S.BASE + W); PH.reload(); pause(PH, 900); ok("…and in the conversation on a phone", title(PH) == long and PH.evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#promptCard .pc-opts').lastElementChild.getBoundingClientRect().bottom <= document.querySelector('#promptCard').getBoundingClientRect().bottom")); os.environ.get("QD_SHOTS") and PH.screenshot(path=os.environ["QD_SHOTS"] + "/long-question-phone.png")
+    # the text field: known for this very question, not for the next one with the same title; what is being typed stays when the window's width wraps the question elsewhere
+    I = at(); fld = F.MENU["input"]; I.fill("#promptCard .pc-text", "half an ans"); wrapped = {**ONE, "title": ONE["title"].replace(" ", "\n", 1)}; I.st["prompts"][T] = wrapped; frame(I, wrapped); pause(I, 200); ok("a half-typed answer stays when its question is wrapped elsewhere", I.input_value("#promptCard .pc-text") == "half an ans" and "\n" in title(I))
+    typed = copy.deepcopy(wrapped); typed["input"] = None; typed["options"][fld - 1]["label"] = "typed there"; I.st["prompts"][T] = typed; frame(I, typed); pause(I, 200); ok("text in the field, the cursor elsewhere: still the field", I.locator("#promptCard .pc-text").count() == 1)
+    nxt = copy.deepcopy(typed); nxt["options"][0]["label"] = "Something else entirely"; nxt["options"][fld - 1]["label"] = "Delete them all"; I.st["prompts"][T] = nxt; frame(I, nxt); pause(I, 200)
+    ok("another question with the same title: its option there is an option", I.locator("#promptCard .pc-text").count() == 0 and "Delete them all" in I.locator(f'#promptCard button.pc-opt[data-n="{fld}"]').inner_text())
+    # a machine that is not updated yet sends a menu without what an answer is compared by
+    O, OH = open_page(b, 1180, 820), open_page(b, 1180, 820)
+    for pg in (O, OH): pg.st["read"] = lambda m: m
+    pause(OH, 2200); row(OH, PAY).click(); pause(OH, 700); ok("a machine with an older version: no buttons in the list", buttons(OH) == 0 and "answered in the conversation" in OH.inner_text("#paneTop"))
+    O.st["prompts"][T] = ONE; O.goto(S.BASE + W); O.reload(); pause(O, 2600); press(O, 1); pause(O, 300); ok("…and an answer there is not sent, with the reason", card(O) and "older Quarterdeck" in toast(O) and not sent(O, "/api/keys") and not O.refused)
+    return [A, B, C, D, E, G, H, Z, L, R, Q, M, N, V, Y, U, P, PH, I, O, OH]
 
 def dialogs(b):
     """Esc and Cancel in a dialog do nothing, also after the same dialog has been answered with OK."""

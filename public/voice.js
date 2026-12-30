@@ -18,7 +18,8 @@ export function spoken(text, pageZh) {
 export function askText(menu, input, pageZh) {
   const all = [menu.title, ...menu.options.map((o) => o.label)].join(" "), zh = isZh(all, pageZh), end = (s) => (/[.!?。！？:：]$/.test(s) ? s : s + (zh ? "。" : "."));
   const label = (o) => (o.n === input ? (zh ? "自己写答案" : "your own answer") : o.label);
-  return [end(String(menu.title || "").replace(/\s+/g, " ").trim() || (zh ? "请选择" : "Please choose")), ...menu.options.map((o) => end(zh ? `选项 ${o.n}：${label(o)}` : `Option ${o.n}: ${label(o)}`))].join(" ");
+  // (Not a whole script: the end of it, with the question.)
+  return [end(String(menu.title || "").split("\n").slice(-12).join(" ").replace(/\s+/g, " ").trim() || (zh ? "请选择" : "Please choose")), ...menu.options.map((o) => end(zh ? `选项 ${o.n}：${label(o)}` : `Option ${o.n}: ${label(o)}`))].join(" ");
 }
 /** The events after the last one already known, when the stream starts anew. None when that one is not in it: then nobody can say what is new. */
 export function newSince(evs, lastId) { const i = lastId ? evs.findLastIndex((e) => e.id === lastId) : -1; return i < 0 ? [] : evs.slice(i + 1); }

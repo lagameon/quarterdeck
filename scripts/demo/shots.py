@@ -38,14 +38,14 @@ def wire(page, state):
         for pre in ("/n/laptop", "/n/gpu"):
             if path.startswith(pre): path = path[len(pre):]
         body = {**API, **state.get("api", {})}.get(path, {})                                  # anything not listed gets an empty answer, never real data
-        if path == "/api/prompt": body = {"menu": state["prompts"].get((route.request.post_data_json or {}).get("target")) if "prompts" in state else F.MENU if state.get("menu") else None}
+        if path == "/api/prompt": body = {"menu": state.get("read", F.signed)(state["prompts"].get((route.request.post_data_json or {}).get("target")) if "prompts" in state else F.MENU if state.get("menu") else None)}
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     page.route("**/api/**", api)
     def tail(ws):
         chat = F.COORD_CHAT if "c0de0001" in ws.url else F.CHAT          # the coordinator's conversation; any other session shows the webhook fix
         if "chats" in state: chat = next((c for k, c in state["chats"].items() if k in ws.url), F.COORD_CHAT if "c0de0001" in ws.url else [])
         ws.send(json.dumps({"t": "events", "evs": chat if not state.get("short") else chat[:1], "initial": True, "truncated": False}))
-        if state.get("menu") and "c0de0001" not in ws.url: ws.send(json.dumps({"t": "menu", "menu": F.MENU}))
+        if state.get("menu") and "c0de0001" not in ws.url: ws.send(json.dumps({"t": "menu", "menu": F.signed(F.MENU)}))
         state["tail"] = ws
         ws.on_message(lambda m: None)
     page.route_web_socket("**/ws/tail**", tail)
@@ -120,7 +120,7 @@ def main():
             for i in range(0, len(text) + 1, 14):
                 ws.send(json.dumps({"t": "live", "text": text[:i]})); pg.wait_for_timeout(140); shot()
             ws.send(json.dumps({"t": "events", "evs": [F.ev("assistant", 99, 0, text=text)]})); pg.wait_for_timeout(300); shot(5)
-            ws.send(json.dumps({"t": "menu", "menu": F.MENU})); pg.wait_for_timeout(500); shot(10)
+            ws.send(json.dumps({"t": "menu", "menu": F.signed(F.MENU)})); pg.wait_for_timeout(500); shot(10)
             pg.locator(".pc-opt").first.click(); pg.wait_for_timeout(200); shot(3)
             ws.send(json.dumps({"t": "menu", "menu": None})); ws.send(json.dumps({"t": "events", "evs": [F.ev("assistant", 100, 0, text="Done: 3 attempts with backoff (1 s, 10 s, 60 s). Tests pass.")]})); pg.wait_for_timeout(500); shot(14)
             frames[0].save(OUT / "demo.gif", save_all=True, append_images=frames[1:], duration=110, loop=0, optimize=True)

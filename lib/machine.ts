@@ -6,7 +6,7 @@ import { join } from "node:path";
 import os from "node:os";
 
 // Bump when the API between hub and nodes changes; the hub flags nodes reporting a lower number (or none).
-export const PROTOCOL = 3;                    // 3: /api/keys and /api/send compare "shown" (lib/asked.ts)
+export const PROTOCOL = 4;                    // 3: /api/keys and /api/send compare "shown" (lib/asked.ts); 4: by all rows of a question (menuSig)
 
 // Content hash of the code that is running: the same files give the same id on every machine, git or not. Of scripts/
 // only the two that run on every machine count; the rest is for development.

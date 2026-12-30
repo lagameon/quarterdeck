@@ -7,7 +7,7 @@ import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
-import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuQuestion, menuSig, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, successorOf, threadTone } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, menuSig, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, successorOf, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -590,8 +590,8 @@ function threadBarTap(name) {
 // choices as buttons. A plain choice is answered right there; anything richer (several answers, steps, typing) opens the thread.
 const tAsk = { menus: new Map(), busy: false, sent: new Map() };
 const simpleMenu = (m) => !!m && !m.multiSelect && !m.hasTabs && Array.isArray(m.options) && m.options.length > 0 && m.options.every((o) => o.checked === null || o.checked === undefined);
-/** Its options can be buttons: only under its own question. One whose question cannot be read is answered in the session. */
-const offered = (m) => simpleMenu(m) && !!plain(m.title);
+/** Its options can be buttons: only under its own question. One whose question cannot be read, or not compared, is answered in the session. */
+const offered = (m) => simpleMenu(m) && signed(m) && !!plain(m.title);
 // What an answer is for, sent with it: the server compares it with the session's screen and record at the moment it writes, and
 // refuses (`changed`) if something else is asked by then. A machine with an older Quarterdeck does not compare (`checksShown`).
 const shownAs = (menu, act, token, input = menu?.input) => ({ menu: menuSig(menu, input ?? null), input: input ?? null, ...(act ? { act } : {}), token });
@@ -601,7 +601,7 @@ const newToken = () => Math.random().toString(36).slice(2, 12);
 // to its record since (two questions can read the same). `was`: { menu, act } as drawn. onSend runs just before.
 async function answerMenu(node, id, was, n, onSend) {
   const [now, job] = await Promise.all([api(nb(node) + "/api/prompt", { target: `job:${id}` }).then((d) => d.menu), api(nb(node) + "/api/sessions").then((d) => d.jobs.find((j) => j.id === id))]);
-  if (!was || !job || !simpleMenu(now) || menuSig(now) !== menuSig(was.menu) || activity(job) !== was.act) return { changed: true, menu: now || null };
+  if (!was || !job || !offered(now) || menuSig(now) !== menuSig(was.menu) || activity(job) !== was.act) return { changed: true, menu: now || null };
   onSend(); try { await api(nb(node) + "/api/keys", { target: `job:${id}`, data: String(n), shown: shownAs(was.menu, was.act, newToken()) }); } catch (e) { if (e.changed) return { changed: true, menu: null }; throw e; } return { changed: false };
 }
 async function threadAsksTick() {
@@ -619,7 +619,7 @@ async function threadAsksTick() {
     const m = tAsk.menus.get(sk(x))?.menu, ok = offered(m), sent = tAsk.sent.get(sk(x)) > Date.now() - 6000;
     const opts = ok ? m.options.filter((o) => o.n !== m.input).map((o) => `<button type="button" class="ta-opt" data-sk="${esc(sk(x))}" data-node="${esc(x.node || "")}" data-id="${esc(x.id)}" data-n="${o.n}" ${sent ? "disabled" : ""}><b>${o.n}.</b> ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`).join("") : "";
     const what = m?.title || x.note || t("waits for your answer");
-    return `<div class="ta"><div class="ta-h"><span class="chip blocked">⚑ ${esc(x.title || x.name)}</span><span class="ta-q">${esc(String(what).slice(0, 400))}</span><a class="ta-open" href="${threadHref(x)}" data-open="${esc(x.name)}">${t(ok ? "Open" : "Open to answer")}</a></div>${opts ? `<div class="q-auto" data-auto="${esc(sk(x))}"></div><div class="ta-opts">${opts}</div>` : ""}</div>`;
+    return `<div class="ta"><div class="ta-h"><span class="chip blocked">⚑ ${esc(x.title || x.name)}</span><span class="ta-q${ok ? " all" : ""}">${esc(ok ? m.title : String(what).slice(0, 400))}</span><a class="ta-open" href="${threadHref(x)}" data-open="${esc(x.name)}">${t(ok ? "Open" : "Open to answer")}</a></div>${opts ? `<div class="q-auto" data-auto="${esc(sk(x))}"></div><div class="ta-opts">${opts}</div>` : ""}</div>`;
   }).join("");
   if (el._html !== html) { el._html = html; el.innerHTML = html; } el._shown = new Map(tAsk.menus); el.querySelectorAll("[data-auto]").forEach((x) => showAuto(x, tAsk.menus.get(x.dataset.auto)?.menu));
   if (el.hidden) { el.hidden = false; fitTerm(); }
@@ -1430,8 +1430,8 @@ function paneHtml(r) {
   let main = "";
   const acts = []; let sec = `${canHandle(r) ? `<button data-e>${t("Handled")}${K("E")}</button>` : ""}${canLater(r) ? `<button data-h class="${hn.later ? "on" : ""}">${t("Later")}${K("H")}</button>` : ""}<a class="btn" href="${convHref(r)}">${t("Open")}${K("⏎")}</a>`;
   if (r.kind === "ask") {
-    const m = pressable(r) ? hn.menus.get(r.key) : undefined, live = offered(m), q = live ? menuQuestion(m.title, r.text) : r.text;
-    main = !live && r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq">${esc((!live && r.asks?.[0]) || plain(q) || t("waits for your answer"))}</div>`;
+    const m = pressable(r) ? hn.menus.get(r.key) : undefined, live = offered(m), q = live ? m.title : r.text;
+    main = !live && r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq${live ? " live" : ""}">${esc(live ? q : r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
     if (live) main += `<div class="q-auto" data-auto></div><div class="dopts">${m.options.filter((o) => o.n !== m.input).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
     // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
     else if (pressable(r) && !r.menuOnly && ((inWords(r) && !m) || (m === null && r.job?.phase !== "waiting"))) main += doubtNote(r) + replyBox();
@@ -2461,7 +2461,7 @@ async function pollPrompt() {
 const newest = (ctx, n) => { if (n < (ctx.askedShown || 0)) return false; ctx.askedShown = n; return true; };
 /** What is asked right now, read again and shown whatever the card showed: a question that is gone takes its card with it at once. */
 async function readPrompt(ctx) {
-  const n = ctx.asked = (ctx.asked || 0) + 1; let m; try { m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu || null; } catch { if (ctx === cur) setTimeout(() => ctx === cur && readPrompt(ctx), 3000); return; }
+  const n = ctx.asked = (ctx.asked || 0) + 1; let m; try { m = (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu || null; } catch { if (ctx === cur) setTimeout(() => ctx === cur && readPrompt(ctx), 3000); return n < (ctx.askedShown || 0) ? ctx.promptWant || null : undefined; }      // something newer has been shown meanwhile: that is known
   if (ctx !== cur || $("#chat").hidden) return m; if (!newest(ctx, n)) return ctx.promptWant || null;
   renderPrompt(m, true); if (!m) setTimeout(pollPrompt, 800);                 // the screen may just have been in the middle of a repaint
   return m;
@@ -2475,9 +2475,10 @@ async function recordOf(ctx) {
 async function answerKeys(ctx, q, steps) {
   let n = 0;
   const stop = async (why, changed) => {
-    if (ctx === cur) { ctx.promptSig = ""; q.over = true; if (changed) { const m = await readPrompt(ctx); if (m === undefined && ctx === cur) $("#promptCard").hidden = true; if (m === null) why = t("That question is no longer open"); else if (m && menuSig(m, q.input) !== menuSig(q.menu, q.input)) why = t("That question is gone, another one is open now"); } }
+    if (ctx === cur) { ctx.promptSig = ""; q.over = true; if (changed) { const m = await readPrompt(ctx); if (m === undefined && ctx === cur && ctx.promptQ?.token === q.token) $("#promptCard").hidden = true; if (m === null) why = t("That question is no longer open"); else if (m && menuSig(m, q.input) !== menuSig(q.menu, q.input)) why = t("That question is gone, another one is open now"); } }
     toast(`${ctx.title}: ${n ? t("stopped halfway — look at the question there") : t("your answer was not sent")}. ${why}`, 10_000, ctx === cur ? {} : { href: ctx.href }); return false;
   };
+  if (!signed(q.menu)) return stop(t("That machine runs an older Quarterdeck, which cannot tell its questions apart — answer in the Terminal view, or update it"));
   for (const [data, wait] of steps) {
     if (ctx !== cur) return stop(t("You had left the conversation"));
     const shown = shownAs(q.menu, ctx.kind === "job" ? await q.act : 0, q.token, q.input);
@@ -2529,10 +2530,11 @@ function renderPrompt(m, sure) {
   // Next/Back = Tab / Shift-Tab: moves between questions and to the "Review your answers" page.
   const K = { up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", next: "\t", back: "\x1b[Z" };
   // The "type your own answer" option. Its number is known while its placeholder shows or the cursor is on it; once
-  // something was typed and the cursor left, the row looks like any option — so remember it per question.
-  if (m.input !== null && m.input !== undefined) cur.promptInput = { title: m.title, n: m.input };
-  const inputN = m.input ?? (cur.promptInput?.title === m.title ? cur.promptInput.n : null);
-  if (cur.promptInput && cur.promptInput.title !== m.title) cur.promptDraft = "";
+  // something was typed and the cursor left, the row looks like any option — so remember it for this very question.
+  if (m.input !== null && m.input !== undefined) cur.promptInput = { sig: menuSig(m), n: m.input };
+  const inputN = m.input ?? (cur.promptInput && menuSig(m, cur.promptInput.n) === cur.promptInput.sig ? cur.promptInput.n : null);
+  // What was being typed stays with its question, also when the window's width wraps it in other places.
+  const words = String(m.title).replace(/\s+/g, ""); if (cur.promptWords !== words) { if (cur.promptWords !== undefined) cur.promptDraft = ""; cur.promptWords = words; }
   const ctx = cur, same = ctx.promptQ && !ctx.promptQ.over && menuSig(ctx.promptQ.menu, inputN) === menuSig(m, inputN) ? ctx.promptQ : null;
   const q = (ctx.promptQ = { menu: m, input: inputN, act: same ? same.act : recordOf(ctx), token: same ? same.token : newToken() });      // what this card shows; redrawn (a tick) it is still the same question
   voiceAsk();

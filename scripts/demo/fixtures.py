@@ -86,6 +86,9 @@ CHAT = [
     ev("result", 11, 7, toolId="t4", text="PASS  test/webhooks/stripe.test.ts\n  ✓ processes an event once (31 ms)\n  ✓ second delivery of the same event is ignored (12 ms)\n  ✓ two deliveries at the same time: one runs (44 ms)\n\nTests: 3 passed, 3 total", isError=False),
     ev("assistant", 12, 4, text="The duplicate is fixed and covered by three tests.\n\nOne decision is yours: the retry policy. Stripe gives up on an event after its own schedule, but **our** worker marks a job failed after 3 attempts."),
 ]
+def signed(m):
+    """A menu as a machine sends it: with the rows its answer is compared by (parseMenu). The checks change title and options only."""
+    return m and {**m, "asked": {"above": m["title"].split("\n"), "below": []}, "options": [{**o, "text": o["label"] + ("\n" + o["desc"] if o.get("desc") else "")} for o in m["options"]]}
 MENU = {"title": "How many retries should the worker make before it marks a webhook job failed?", "tabs": "", "footer": "", "multiSelect": False, "hasTabs": False,
         "options": [{"n": 1, "label": "Keep 3, add backoff (recommended)", "desc": "1 s, 10 s, 60 s — covers short outages", "selected": True, "checked": None},
                     {"n": 2, "label": "Raise to 5", "desc": "adds 5 min and 30 min — covers a deploy", "selected": False, "checked": None},

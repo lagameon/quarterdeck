@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseReview } from "../lib/reports";
-import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState, machineTrouble, stillHandled, successorOf, menuQuestion, menuSig, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState, machineTrouble, stillHandled, successorOf, menuSig, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -79,9 +79,6 @@ describe("as real sessions write it", () => {
   test("a coordinator that asks in words is also reported as blocked: it still gets the reply box; one at a menu does not", () => {
     const of = (last: string, phase: string) => { const r = rows({ projects: [project("1", [], { coordinator: { id: "c-1", state: "blocked", last } })], jobs: [job("c-1", "blocked", 1, { phase, needs: "answer: Red?" })] }).needs[0]; return [r.menuOnly, r.text]; };
     expect(of("Checked.\nNEEDS YOU: red or blue?", "idle")).toEqual([false, "red or blue?"]); expect(of("NEEDS YOU: old", "waiting")).toEqual([true, "Red?"]); expect(of("Checked.", "idle")).toEqual([true, "Red?"]);
-  });
-  test("a menu's question without the step's header in front of it", () => {
-    expect(menuQuestion("Ask · Colour Pick a colour?", "answer: Pick a colour? (Red · Blue)")).toBe("Pick a colour?"); expect(menuQuestion("Do you want to proceed?", "claude needs your permission")).toBe("Do you want to proceed?"); expect(menuQuestion("", "Which?")).toBe("Which?");
   });
   test("a thread's session named after the project does not repeat its name", () => {
     const n = (title: string) => rows({ projects: [project("1", [thread("q", "asking", { title })])] }).needs[0].name;
