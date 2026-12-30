@@ -330,7 +330,11 @@ async function codexSteps() {
 
 // ───────────────────────────── main ─────────────────────────────
 /** Codex works in the folder without asking: its own configuration says so. Only ever read here. */
+/** Would Codex start in the folder without asking anything? It asks whether to trust a folder only inside a git repository (seen with
+ *  codex-cli 0.180: in a plain folder it goes straight to its prompt and writes no trust entry), so a folder outside any repository passes. */
+function inRepository(dir: string): boolean { for (let d = dir; ; d = dirname(d)) { if (existsSync(join(d, ".git"))) return true; if (dirname(d) === d) return false; } }
 function codexTrusts(): boolean {
+  if (!inRepository(DIR)) return true;
   let l: string[] = []; try { l = readFileSync(join(HOME, ".codex", "config.toml"), "utf8").split("\n").map((x) => x.trim()); } catch {}
   const a = l.indexOf(`[projects.${JSON.stringify(DIR)}]`); if (a < 0) return false;
   for (let i = a + 1; i < l.length && !l[i].startsWith("["); i++) if (/^trust_level\s*=\s*"trusted"/.test(l[i])) return true; return false;
