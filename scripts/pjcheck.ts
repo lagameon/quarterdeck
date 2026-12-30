@@ -7,7 +7,8 @@
 // <folder>: an empty folder, not in a git repository, that you have trusted in Claude Code (run `claude` there once); without
 // --cwd, the folder of "selfCheck" in config.json. Nothing is created in it.
 // The server is this checkout's, on a free port, with a temporary config and data folder; the one you use is never
-// contacted. Claude sessions run on Haiku. The Codex steps run only when Codex trusts the folder already.
+// contacted. Claude sessions run on Haiku. The Codex steps run when Codex is on this machine: outside a git
+// repository — and the check runs nowhere else — it does not ask whether to trust the folder (seen with codex-cli 0.180).
 // Not covered: branches and merging (test/land*.test.ts), a review (it reads git; test/reports*.test.ts), Codex's questions in its terminal (test/codex-server.test.ts).
 // Exit code 0 = nothing failed; 1 = something failed; 2 = it could not start.
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -63,7 +64,7 @@ const expect = (ok: unknown, why: string) => { if (!ok) throw new Error(why); };
 //   Codex terminals    tmux sessions, closed by the exact name the check's own server gave them
 //   conversations      single files, at the path that follows from the session's id; never through a link, and only when the session is seen to be gone
 //   the temp folder    the one mkdtemp made in this run, known by device and inode, not by its path: the only thing removed with its content
-// Codex's configuration is only read. What cannot be removed this way is named as "left behind, remove by hand", and the run fails.
+// Codex's configuration is not touched. What cannot be removed this way is named as "left behind, remove by hand", and the run fails.
 // The notes of the run are in one file in the system's temp folder. Only the run that wrote it cleans up by it. If it was killed,
 // the next run removes nothing and stops nothing: it says what may be left and how to remove it.
 type Run = { pid: number; name: string; dir: string; temp: string; tempId: string; port: number; server: number; starting: string[]; sessions: { id: string; sid: string }[]; tmux: string[]; codex: string[] };
@@ -188,17 +189,29 @@ export function typedInstead(reports: { n: number; delivery: { via?: string; why
   if (v.length === 3 && i >= 0 && v[i] < MODS_SINCE[i]) return null;
   const typed = reports.filter((r) => r.delivery.via !== "message"); return typed.length ? `fell back to typing: ${typed.map((r) => `#${r.n} (${r.delivery.why || "no reason noted"})`).join(", ")}` : "";
 }
+/** Has a thread said this? `read`: what `qd read` printed, only the thread's own words. It need not end there: a thread is told to open its report with three
+ *  lines and to think of the project memory, and may add a sentence about that after the text it was asked for. */
+export const hasSaid = (read: string, text: string) => read.includes(text);
+/** Wait for that; when it does not come, say what was there instead. */
+async function says(name: string, text: string, secs: number) {
+  let last = ""; await until(`${name}'s answer "${text}"`, secs, async () => hasSaid(last = await qd("read", name), text)).catch((e) => { throw new Error(`${e.message}; it said last: ${JSON.stringify(last.slice(-200))}`); });
+}
+/** The session of a thread, as the check wrote it down; without one, what is missing. */
+export function sessionOf<S extends { id: string }>(name: string, t: { id?: string } | undefined, sessions: S[]): S {
+  if (!t) throw new Error(`the project lists no thread ${name}`); if (!t.id) throw new Error(`thread ${name} has no session id in the project's listing`);
+  const s = sessions.find((x) => x.id === t.id); if (!s) throw new Error(`the full session id of thread ${name} (${t.id}) did not get known, so its conversation cannot be read`); return s;
+}
 async function checks() {
-  let coord = "", codex = false, lastBeta = "";
+  let coord = "", codex = false;
   if (!(await step("a Quarterdeck of its own starts", async () => {
     writeFileSync(join(TEMP, "config.json"), JSON.stringify({ owner: "alex@example.com", port: run.port, bindTailscale: false, nodeId: "pjcheck", nodeLabel: "Check", claude: CLAUDE, lang: "en", projectThreadModel: MODEL }));
     const out = Bun.file(join(TEMP, "server.log"));
     srv = Bun.spawn([process.execPath, join(REPO, "server.ts")], { cwd: REPO, env: { ...ENV, QUARTERDECK_PORT: String(run.port), QUARTERDECK_CONFIG_DIR: TEMP, QUARTERDECK_DATA_DIR: TEMP }, stdin: "ignore", stdout: out, stderr: out });
     run.server = srv.pid; keep(); URL0 = `http://127.0.0.1:${run.port}`;
     const h = await until("an answer", 20, async () => { if (srv!.exitCode !== null) throw new Error("the server exited: " + readFileSync(join(TEMP, "server.log"), "utf8").trim().slice(-200)); const x = await api("/api/hello"); return x.node?.id === "pjcheck" ? x : null; });
-    codex = !NO_CODEX && !!(h.codex || Bun.which("codex")) && codexTrusts(); return `port ${run.port}, ${h.quarterdeck?.version}`;
+    codex = !NO_CODEX && !!(h.codex || Bun.which("codex")); return `port ${run.port}, ${h.quarterdeck?.version}`;
   }))) return;
-  if (!codex) skip("two Codex threads", NO_CODEX ? "--no-codex" : codexTrusts() ? "no codex on this machine" : `Codex does not trust ${DIR}. To have these steps, run once:  cd ${DIR} && codex   — and choose to trust the folder`);
+  if (!codex) skip("two Codex threads", NO_CODEX ? "--no-codex" : "no codex on this machine");
 
   if (!(await step("a project is built around an existing session, and the coordinator acknowledges", async () => {
     const name = `${run.name} · coordinator`; starting(name);
@@ -232,7 +245,7 @@ async function checks() {
     step("the thread's report arrives in the coordinator's conversation", () => report("alpha", "ALPHA-ONE", 180).then(() => {})),
   ]);
   await step("threads run on the model set with projectThreadModel", async () => {
-    const alpha = await thread("alpha"), f = conversation(run.sessions.find((x) => x.id === alpha.id)!);
+    const f = conversation(sessionOf("alpha", await thread("alpha"), run.sessions));
     const models = [...new Set(readFileSync(f, "utf8").split("\n").map((l) => { try { const d = JSON.parse(l); return d.type === "assistant" ? String(d.message?.model || "") : ""; } catch { return ""; } }).filter((x) => x.startsWith("claude-")))]; expect(models.length && models.every((x) => x.includes(MODEL)), "it ran on: " + models.join(", ")); return models.join(", ");
   });
   await step("qd threads and qd read answer", async () => {
@@ -254,9 +267,9 @@ async function checks() {
   });
   await step("a report held back by a pause arrives after resume", async () => {
     const o = await qd("send", "beta", "Reply with exactly: BETA-TWO"); expect(/^sent to beta/.test(o), "send said: " + o); await op("pause");
-    try { await until("beta's answer", 60, async () => (await qd("read", "beta")).trimEnd().endsWith("BETA-TWO")); await threadIs("beta", "idle", 30); await sleep(7000); expect(!heard("beta", "BETA-TWO"), "it was delivered during the pause"); }
+    try { await says("beta", "BETA-TWO", 60); await threadIs("beta", "idle", 30); await sleep(7000); expect(!heard("beta", "BETA-TWO"), "it was delivered during the pause"); }
     finally { await op("resume"); }
-    await report("beta", "BETA-TWO", 60); lastBeta = (await thread("beta")).id;
+    await report("beta", "BETA-TWO", 60);
   });
   await op("update", { maxThreads: 8 });
 
@@ -264,7 +277,7 @@ async function checks() {
     await op("update", { reportLimit: 1000 });
     const o = await qd("send", "beta", "Do not use any tool. Write the numbers from 1 to 500, separated by one space, on one line, nothing left out; then a new line with exactly: LONG-END-MARK"); expect(/^sent to beta/.test(o), "send said: " + o);
     await report("beta", "LONG-END-MARK"); const s = String(evs.find((e) => e.k === "user" && String(e.text).includes("LONG-END-MARK")).text), m = /\[… (\d+) characters left out here\. To read all of it: .* report beta (\d+) …\]/.exec(s); expect(m, "no line about the cut in: " + s.slice(0, 200));
-    const f = conversation(run.sessions.find((x) => x.id === lastBeta)!), wrote = readFileSync(f, "utf8").split("\n").flatMap((l) => { try { const d = JSON.parse(l); return d.type === "assistant" ? d.message.content.filter((b: any) => b.type === "text" && b.text.trim()).map((b: any) => b.text) : []; } catch { return []; } }).pop();
+    const f = conversation(sessionOf("beta", await thread("beta"), run.sessions)), wrote = readFileSync(f, "utf8").split("\n").flatMap((l) => { try { const d = JSON.parse(l); return d.type === "assistant" ? d.message.content.filter((b: any) => b.type === "text" && b.text.trim()).map((b: any) => b.text) : []; } catch { return []; } }).pop();
     const all = await sh([process.execPath, join(REPO, "scripts", "qd"), "--port", String(run.port), "-p", project, "report", "beta", m![2]]).then((r) => r.raw); expect(all === wrote, `qd report printed ${all.length} characters, the thread wrote ${wrote?.length}`);
     await op("update", { reportLimit: 0 }); return `${all.length} characters, ${m![1]} of them left out`;
   });
@@ -280,7 +293,7 @@ async function checks() {
   await step("no report while a background command of the thread runs, one when it has ended", async () => {
     const count = () => evs.filter((e) => e.k === "user" && String(e.text).includes("[report from thread alpha ")).length, before = count();
     const o = await qd("send", "alpha", "With the Bash tool and run_in_background set to true, run exactly: sleep 25   Then end your turn at once with exactly: BG-STARTED   When you are told that the command has finished, reply with exactly: BG-ENDED"); expect(/^sent to alpha/.test(o), "send said: " + o);
-    await until("the turn's end", 60, async () => (await qd("read", "alpha")).trimEnd().endsWith("BG-STARTED")); await sleep(12_000);
+    await says("alpha", "BG-STARTED", 60); await sleep(12_000);
     expect((await thread("alpha")).state === "working", "listed as " + (await thread("alpha")).state); expect(count() === before, "it was reported while the command ran");
     await report("alpha", "BG-ENDED", 90); await sleep(8000); expect(count() === before + 1, `${count() - before} reports instead of one`);
   });
@@ -329,16 +342,6 @@ async function codexSteps() {
 }
 
 // ───────────────────────────── main ─────────────────────────────
-/** Codex works in the folder without asking: its own configuration says so. Only ever read here. */
-/** Would Codex start in the folder without asking anything? It asks whether to trust a folder only inside a git repository (seen with
- *  codex-cli 0.180: in a plain folder it goes straight to its prompt and writes no trust entry), so a folder outside any repository passes. */
-function inRepository(dir: string): boolean { for (let d = dir; ; d = dirname(d)) { if (existsSync(join(d, ".git"))) return true; if (dirname(d) === d) return false; } }
-function codexTrusts(): boolean {
-  if (!inRepository(DIR)) return true;
-  let l: string[] = []; try { l = readFileSync(join(HOME, ".codex", "config.toml"), "utf8").split("\n").map((x) => x.trim()); } catch {}
-  const a = l.indexOf(`[projects.${JSON.stringify(DIR)}]`); if (a < 0) return false;
-  for (let i = a + 1; i < l.length && !l[i].startsWith("["); i++) if (/^trust_level\s*=\s*"trusted"/.test(l[i])) return true; return false;
-}
 async function prepare() {
   const conf = readJson(join(process.env.QUARTERDECK_CONFIG_DIR || join(HOME, ".config/quarterdeck"), "config.json"));
   const given = (arg("--cwd") || conf?.selfCheck?.cwd || "").replace(/^~(?=\/|$)/, HOME);

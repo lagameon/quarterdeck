@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { portTest } from "./port";
-import { typedInstead } from "../scripts/pjcheck";
+import { hasSaid, sessionOf, typedInstead } from "../scripts/pjcheck";
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), "qd-pjc-test-"))), SCRIPT = join(import.meta.dir, "..", "scripts", "pjcheck.ts"), ID = "aaaa1111", SID = `${ID}-0000-4000-8000-000000000001`, CX = "01a2bd8b-b4f0-7df2-9d64-40dd481f94d7";
 const put = (f: string, text = "x") => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, text); return f; };
@@ -45,8 +45,8 @@ portTest.concurrent("interrupted: it ends exactly what it started, and touches n
   expect(out).toContain("ok      everything the check created is removed"); expect(alive(n.server)).toBe(false); expect(w.temps()).toEqual([]); expect(readdirSync(w.D)).toEqual([]);
   expect(w.calls(/^claude/)).toEqual([`claude stop ${ID}`, `claude rm ${ID}`]); expect(w.calls(/kill-session/)).toEqual(["tmux kill-session -t =cx-ab12"]);
   expect([join(w.slug, SID + ".jsonl"), dirname(title), theirs, ours, other].map((f) => existsSync(f))).toEqual([false, false, true, false, true]);
-  // Codex does not trust the folder: its steps are left out, with what to do about it; its configuration is as it was
-  expect(out).toContain(`skipped two Codex threads — Codex does not trust ${w.D}. To have these steps, run once:  cd ${w.D} && codex`); expect(readFileSync(conf, "utf8")).toBe(before);
+  // Codex's configuration has no trust entry for the folder: outside a repository Codex does not ask, so its steps are not left out; the configuration is as it was
+  expect(out).not.toContain("skipped two Codex threads"); expect(readFileSync(conf, "utf8")).toBe(before);
   expect(w.calls(/^(git|ps|pgrep|lsof|kill) /)).toEqual([]);
 }, 30_000);
 
@@ -116,6 +116,18 @@ test("it does not start in a folder with something in it, or in a git repository
   mkdirSync(join(w.H, ".git")); expect(await err()).toContain("is in a git repository"); expect(w.temps()).toEqual([]);
 });
 
+test("a thread's answer counts with a remark after it, and not before it is there", () => {
+  const head = "RESULT: Replied as asked.\nNEEDS THE USER: nothing\nNOT VERIFIED: nothing\n\n", one = head.replace("as asked", "with BETA-ONE") + "BETA-ONE";      // as Haiku wrote them
+  expect(hasSaid(`${one}\n---\n${head}BETA-TWO\n`, "BETA-TWO")).toBe(true); expect(hasSaid(`${one}\n---\n${head}BETA-TWO\n\nNothing to pass on, so I added no project memory entries.`, "BETA-TWO")).toBe(true);
+  expect(hasSaid(one, "BETA-TWO")).toBe(false); expect(hasSaid("(nothing written yet)", "BETA-TWO")).toBe(false);
+});
+test("a thread whose session is not known is a plain message of what is missing", () => {
+  const s = { id: ID, sid: SID }; expect(sessionOf("beta", { id: ID }, [{ id: "bbbb2222", sid: "" }, s])).toBe(s);
+  expect(() => sessionOf("beta", undefined, [s])).toThrow("the project lists no thread beta"); expect(() => sessionOf("beta", {}, [s])).toThrow("thread beta has no session id"); expect(() => sessionOf("beta", { id: "cccc3333" }, [s])).toThrow("the full session id of thread beta (cccc3333) did not get known");
+});
+test("no step waits for a thread's text to be the last thing it wrote, or takes a session from an earlier step", () => {
+  const s = readFileSync(SCRIPT, "utf8"); expect(s).not.toMatch(/\.endsWith\("[A-Z]/); expect(s).not.toMatch(/run\.sessions\.find\(/); expect(s.match(/await says\("/g)?.length).toBe(2);
+});
 test("a run whose reports were typed is a failure with the reason, unless this Claude Code cannot send messages", () => {
   const r = (n: number, via?: string, why?: string) => ({ n, delivery: { via, why } }), now = "2.1.358 (Claude Code)";
   expect(typedInstead([r(1, "message"), r(2, "message")], now)).toBe(""); expect(typedInstead([r(1, "message"), r(2, "typed", "refused")], now)).toBe("fell back to typing: #2 (refused)");
