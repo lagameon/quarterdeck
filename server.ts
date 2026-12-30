@@ -18,7 +18,7 @@ import { activity } from "./public/home.js";
 import { addHours, dayHours, hasHours } from "./lib/hours";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
-import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, tidyLine, untidy, type Memory } from "./lib/pjmemory";
+import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, tidyLine, tidyShown, type Memory } from "./lib/pjmemory";
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
 import { replaceFile } from "./lib/replacefile";
 import { isSelfCheck } from "./lib/selfname";
@@ -1770,7 +1770,7 @@ function pjView() {
   const snap = pjSnapshot();
   return pj.projects.map((p) => {
     const cj = p.coordinator ? snap.jobs.find((j) => j.node === "" && j.id === p.coordinator!.id) : null;
-    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, checkMinutes: p.checkMinutes ?? CHECK_MINUTES_DEFAULT, paused: p.paused || "", notes: memoryOf(p).list.length, notesRev: memoryOf(p).rev, notesNew: untidy(memoryOf(p))?.fresh, reportLimit: reportLimitOf(p), unwritten: p.threads.flatMap((t) => (pjUnwritten.has(`${p.id}/${t.name}`) ? [{ thread: t.name, why: pjUnwritten.get(`${p.id}/${t.name}`)! }] : [])), undelivered: ledger.list(p.id).filter((r) => r.delivery.state === "failed").length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
+    return { id: p.id, name: p.name, instructions: p.instructions, roots: p.roots, maxThreads: p.maxThreads, mode: pjMode(p.mode), use: pjUse(p, snap), dailyTokens: p.dailyTokens || 0, quotaStop: p.quotaStop || 0, quota: pjQuota.pct, checkMinutes: p.checkMinutes ?? CHECK_MINUTES_DEFAULT, paused: p.paused || "", notes: memoryOf(p).list.length, notesRev: memoryOf(p).rev, ...tidyShown(memoryOf(p)), reportLimit: reportLimitOf(p), unwritten: p.threads.flatMap((t) => (pjUnwritten.has(`${p.id}/${t.name}`) ? [{ thread: t.name, why: pjUnwritten.get(`${p.id}/${t.name}`)! }] : [])), undelivered: ledger.list(p.id).filter((r) => r.delivery.state === "failed").length, trips: limiterOf(p).count(), tripsMax: tripsMax(p),
       coordinator: p.coordinator ? { id: p.coordinator.id, state: !cj ? "gone" : jobStateOf(cj), last: pjCoord.get(p.id)?.text || "" } : null,
       threads: p.threads.map((t) => { const j = jobOfThread(t, snap), c = cxOfThread(t, snap); const mine = pjLandCache.get(`${p.id}/${t.name}`)?.info;
         // files this thread's unmerged work shares with another thread's unmerged work: merging both will need care

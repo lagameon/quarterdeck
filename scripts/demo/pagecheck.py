@@ -602,14 +602,16 @@ def memory(b):
     pg = at(390, 844); before = pg.evaluate(places); head = lambda: pg.inner_text(".pjmem summary").strip(); ok("nothing is said about tidying when it is not time", head().endswith("Project memory · 3")); pg.p.update({"notesNew": 12}); pause(pg, 4300)
     ok("when it is: how many are new, in the same line, still folded, and nothing else has moved", head().endswith("Project memory · 3 · 12 new since last tidy") and not pg.locator(".pjmem-e").first.is_visible() and pg.evaluate(places) == before and pg.evaluate("(e => e.offsetHeight < 30)(document.querySelector('.pjmem summary'))"))
     if os.environ.get("QD_SHOTS"): pg.locator("#dash .coord").screenshot(path=f"{os.environ['QD_SHOTS']}/memory-tidy.png")
-    pg.p.pop("notesNew"); pause(pg, 4300); ok("tidied: it is gone", head().endswith("Project memory · 3")); Z.p.update({"notesNew": 12}); pause(Z, 4300); T = pg
+    pg.p.update({"notesLeft": 3}); pause(pg, 4300); ok("both reasons: both are said", head().endswith("Project memory · 3 · 12 new since last tidy · 3 left out of starting texts"))
+    pg.p.pop("notesNew"); pause(pg, 4300); ok("only because some do not fit: that, and nothing about new ones", head().endswith("Project memory · 3 · 3 left out of starting texts") and pg.evaluate(places) == before and pg.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    pg.p.pop("notesLeft"); pause(pg, 4300); ok("tidied: it is gone", head().endswith("Project memory · 3")); Z.p.update({"notesNew": 12, "notesLeft": 3}); pause(Z, 4300); T = pg
     if os.environ.get("QD_SHOTS"):
         for name, pg in (("w", W), ("n", N), ("sw", SW), ("sn", SN)): pg.locator("#dash .coord").screenshot(path=f"{os.environ['QD_SHOTS']}/memory-{name}.png")
     pause(W, 4300); ok("it stays open through the refreshes, without fetching again", W.locator(".pjmem-e").first.is_visible() and len(W.asks) == 1)
     W.locator("[data-memdel]").nth(1).tap(); pause(W, 200); ok("deleting asks first, and names the entry", W.asked and "TZ=UTC" in W.asked[-1] and not sent(W, "/api/project"))
     W.yes = True; W.st["api"]["/api/project-memory"] = {"rev": 8, "list": [entries[0], entries[2]]}; W.p.update({"notes": 2, "notesRev": 8}); W.locator("[data-memdel]").nth(1).tap(); pause(W, 700)
     ok("confirmed: that entry, in the form that was shown", sent(W, "/api/project") == [{"op": "forget", "id": "5ea2c4", "n": 2, "at": T0, "by": "", "text": entries[1]["text"], "pinned": True}]); ok("the number and the list follow", "Project memory · 2" in W.inner_text(".pjmem") and W.locator(".pjmem-e").count() == 2 and "TZ=UTC" not in W.inner_text(".pjmem"))
-    Z.locator(".pjmem summary").tap(); pause(Z, 300); zh = Z.inner_text(".pjmem"); ok("Chinese", all(x in zh for x in ("项目记忆 · 3 · 上次整理后新增 12 条", "协调者", "日期不详", "置顶", "删除")) and not any(x in zh for x in ("Project memory", "Delete", "Pinned", "new since")))
+    Z.locator(".pjmem summary").tap(); pause(Z, 300); zh = Z.inner_text(".pjmem"); ok("Chinese", all(x in zh for x in ("项目记忆 · 3 · 上次整理后新增 12 条 · 3 条放不进开场文字", "协调者", "日期不详", "置顶", "删除")) and not any(x in zh for x in ("Project memory", "Delete", "Pinned", "new since", "left out")))
     return [T, W, N, SW, SN, Z, O, ON, OS]
 
 PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory}

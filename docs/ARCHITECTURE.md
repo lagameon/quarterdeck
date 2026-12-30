@@ -304,7 +304,7 @@ For a report that is when it was seen in the coordinator's conversation; until t
 
 A project that is removed leaves its memory under `kept` in `projects.json`, by folder; a project created there again takes it over.
 
-The page gets the number (`notes`) and a counter of changes (`notesRev`) with the listing, and `notesNew`, the number of new entries, while `untidy` says so, and fetches the entries when they are unfolded: `GET /api/project-memory?project=`; `op: "forget"` of `/api/project` removes one, if its text, author, pin and time still are what was shown.
+The page gets the number (`notes`) and a counter of changes (`notesRev`) with the listing, and what `tidyShown` makes of `untidy` (`notesNew`: new entries, when they are enough to be a reason; `notesLeft`: entries left out), and fetches the entries when they are unfolded: `GET /api/project-memory?project=`; `op: "forget"` of `/api/project` removes one, if its text, author, pin and time still are what was shown.
 
 **For the page:** `GET /api/report?project=&n=` is a report in full; `GET /api/report-picture?project=&n=&file=<index>` serves a picture among its files. The path comes from the record, never from the request,
 and `readPicture` opens it only when the real file is inside the thread's working copy or the project folder. Pictures on another machine are listed, not shown.

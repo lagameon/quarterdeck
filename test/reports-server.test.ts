@@ -251,6 +251,8 @@ portTest.concurrent("no reminder below ten new entries; it never comes by itself
   const [c, t] = ids.g3, shown = async () => (await project("g3")).notesNew; expect(await shown()).toBeUndefined(); said(t, "finished G3"); expect(await until(() => record("g3", 1)?.delivery.state === "delivered")).toBe(true); expect(heard(c)[0]).not.toContain(TIDY); expect(memory("g3").told).toBeUndefined();
   await qd("g3", "--as", "x.kx", "note", "the tenth"); expect(await shown()).toBe(10); await qd("g3", "note", "the eleventh"); const n = read(talk(c)).length, sent = couriers(c); await nap(8000); expect([read(talk(c)).length, couriers(c), typed(c)]).toEqual([n, sent, ""]);
   expect(await post("/api/project", { op: "forget", id: "g3", n: 1, at: 1, by: "", text: "entry 1", pinned: false })).toEqual({ ok: true }); expect(await shown()).toBe(10); expect(await qd("g3", "pin", "2")).toStartWith("pinned #2"); expect(await shown()).toBeUndefined();
+  for (let i = 0; i < 7; i++) await qd("g3", "note", `${i}` + "x".repeat(1900)); const p = await project("g3"); expect(p.notesNew).toBeUndefined(); expect(p.notesLeft).toBeGreaterThan(0);      // seven new ones are no reason, those that do not fit are
+  for (let i = 0; i < 3; i++) await qd("g3", "note", `short ${i}`); expect(await project("g3")).toMatchObject({ notesNew: 10, notesLeft: expect.any(Number) });
 }, 60_000);
 portTest.concurrent("a report that did not arrive has the reminder again when it is sent again; no other message has it meanwhile", async () => {
   const [c, t] = ids.g4; courier(c, "lost"); said(t, "finished G4"); expect(await until(() => record("g4", 1)?.delivery.state === "sent" && couriers(c) === 1)).toBe(true); expect(memory("g4").told).toBeUndefined(); courier(c, "ok");

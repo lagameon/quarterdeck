@@ -79,6 +79,10 @@ const leftOut = new WeakMap<Memory, { rev: number; left: number }>();
 export function untidy(m: Memory): { fresh: number; left: number } | null {
   const fresh = m.list.filter((e) => e.n > (m.tidied || 0)).length; let c = leftOut.get(m); if (c?.rev !== m.rev) leftOut.set(m, (c = { rev: m.rev, left: fitting(m).left })); const { left } = c; return fresh >= TIDY_AFTER || left ? { fresh, left } : null;
 }
+/** What the project page says of it: only what is a reason to tidy, so never "0 new". */
+export function tidyShown(m: Memory): { notesNew?: number; notesLeft?: number } {
+  const u = untidy(m); return { ...(u && u.fresh >= TIDY_AFTER ? { notesNew: u.fresh } : {}), ...(u?.left ? { notesLeft: u.left } : {}) };
+}
 /** The line that goes with a report or notice to the coordinator when it is time, else "". It has to be enough for one that has never heard of these commands. `qd`: its command. */
 export function tidyLine(m: Memory, qd: string, now = Date.now()): string {
   const u = untidy(m), all = m.list.length; if (!u || now - (m.told || 0) < TIDY_EVERY) return "";
