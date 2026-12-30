@@ -112,6 +112,7 @@ const ZH: Record<string, string> = {
   "not sent: it is waiting at a question — answer that first": "没有发出：它正停在一个问题上，请先回答那个问题",
   "not sent: this page is from another version of Quarterdeck — load it again (and update the other machine if that does not help)": "没有发出：这个页面和那台机器上的 Quarterdeck 版本不同。请重新加载页面（还不行就更新另一台机器）",
   "not sent: the cursor is in the text field there, a number would become part of the text": "没有发出：那边的光标在输入框里，按数字会变成打字",
+  "not sent: a question is open there that cannot be read here — answer it in the Terminal view": "没有发出：那边有一个这里读不懂的问题正开着，请在终端视图里回答",
   "not sent: it began to ask something just then. The text may still be in the session's input box — look there first": "没有发出：它刚好开始问问题。文字可能还留在那个会话的输入框里，请先去看一下",
   "{branch} has changed since it was shown (now {now}). Nothing was merged: look at it again.": "{branch} 在显示之后又变了（现在是 {now}）。没有合并，请再看一下。",
   "This thread was continued in a new session since it was shown. Nothing was merged: look at it again.": "这条对话串在显示之后已经由新会话接续。没有合并，请再看一下。",
@@ -1062,7 +1063,16 @@ async function actSend(body: any) {
   agentCleared(key);
   await p.ready; return p.alone(() => sendInto(p, key, text, body));
 }
+/** The question on a terminal's screen. A plan is shown in part there; its file is found by the end of its name, which has to fit one only. */
+const menuOn = (p: Pty) => parseMenu(p.lines(), (nameEnd) => {
+  const found = PROFILES.flatMap((prof) => { const d = join(prof.dir, "plans"); try { return readdirSync(d).filter((f) => f.endsWith(nameEnd)).map((f) => join(d, f)); } catch { return []; } }), one = [...new Set(found.map((f) => { try { return realpathSync(f); } catch { return f; } }))];
+  try { return one.length === 1 && statSync(one[0]).size < 200_000 ? readFileSync(one[0], "utf8") : null; } catch { return null; }
+});
 async function sendInto(p: Pty, key: string, text: string, body: any) {
+  // Something is asked that cannot be read: a message and its Enter would go into it.
+  const unread = () => { const l = p.lines(), m = parseMenu(l); return !!m && !m.sure && inputBox(l) === null && !menuOn(p)?.sure; };
+  const closed = () => { console.log(`[send] ${key}: not sent, a question is open that cannot be read`); return json({ error: tr("not sent: a question is open there that cannot be read here — answer it in the Terminal view"), held: "menu" }, 409); };
+  if (unread()) return closed();
   // `guard`: only into a session that is clear — no menu open that the keys would answer (below), nothing half-written that they would be added to.
   const no = await elseAsked(key, p, body.shown); if (no) return no;
   // An Enter into a question would answer it. Looked at before the text goes in, and again right before the Enter.
@@ -1110,7 +1120,7 @@ async function elseAsked(key: string, p: Pty, shown: Shown | undefined) {
   if (shown.menu && !isSig(shown.menu)) { console.log(`[act] ${key}: not sent, the page is of another version`); return json({ error: tr("not sent: this page is from another version of Quarterdeck — load it again (and update the other machine if that does not help)") }, 409); }
   for (let i = 0; i < 4 && shown.menu && !parseMenu(p.lines()); i++) await Bun.sleep(150);
   const job = key.startsWith("job:") ? listJobs().find((j) => j.id === key.slice(4)) : undefined, f = job?.sessionId ? findSessionFile(job.sessionId) : null;
-  const act = f ? statSync(f).mtimeMs : job ? activity(job) : 0, why = askedElse(shown, { menu: parseMenu(p.lines()), act, tail: () => (f ? readTail(f, 400_000) : ""), last: p.last });
+  const act = f ? statSync(f).mtimeMs : job ? activity(job) : 0, why = askedElse(shown, { menu: menuOn(p), act, tail: () => (f ? readTail(f, 400_000) : ""), last: p.last });
   if (!why) return null;
   console.log(`[act] ${key}: not sent, it was meant for another question (${why}${why === "menu" ? (parseMenu(p.lines()) ? ": another one is open" : ": none is open") : ""})`); return json({ error: "the question has changed", changed: true }, 409);
 }
@@ -1125,7 +1135,7 @@ async function actKeys(body: any) {
   if (body.shown !== undefined && (typeof body.shown?.menu !== "string" || !body.shown.menu)) return json({ error: "the question has changed", changed: true }, 409);
   const no = await elseAsked(key, p, body.shown); if (no) return no;
   // An answer says what its key means there; looked at on the same screen, nothing in between. (Keys of the key bar carry no `shown`.)
-  const why = body.shown ? keyRefused(data, body.shown.pick, parseMenu(p.lines())) : "";
+  const why = body.shown ? keyRefused(data, body.shown, menuOn(p)) : "";
   if (why) { console.log(`[act] ${key}: not sent, the key would do something else there (${why})`); return json({ error: why === "typing" ? tr("not sent: the cursor is in the text field there, a number would become part of the text") : "the question has changed", changed: true, why }, 409); }
   wrote(p, body); p.write(data); return json({ ok: true });
 }
@@ -2554,7 +2564,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
         const p = getPty(key); if (!p) return json({ error: "too many open terminals" }, 429);
         p.lastClientAt = Date.now();
         await p.ready;
-        return json({ menu: parseMenu(p.lines()) });
+        return json({ menu: menuOn(p) });
       }
       if (path === "/api/new") return actNew(body);
       if (path === "/api/resume") return actResume(body);
@@ -2630,7 +2640,7 @@ const websocket = {
         if (!d.target) return;
         const p = getPty(d.target); if (!p) return;        // keeps an attach client alive, so the screen mirror is current
         p.lastClientAt = Date.now();
-        const menu = parseMenu(p.lines()); const sig = menu ? JSON.stringify(menu) : "";
+        const menu = menuOn(p); const sig = menu ? JSON.stringify(menu) : "";
         if (sig !== d.menuSig) { d.menuSig = sig; ws.send(JSON.stringify({ t: "menu", menu })); }
         // The reply being written right now, read off the screen (the transcript only gets it when it is complete).
         // A long reply scrolls: the screen then holds only its tail. Each tail overlaps what was seen before, so the

@@ -7,7 +7,7 @@ import { t, setLang, getLang, translateStatic } from "/i18n.js";
 import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords, threadGroup } from "/pjtext.js";
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
-import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, successorOf, threadTone } from "/home.js";
+import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, stampOf, stillHandled, listState, successorOf, threadTone } from "/home.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -593,11 +593,17 @@ const simpleMenu = (m) => !!m && !m.multiSelect && !m.hasTabs && Array.isArray(m
 /** Its options can be buttons: only where the screen was read with certainty (`sure`, menu.ts), under its own question, and not while the
  *  cursor is in the text field: there a number is text. Everything else is answered in the session. */
 const offered = (m) => simpleMenu(m) && signed(m) && !!m.sure && !m.typing && !!plain(m.title);
+/** What a menu asks. A plan is Markdown and drawn like the conversation, all of it. A link says where it leads. Where drawing would
+ *  hide something else (a comment, a tag, a picture, a reference; not in code) it is shown as it is written. */
+const hides = (s) => /<[a-z!\/?]|!\[|^\s*\[[^\]]+\]:/im.test(s.replace(/^( *)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\2 *$/gm, "").replace(/(`+)[^`\n][^\n]*?\1/g, ""));
+const planHtml = (s) => (hides(s) ? `<pre>${esc(s)}</pre>` : md(s).replace(/<a [^>]*?href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (x, to, said) => (said === to ? x : `${x} <small>(${to})</small>`)));
+const titleHtml = (m, cls) => (!m.title ? "" : m.plan === undefined ? `<div class="${cls}">${esc(m.title)}</div>` : `<div class="${cls} plan"><b>${t("The plan")}</b>${planHtml(m.plan)}<p>${esc(m.title.split("\n").pop())}</p></div>`);
 const choices = (m) => m.options.filter((o) => o.kind === "option");
 // What an answer is for, sent with it: the server compares it with the session's screen and record at the moment it writes, and
 // refuses (`changed`) if something else is asked by then. A machine with an older Quarterdeck does not compare (`checksShown`).
 // `n`: the option that is tapped (0: the row that submits); the server presses its number only where that very option stands.
-const shownAs = (menu, act, token, n) => ({ menu: menuSig(menu), ...(n === undefined ? {} : { pick: pickOf(menu, n) }), ...(act ? { act } : {}), token });
+// `answer`: for Enter, what it hands in (answerOf); the server presses it only when that and nothing else stands there.
+const shownAs = (menu, act, token, n, answer) => ({ menu: menuSig(menu), ...(n === undefined ? {} : { pick: pickOf(menu, n) }), ...(answer ? { confirm: answer } : {}), ...(act ? { act } : {}), token });
 const checksShown = (node) => ((node ? nodeOf(node)?.data?.machine : data.machine)?.quarterdeck?.protocol || 0) >= 3;
 const newToken = () => Math.random().toString(36).slice(2, 12);
 // Presses an option's number, but only if the session still shows the question the user saw: the whole menu, and nothing written
@@ -1337,7 +1343,7 @@ function hold(r, label, { path, body, was, done, refused, back }) {
     finally { if (e.step === "sent" || !leaving) { if (hn.going.get(r.key) === go) hn.going.delete(r.key); poll(); } }
   };
   hn.held.set(r.key, go); goNext(r.key);
-  if (!checksShown(r.node) || JSON.stringify(body).length > 50_000) { go(); return; }
+  if (!checksShown(r.node) || new TextEncoder().encode(JSON.stringify(body)).length > 50_000) { go(); return; }
   timer = setTimeout(go, HOLD); showUndo(label, () => { clearTimeout(timer); e.step = "undone"; hn.held.delete(r.key); back?.(); select(r.key); });
 }
 // Going on to something else is the end of the time to think again: what is held goes out now, and Undo goes with it.
@@ -1434,7 +1440,7 @@ function paneHtml(r) {
   const acts = []; let sec = `${canHandle(r) ? `<button data-e>${t("Handled")}${K("E")}</button>` : ""}${canLater(r) ? `<button data-h class="${hn.later ? "on" : ""}">${t("Later")}${K("H")}</button>` : ""}<a class="btn" href="${convHref(r)}">${t("Open")}${K("⏎")}</a>`;
   if (r.kind === "ask") {
     const m = pressable(r) ? hn.menus.get(r.key) : undefined, live = offered(m), q = live ? m.title : r.text;
-    main = !live && r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : `<div class="dq${live ? " live" : ""}">${esc(live ? q : r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
+    main = !live && r.asks?.length > 1 ? `<ol class="dqs">${r.asks.map((y) => `<li>${esc(y)}</li>`).join("")}</ol>` : live ? titleHtml(m, "dq live") : `<div class="dq">${esc(r.asks?.[0] || plain(q) || t("waits for your answer"))}</div>`;
     if (live) main += `<div class="q-auto" data-auto></div><div class="dopts">${choices(m).map((o) => `<button data-n="${o.n}">${K(o.n)}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span></button>`).join("")}</div>`;
     // A reply box only where no menu waits on the session's screen: a choice that cannot be shown here is answered in the session.
     else if (pressable(r) && !r.menuOnly && ((inWords(r) && !m) || (m === null && r.job?.phase !== "waiting"))) main += doubtNote(r) + replyBox();
@@ -2477,6 +2483,8 @@ async function recordOf(ctx) {
 // pressed. A step: { key: (menu) => the key, or "" for none, n: (menu) => what it is pressed on (pickOf), need: (menu) => can it be pressed now, wait }.
 // The first goes out for the screen as it was shown. The next ones find a screen that the one before has changed: it is read again, must
 // be the same question (goesOn) in the state that the key needs, and the key goes out for that screen. Returns false, having said so, when it had to stop.
+// For Enter a step has the `answer` that the user confirmed (answerOf): never taken from the screen as it has become since.
+const K_ENTER = "\r";
 async function answerKeys(ctx, q, steps) {
   let n = 0;
   const stop = async (why, changed) => {
@@ -2486,12 +2494,12 @@ async function answerKeys(ctx, q, steps) {
   if (!signed(q.menu)) return stop(t("That machine runs an older Quarterdeck, which cannot tell its questions apart — answer in the Terminal view, or update it"));
   const read = async () => (await api(nb(ctx.node) + "/api/prompt", { target: ctx.target })).menu;
   let m = q.menu;
-  for (const { key, n: on, need = () => true, wait } of steps) {
+  for (const { key, n: on, need = () => true, answer, wait } of steps) {
     if (ctx !== cur) return stop(t("You had left the conversation"));
     try { for (let i = 0; n && i < 8; i++) { m = await read(); if (goesOn(q.menu, m) && need(m)) break; await new Promise((r) => setTimeout(r, 120)); } } catch (e) { return stop(e.message); }
     if (n ? !goesOn(q.menu, m) || !need(m) : !need(m)) return stop(t("The question changed"), true);
     const data = key(m); if (!data) continue;
-    const shown = shownAs(m, ctx.kind === "job" ? await q.act : 0, q.token, on?.(m));
+    const shown = shownAs(m, ctx.kind === "job" ? await q.act : 0, q.token, on?.(m), data === K_ENTER ? answer : undefined);
     if (!checksShown(ctx.node)) return stop(t("That machine runs an older Quarterdeck, which cannot tell its questions apart — answer in the Terminal view, or update it"));
     if (ctx !== cur) return stop(t("You had left the conversation"));
     try { await api(nb(ctx.node) + "/api/keys", { target: ctx.target, data, shown }); } catch (e) { return stop(e.changed ? t("The question changed") : e.message, e.changed); }
@@ -2557,19 +2565,19 @@ function renderPrompt(m, sure) {
   const q = (ctx.promptQ = { menu: m, act: same ? same.act : recordOf(ctx), token: same ? same.token : newToken() });      // what this card shows; redrawn (a tick) it is still the same question
   voiceAsk();
   const inLabel = m.options.find((o) => o.n === inputN)?.label || "";
-  const typedNow = /^Type something\b/i.test(inLabel) ? "" : inLabel;      // what the terminal already holds in that field
+  const typedNow = m.field ? inLabel : "";      // what the terminal already holds in that field
   const hadFocus = document.activeElement?.classList?.contains("pc-text");
   const review = m.options.some((o) => /^Submit answers/i.test(o.label));
   // One multi-select question on its own: there is no next question — "Next" (Tab) only moved the cursor to the Submit
   // row and then did nothing. It gets one button that submits: Tab to that row (unless already there), then Enter.
   const lone = m.multiSelect && !m.hasTabs;
-  const hint = t(review ? "Check the answers, then tap “Submit answers”" : lone ? "Tick as many as you like, then tap Submit" : m.multiSelect ? "Tick as many as you like, then tap Next ›" : m.hasTabs ? "Pick one — it moves to the next question" : ""), still = m.typing ? t("The cursor is in the text field there: write your answer below, or leave the field with ↑ to choose.") : "";
+  const hint = t(review ? "Check the answers, then tap “Submit answers”" : lone ? "Tick as many as you like, then tap Submit" : m.multiSelect ? "Tick as many as you like, then tap Next ›" : m.hasTabs ? "Pick one — it moves to the next question" : ""), still = m.typing ? t("The cursor is in the text field there: write your answer below, or leave the field with ↑ to choose.") + (m.field && cur.promptDraft && m.field !== cur.promptDraft.replace(/\s+/g, "") ? " " + t("In the field there now: {x}", { x: m.options.find((o) => o.n === m.input)?.label || "" }) : "") : "";
   // Back/Next sit in the header so they stay visible on a phone without scrolling the card.
   const nav = lone ? `<span class="pc-nav"><button data-submit class="primary">${t("Submit ✓")}</button></span>`
     : m.hasTabs || m.multiSelect ? `<span class="pc-nav"><button data-k="back">${t("‹ Back")}</button>${review ? "" : `<button data-k="next" class="primary">${t("Next ›")}</button>`}</span>` : "";
   // (Arrows only where they lead to something a tap does not. With the cursor off "Yes", a permission question no longer says whether numbers choose.)
   el.innerHTML = `<div class="pc-head"><span class="chip blocked">${t("waiting for your choice")}</span>${steps ? `<span class="pc-tabs">${steps}</span>` : ""}${nav}</div>
-    ${m.title ? `<div class="pc-title">${esc(m.title)}</div>` : ""}
+    ${titleHtml(m, "pc-title")}
     <div class="q-auto" data-auto>${esc(autoText(m))}</div>
     ${still || hint ? `<div class="pc-hint">${esc(still || hint)}</div>` : ""}
     <div class="pc-opts">${m.options.map((o) => {
@@ -2580,7 +2588,7 @@ function renderPrompt(m, sure) {
       return `<button class="${cls}" data-n="${o.n}">${mark} ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</button>`;
     }).join("")}</div>
     <div class="pc-foot">${m.typing || m.multiSelect ? '<button data-k="up">↑</button><button data-k="down">↓</button>' : ""}<button data-k="enter">${t("⏎ Enter")}</button><button data-k="esc">Esc</button></div>`;
-  const at = (m) => m.options.find((o) => o.selected)?.n ?? 0, enter = { key: () => K.enter, n: at };                    // Enter is for the row that has the cursor
+  const at = (m) => m.options.find((o) => o.selected)?.n ?? 0, M = () => (ctx === cur && ctx.promptMenu) || m, enter = () => ({ key: () => K.enter, n: at, answer: answerOf(M()) });                    // Enter is for the row that has the cursor, and hands in what the card shows
   el.querySelectorAll("button.pc-opt").forEach((b) => (b.onclick = async () => {
     b.classList.add("sending"); const n = +b.dataset.n; await answerKeys(ctx, q, [{ key: () => String(n), n: () => n }]); b.classList.remove("sending");
   }));
@@ -2595,16 +2603,18 @@ function renderPrompt(m, sure) {
       const inField = (m) => m.typing && m.input === inputN, field = () => inputN, down = (m) => (m.onSubmit ? K.up : at(m) < inputN ? K.down.repeat(inputN - at(m)) : ""), steps = [];
       if (m.multiSelect) steps.push({ key: (m) => (m.typing || m.options.find((o) => o.n === inputN)?.checked ? "" : String(inputN)), n: field, wait: 180 }, { key: (m) => (m.typing ? "" : down(m)), wait: 180 });
       else steps.push({ key: (m) => (m.typing ? "" : String(inputN)), n: field, wait: 180 });
-      steps.push({ key: () => "\x15", n: field, need: inField, wait: 80 }, { key: () => `\x1b[200~${text}\x1b[201~`, n: field, need: inField, wait: 200 },
-        { ...enter, need: (m) => inField(m) && !/^Type something(?: else)?[.…]?$/.test(m.options[inputN - 1].label) });          // Enter only when the text has arrived
+      // Ctrl+U clears one line: again while there is something. What cannot be cleared is somebody's text: then nothing is written.
+      for (let i = 0; i < 6; i++) steps.push({ key: (m) => (m.field ? "\x15" : ""), n: field, need: inField, wait: 120 });
+      steps.push({ key: () => `\x1b[200~${text}\x1b[201~`, n: field, need: (m) => inField(m) && m.field === "", wait: 200 },
+        { ...enter(), answer: answerOf({ options: M().options.map((o) => ({ ...o, checked: o.checked || (m.multiSelect && o.n === inputN) })) }, text), need: (m) => inField(m) && !!m.field });          // Enter only when the text has arrived, and for this text
       if (await answerKeys(ctx, q, steps)) ctx.promptDraft = ""; else btn.disabled = false;
     };
     el.querySelector(".pc-send").onclick = sendText;
     box.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendText(); } };
   }
-  el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => answerKeys(ctx, q, [b.dataset.k === "enter" ? enter : { key: () => K[b.dataset.k] }])));
+  el.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => answerKeys(ctx, q, [b.dataset.k === "enter" ? enter() : { key: () => K[b.dataset.k] }])));
   const sub = el.querySelector("[data-submit]");
-  if (sub) sub.onclick = async () => { sub.disabled = true; if (!(await answerKeys(ctx, q, [{ key: (m) => (m.onSubmit ? "" : m.typing ? K.enter : K.next), n: at, wait: 250 }, { ...enter, need: (m) => m.onSubmit }]))) sub.disabled = false; };
+  if (sub) sub.onclick = async () => { sub.disabled = true; if (!(await answerKeys(ctx, q, [{ key: (m) => (m.onSubmit ? "" : m.typing ? K.enter : K.next), n: at, answer: answerOf(M()), wait: 250 }, { ...enter(), need: (m) => m.onSubmit }]))) sub.disabled = false; };
 }
 
 // ───────────── turn dots: one dot per message of yours, to jump back to where a turn began ─────────────

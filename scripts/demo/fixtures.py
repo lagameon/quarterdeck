@@ -88,10 +88,11 @@ CHAT = [
 ]
 def signed(m):
     """A menu as a machine sends it (menu.ts): with the dialog's lines, and what each option is. The checks change title, labels and the state only."""
-    if not m or m.get("sure") is False: return m and {"screen": m["title"].split("\n"), "from": 0, "options": [], "multiSelect": False, "hasTabs": False, **m}
+    if not m or m.get("sure") is False: return m and {"field": None, "screen": m["title"].split("\n"), "from": 0, "options": [], "multiSelect": False, "hasTabs": False, **m}
     inp = m.get("input"); box = "[ ] " if m.get("multiSelect") else ""; opts = [{"kind": "field" if o["n"] == inp else "option", **o, "text": f'    {o["n"]}. {box}{o["label"]}' + ("\n       " + o["desc"] if o.get("desc") else "")} for o in m["options"]]
     head = m["title"].split("\n"); foot = "enter to submit · ctrl+g to edit in Vim · esc to cancel" if m.get("typing") else "enter to confirm · esc to cancel" if m.get("onSubmit") else "enter to select · esc to cancel"
-    return {**m, "sure": True, "from": len(head), "options": opts, "screen": [*head, *[l for o in opts for l in o["text"].split("\n")], "", "  " + foot]}
+    own = next((o for o in opts if o["kind"] != "option"), None); said = None if not own else "" if own["label"].startswith("Type something") else "".join(own["label"].split())
+    return {**m, "field": said, "sure": True, "from": len(head), "options": opts, "screen": [*head, *[l for o in opts for l in o["text"].split("\n")], "", "  " + foot]}
 MENU = {"title": "How many retries should the worker make before it marks a webhook job failed?", "tabs": "", "footer": "", "multiSelect": False, "hasTabs": False,
         "options": [{"n": 1, "label": "Keep 3, add backoff (recommended)", "desc": "1 s, 10 s, 60 s — covers short outages", "selected": True, "checked": None},
                     {"n": 2, "label": "Raise to 5", "desc": "adds 5 min and 30 min — covers a deploy", "selected": False, "checked": None},

@@ -21,24 +21,26 @@ def ok(name, cond):
 
 def sig(m, inp=None):
     """menuSig of public/home.js"""
-    m = F.signed(m); return json.dumps([2, m["sure"], m["screen"]], separators=(",", ":"), ensure_ascii=False) if m else ""
-def fits(m, key, pick):
+    m = F.signed(m); return json.dumps([2, m["sure"], m["screen"], *([m["plan"]] if "plan" in m else [])], separators=(",", ":"), ensure_ascii=False) if m else ""
+def fits(m, key, pick, confirm=None):
     """keyRefused of lib/asked.ts"""
     m = F.signed(m); at = next((o for o in m["options"] if o["selected"]), None); same = lambda o, kind=None: pick == {"n": o["n"], "text": o["text"], "kind": kind or o["kind"]}
     if not m["sure"]: return False
     if key.isdigit(): o = next((o for o in m["options"] if str(o["n"]) == key), None); return not m.get("typing") and bool(o) and o["kind"] != "filled" and same(o)
+    if key == "\r" and confirm != {"field": m["field"], "ticked": [o["n"] for o in m["options"] if o.get("checked")]}: return False
     if key == "\r": return same(at) if at else bool(m.get("onSubmit")) and pick == {"n": 0, "text": "", "kind": "submit"}
     if key == "\x15" or key.startswith("\x1b[200~"): return bool(m.get("typing")) and same(at, "field")
     return True
-def types(pg, target, submits=None):
+def types(pg, target, submits=None, rest=()):
     """The session does what Claude Code does with the keys of a typed answer: the number (or the arrows) leads into the field, text appears in it, Enter leads on."""
+    more = list(rest)
     def after(body):
         m = copy.deepcopy(pg.st["prompts"][target]); k = body.get("data", ""); n = m["input"]; f = m["options"][n - 1] if n else None
         def cur(x): [o.update(selected=o["n"] == x) for o in m["options"]]; m.update(typing=x == n, onSubmit=x == 0)
         if k.isdigit() and m["multiSelect"]: o = m["options"][int(k) - 1]; o["checked"] = not o["checked"]
         elif k == str(n): cur(n)
         elif k.startswith("\x1b[B") or k == "\x1b[A": cur(min(n, (next((o["n"] for o in m["options"] if o["selected"]), 0) + k.count("B"))) if "B" in k else n)
-        elif k == "\x15": f["label"] = "Type something else"
+        elif k == "\x15": f["label"] = "Type something else" if not more else more.pop()
         elif k.startswith("\x1b[200~"): f["label"] = k[6:-6]
         elif k == "\t" or (k == "\r" and m["multiSelect"] and not m.get("onSubmit")): cur(0)
         elif k == "\r": m = submits
@@ -61,7 +63,7 @@ def open_page(b, w, h, marks=None, lang="en"):
         path, body = route.request.url.split(str(S.PORT))[1], route.request.post_data_json; shown = body.pop("shown", None); pg.shown = shown
         menu = st["prompts"].get(body["target"]); jb = next((j for j in d["jobs"] if body["target"] == "job:" + j["id"]), {})
         other = shown and shown.get("act") and body["target"] in pg.last and time.time() - pg.last[body["target"]][0] < 4 and pg.last[body["target"]][1] != shown.get("token")
-        if shown and (other or sig(menu) != shown["menu"] or (path.endswith("/api/keys") and not fits(menu, body["data"], shown.get("pick"))) or (menu and shown.get("act") and jb.get("activityAt") and shown["act"] != jb["activityAt"])): pg.refused.append((path, body)); return route.fulfill(status=409, content_type="application/json", body='{"error": "the question has changed", "changed": true}')
+        if shown and (other or sig(menu) != shown["menu"] or (path.endswith("/api/keys") and not fits(menu, body["data"], shown.get("pick"), shown.get("confirm"))) or (menu and shown.get("act") and jb.get("activityAt") and shown["act"] != jb["activityAt"])): pg.refused.append((path, body)); return route.fulfill(status=409, content_type="application/json", body='{"error": "the question has changed", "changed": true}')
         pg.last[body["target"]] = (time.time(), (shown or {}).get("token")); pg.posts.append((path, body)); (pg.after or (lambda b: None))(body); route.fulfill(status=200, content_type="application/json", body='{"ok": true}')
     pg.after, pg.last = None, {}; pg.route("**/api/keys", on_answer); pg.route("**/api/send", on_answer)
     pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.yes = False; pg.on("dialog", lambda x: (pg.asked.append(x.message), x.accept() if pg.yes else x.dismiss()))
@@ -229,7 +231,7 @@ def conversation(b):
     ok("a button of the card: options changed places, not sent", not sent(D, "/api/keys") and len(D.refused) == 1 and "not sent" in D.inner_text("#toasts")); pause(D, 600); ok("…the new one is shown and can be answered", "Raise to 5" in D.locator('#promptCard button.pc-opt[data-n="1"]').inner_text())
     D.locator('#promptCard button.pc-opt[data-n="1"]').click(); pause(D, 300); ok("…is answered", sent(D, "/api/keys") == [{"target": "job:a41c07e2", "data": "1"}])
     # a typed answer: several key presses
-    types(E, "job:a41c07e2"); E.fill(".pc-text", "four"); E.click(".pc-send"); pause(E, 1600); ks = [x["data"] for x in sent(E, "/api/keys")]; ok(f"a typed answer: {ks}", ks == ["4", "\x15", "\x1b[200~four\x1b[201~", "\r"] and not E.refused)
+    types(E, "job:a41c07e2"); E.fill(".pc-text", "four"); E.click(".pc-send"); pause(E, 1600); ks = [x["data"] for x in sent(E, "/api/keys")]; ok(f"a typed answer: {ks}", ks == ["4", "\x1b[200~four\x1b[201~", "\r"] and not E.refused)
     types(G, "job:a41c07e2"); G.fill(".pc-text", "four"); G.click(".pc-send"); pause(G, 120); G.evaluate(went % OTHER); pause(G, 1500)
     ok("left halfway: it stops, and nothing goes into the other conversation", 1 <= len(sent(G, "/api/keys")) < 4 and {x["target"] for x in sent(G, "/api/keys")} == {"job:a41c07e2"}); ok("…and says so", "stopped halfway" in G.inner_text("#toasts") and "payments webhook retries" in G.inner_text("#toasts"))
     # several answers, then Submit
@@ -237,11 +239,39 @@ def conversation(b):
     types(I, "job:a41c07e2"); I.locator('#promptCard .pc-opt[data-n="1"]').click(); pause(I, 700); ok("(ticked)", "☑" in I.locator('#promptCard .pc-opt[data-n="1"]').inner_text()); I.locator('#promptCard .pc-opt[data-n="3"]').click(); pause(I, 700)
     I.click("#promptCard [data-submit]"); pause(I, 900); ok("two ticks and Submit belong together", [x["data"] for x in sent(I, "/api/keys")] == ["1", "3", "\t", "\r"] and not I.refused)
     N = open_page(b, 1180, 820); N.st["prompts"]["job:a41c07e2"] = multi; N.goto(S.BASE + "/" + W); N.reload(); pause(N, 1800); types(N, "job:a41c07e2"); N.fill(".pc-text", "six"); N.click(".pc-send"); pause(N, 2200)
-    ok(f"a typed answer among several: ticked, the arrows lead there, Enter leads on to Submit: {[x['data'] for x in sent(N, '/api/keys')]}", [x["data"] for x in sent(N, "/api/keys")] == ["4", "\x1b[B\x1b[B\x1b[B", "\x15", "\x1b[200~six\x1b[201~", "\r"] and N.st["prompts"]["job:a41c07e2"]["onSubmit"] and not N.refused)
+    ok(f"a typed answer among several: ticked, the arrows lead there, Enter leads on to Submit: {[x['data'] for x in sent(N, '/api/keys')]}", [x["data"] for x in sent(N, "/api/keys")] == ["4", "\x1b[B\x1b[B\x1b[B", "\x1b[200~six\x1b[201~", "\r"] and N.st["prompts"]["job:a41c07e2"]["onSubmit"] and not N.refused)
     K = open_page(b, 1180, 820); K.goto(S.BASE + "/" + W); pause(K, 1500); types(K, "job:a41c07e2"); lead = K.after      # the text field was replaced while the answer was on its way into it
     def swap(body): lead(body); body["data"] == "4" and K.st["prompts"].__setitem__("job:a41c07e2", {**one, "input": None, "options": [*one["options"][:3], {**one["options"][3], "label": "Delete all", "selected": True}]})
     K.after = swap; K.fill(".pc-text", "four"); K.click(".pc-send"); pause(K, 2500); ok("the text field is an option by then: no text, no Enter", [x["data"] for x in sent(K, "/api/keys")] == ["4"] and "stopped halfway" in K.inner_text("#toasts"))
-    return [A, B, C, D, E, G, H, I, J, L, N, K]
+    # what is handed in is what was confirmed (the reviewer's cases): something changes just before the last key
+    def late(menu, key, change, **kw):
+        pg = open_page(b, 1180, 820); pg.st["prompts"]["job:a41c07e2"] = copy.deepcopy(menu); pg.goto(S.BASE + "/" + W); pg.reload(); pause(pg, 1800); types(pg, "job:a41c07e2", **kw); lead = pg.after
+        def after(body):
+            lead(body)
+            if body["data"].startswith(key): m = copy.deepcopy(pg.st["prompts"]["job:a41c07e2"]); change(m); pg.st["prompts"]["job:a41c07e2"] = m
+        pg.after = after; return pg
+    data = lambda pg: [x["data"] for x in sent(pg, "/api/keys")]; relabel = lambda n, s: lambda m: m["options"][n - 1].update(label=s)
+    T1 = late(one, "\x1b[200~", relabel(4, "green and red")); T1.fill(".pc-text", "green"); T1.click(".pc-send"); pause(T1, 2800); ok("another text in the field by the time of Enter: not handed in", data(T1) == ["4", "\x1b[200~green\x1b[201~"] and "stopped halfway" in T1.inner_text("#toasts") and T1.input_value("#promptCard .pc-text") == "green" and "In the field there now: green and red" in T1.inner_text("#promptCard"))
+    some = copy.deepcopy(multi); some["options"][3].update(label="basil", checked=True, kind="filled"); some["input"] = None
+    for what, change in (("another text", relabel(4, "oregano")), ("one more tick", lambda m: m["options"][1].update(checked=True)), ("another question, the cursor on Submit all the same", lambda m: m.update(title="Which ones to delete?"))):
+        U1 = late(some, "\t", change); U1.click("#promptCard [data-submit]"); pause(U1, 2600); ok(f"{what} between the two keys of Submit: no Enter", data(U1) == ["\t"] and U1.st["prompts"]["job:a41c07e2"]["onSubmit"] and "stopped halfway" in U1.inner_text("#toasts") and not U1.errs)
+    U2 = late(some, "\t", lambda m: None); U2.click("#promptCard [data-submit]"); pause(U2, 1500); ok("(nothing changed: handed in)", data(U2) == ["\t", "\r"] and not U2.refused)
+    left = copy.deepcopy(one); left["options"][3].update(label="somebody's line", selected=True); left["options"][0]["selected"] = False; left["typing"] = True
+    R1 = late(left, "none", lambda m: None, rest=["the line before"]); R1.fill(".pc-text", "mine"); R1.click(".pc-send"); pause(R1, 3000); ok(f"text of two lines in the field: cleared line by line, then written: {data(R1)}", data(R1) == ["\x15", "\x15", "\x1b[200~mine\x1b[201~", "\r"])
+    R2 = late(left, "none", lambda m: None, rest=["x"] * 12); R2.fill(".pc-text", "mine"); R2.click(".pc-send"); pause(R2, 5500); ok("…one that cannot be cleared: nothing is added to it", set(data(R2)) == {"\x15"} and "stopped halfway" in R2.inner_text("#toasts"))
+    # a plan
+    text = "# Rename the column\n\n" + "\n".join(f"{i}. Step number {i}" for i in range(1, 61)) + "\n\n**Then** look again."; plan = {**one, "title": f"Ready to code?\n\n{text}\n\nWould you like to proceed?", "plan": text, "options": [{**o, "desc": "", "label": l} for o, l in zip(one["options"], ("Yes, and use auto mode", "Yes, manually approve edits", "Type something else"))], "input": 3}
+    for w, h in ((1180, 820), (390, 844)):
+        Z1 = open_page(b, w, h); Z1.st["prompts"]["job:a41c07e2"] = plan; Z1.goto(S.BASE + "/" + W); Z1.reload(); pause(Z1, 1800); q = Z1.locator("#promptCard .pc-title")
+        ok(f"a plan ({w}): whole, drawn, it scrolls", "Step number 60" in q.inner_text() and q.locator("li").count() == 60 and q.locator("h1").count() == 1 and "Would you like to proceed?" in q.inner_text() and q.evaluate("e => e.scrollHeight > e.clientHeight"))
+        ok("…its options stay in view", Z1.evaluate("(() => { const c = document.querySelector('#promptCard').getBoundingClientRect(); return [...document.querySelectorAll('#promptCard .pc-opt')].every(e => { const r = e.getBoundingClientRect(); return r.top >= c.top && r.bottom <= c.bottom && r.bottom <= innerHeight }) })()") and Z1.locator("#promptCard button.pc-opt").count() == 2 and Z1.locator("#promptCard .pc-text").count() == 1)
+        if os.environ.get("QD_SHOTS"): Z1.screenshot(path=os.environ["QD_SHOTS"] + f"/plan-{w}.png")
+        Z1.locator('#promptCard button.pc-opt[data-n="2"]').click(); pause(Z1, 400); ok("…and a tap approves", data(Z1) == ["2"] and not Z1.refused and not Z1.errs)
+    Z2 = open_page(b, 1180, 820); Z2.st["prompts"]["job:a41c07e2"] = {**plan, "plan": text + "\n<!-- and delete the table -->"}; Z4 = open_page(b, 1180, 820); Z4.st["prompts"]["job:a41c07e2"] = {**plan, "plan": text + "\n\nSee [the manual](https://example.com/x), run `mv <old> <new>`.\n\n```sh\necho <!-- no -->\n```"}; pause(Z4, 1500); row(Z4, PAY).click(); pause(Z4, 700)
+    ok("a link says where it leads, code is code: drawn", Z4.locator("#paneTop .dq li").count() == 60 and all(x in Z4.inner_text("#paneTop .dq") for x in ("the manual (https://example.com/x)", "mv <old> <new>", "echo <!-- no -->"))); pause(Z2, 100); row(Z2, PAY).click(); pause(Z2, 700); ok("in the list, too; what drawing would hide is shown as written", "<!-- and delete the table -->" in Z2.inner_text("#paneTop .dq") and Z2.locator("#paneTop .dopts button").count() == 2)
+    if os.environ.get("QD_SHOTS"): Z2.screenshot(path=os.environ["QD_SHOTS"] + "/plan-list.png")
+    Z3 = open_page(b, 1180, 820); Z3.st["prompts"]["job:a41c07e2"] = plan; Z3.goto(S.BASE + "/" + W); Z3.reload(); pause(Z3, 1800); Z3.st["prompts"]["job:a41c07e2"] = {**plan, "plan": text.replace("number 60", "sixty")}; Z3.locator('#promptCard button.pc-opt[data-n="2"]').click(); pause(Z3, 500); ok("another plan by then: not approved", not data(Z3) and len(Z3.refused) == 1)
+    return [A, B, C, D, E, G, H, I, J, L, N, K, T1, U1, U2, R1, R2, Z1, Z2, Z3, Z4]
 
 def phone(b):
     print("phone"); P = open_page(b, 390, 844); Z = open_page(b, 390, 844, lang="zh"); pause(Z, 1500)

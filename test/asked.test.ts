@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canListen, portTest } from "./port";
 import { askedElse, spokenSince } from "../lib/asked";
-import { menuSig, pickOf } from "../public/home.js";
+import { answerOf, menuSig, pickOf } from "../public/home.js";
 import { parseMenu } from "../menu";
+import dialogs from "./fixtures/dialogs.json";
 
 const RULE = "─".repeat(60), dialog = (...labels: string[]) => [RULE, "  Which colour?", "", ...labels.map((l, i) => `  ${i ? " " : "❯"} ${i + 1}. ${l}`), "", "  ↑/↓ to navigate · enter to select · esc to cancel", RULE], menu = (...labels: string[]) => parseMenu(dialog(...labels));
 const line = (type: string, ts: number, more = {}) => JSON.stringify({ type, timestamp: new Date(ts).toISOString(), message: { content: "x" }, ...more });
@@ -84,10 +85,18 @@ portTest("the server writes an answer only while its question stands; one answer
 }, 30_000);
 portTest("no Enter into a question: not when one is there, and not when it comes up between the text and the Enter (reviewer's case)", async () => {
   const target = "job:aaaa1111", rule = "─".repeat(60), before = typed(), send = (text: string) => post("/api/send", { target, text }), menuUp = async () => !!(await post("/api/prompt", { target })).d.menu;
-  draw("Red", "Blue"); await until(menuUp); const a = await send("hello"); expect(a.status).toBe(409); expect(a.d.error).toContain("waiting at a question"); expect(typed()).toBe(before);
+  draw("Red", "Blue"); await until(async () => (await post("/api/prompt", { target })).d.menu?.options.length === 2); const a = await send("hello"); expect(a.status).toBe(409); expect(a.d.error).toContain("waiting at a question"); expect(typed()).toBe(before);
   writeFileSync(join(T, "menu"), readFileSync(screen)); writeFileSync(screen, `working\r\n${rule}\r\n❯ \r\n${rule}\r\n`); await until(async () => !(await menuUp()));
   const b = await send("ask me"); expect(b.status).toBe(409); expect(b.d.error).toContain("input box"); await Bun.sleep(300); expect(typed().slice(before.length)).toBe("\x1b[200~ask me\x1b[201~");      // the text, and no Enter
   writeFileSync(screen, `working\r\n${rule}\r\n❯ \r\n${rule}\r\n`); await until(async () => !(await menuUp())); expect((await send("fine")).d.ok).toBe(true); expect(typed().endsWith("fine\x1b[201~\r")).toBe(true); draw("Red", "Blue");
+}, 30_000);
+portTest("no message into a question that cannot be read; an Enter hands in what was confirmed (reviewer's cases)", async () => {
+  const target = "job:aaaa1111", show = (l: string[]) => writeFileSync(screen, l.join("\r\n")), D = dialogs as Record<string, string[]>, on = D["several answers, on Submit"], before = typed(), menu = async () => (await post("/api/prompt", { target })).d.menu;
+  show(on.map((x) => x.replace("Sliced cooked ham topping", "2. Remove"))); expect(await until(async () => (await menu())?.sure === false)).toBe(true);
+  for (const shown of [undefined, { menu: "" }, null]) { const r = await post("/api/send", { target, text: "hello", ...(shown === undefined ? {} : { shown }) }); expect(r.status).toBe(409); expect(r.d.error).toContain("cannot be read here"); expect(r.d.ok).toBeUndefined(); } await Bun.sleep(400); expect(typed()).toBe(before);
+  show(on); await until(async () => (await menu())?.onSubmit); const m = await menu(), confirm = answerOf(m), enter = (over: object = {}) => post("/api/keys", { target, data: "\r", shown: { menu: menuSig(m), pick: pickOf(m, 0), confirm, ...over } });
+  for (const [a, b] of [["2. [ ]", "2. [✔]"], ["basil", "oregano"]]) { show(on.map((x) => x.replace(a, b))); await until(async () => JSON.stringify(answerOf(await menu())) !== JSON.stringify(confirm)); const now = await menu(); expect(now.onSubmit).toBe(true); expect((await enter({ menu: menuSig(now), pick: pickOf(now, 0) })).d.why).toBe("other"); }
+  show(on); await until(async () => JSON.stringify(answerOf(await menu())) === JSON.stringify(confirm)); expect((await enter({ confirm: undefined })).status).toBe(409); expect(typed()).toBe(before); expect((await enter()).status).toBe(200); await until(() => typed() !== before); expect(typed()).toBe(before + "\r"); draw("Red", "Blue");
 }, 30_000);
 portTest("put off or dealt with ends when the session is seen at work, with no page open", async () => {
   const later = () => JSON.parse(readFileSync(join(conf, "marks.json"), "utf8")).later;

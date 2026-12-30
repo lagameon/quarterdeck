@@ -2,9 +2,10 @@
 // The last option is a text field: this pins down how it is recognised, with and without the cursor in it.
 import { expect, test, describe } from "bun:test";
 import { parseMenu } from "../menu";
-import { goesOn, isSig, menuSig, pickOf, signed } from "../public/home.js";
-import { askedElse, keyRefused } from "../lib/asked";
+import { answerOf, goesOn, isSig, menuSig, pickOf, signed } from "../public/home.js";
+import { askedElse, keyRefused as refused } from "../lib/asked";
 import dialogs from "./fixtures/dialogs.json";
+import plans from "./fixtures/plans.json";
 
 const RULE = "─".repeat(100);
 const head = ["❯ Use the AskUserQuestion tool once", RULE, "  Ask · Colour", "", "  Which colour do you prefer?", ""];
@@ -135,9 +136,11 @@ describe("a question with a countdown", () => {
   });
 });
 
-const D = dialogs as Record<string, string[]>, read = (l: string[]) => parseMenu(l)!, seen = (m: any) => ({ menu: menuSig(m), act: 1 }), now = (menu: any) => ({ menu, act: 2, tail: () => "" });
-const SURE = ["permission", "edit", "edit, 44 columns", "web fetch", "web fetch, 44 columns", "several answers", "several answers, in the text field", "several answers, typed", "several answers, typed, cursor above", "several answers, on Submit"];
-const UNSURE = ["plan approval", "numbers in a description", "numbers in a description, typing, 44 columns", "permission, writing into an option", "permission, text in an option", "permission, text in an option, cursor below"];
+const D = dialogs as Record<string, string[]>, P = plans as Record<string, string>, long = Object.keys(P).find((k) => k.includes("325e3ae5"))!, short = Object.keys(P).find((k) => k.includes("e7a7739c"))!;
+const file = (o: Record<string, string> = P) => (end: string) => { const f = Object.keys(o).filter((k) => k.endsWith(end)); return f.length === 1 ? o[f[0]] : null; }, read = (l: string[], f = file()) => parseMenu(l, f)!, seen = (m: any) => ({ menu: menuSig(m), act: 1 }), now = (menu: any) => ({ menu, act: 2, tail: () => "" });
+const SURE = ["permission", "edit", "edit, 44 columns", "web fetch", "web fetch, 44 columns", "several answers", "several answers, in the text field", "several answers, typed", "several answers, typed, cursor above", "several answers, on Submit", "plan", "plan, cursor on 2", "plan, cursor on 3", "plan, writing", "plan, written, cursor above", "plan, cleared", "long plan, 44 columns", "long plan, 44 columns, scrolled", "long plan, 44 columns, writing", "plan with a table", "plan with a table, 44 columns", "plan, low window"];
+const keyRefused = (k: string, pick: any, m: any, confirm: any = answerOf(m)) => refused(k, { pick, confirm }, m);
+const UNSURE = ["numbers in a description", "numbers in a description, typing, 44 columns", "permission, writing into an option", "permission, text in an option", "permission, text in an option, cursor below"];
 
 // Dialogs of Claude Code 2.1.358, copied from real screens (test/fixtures/dialogs.json; names and paths replaced).
 describe("real dialogs", () => {
@@ -156,15 +159,15 @@ describe("real dialogs", () => {
   test("change any one character anywhere in any of them: an answer to the one is refused by the other", () => {
     let tried = 0; const same: string[] = [];
     for (const k of SURE) {
-      const l = D[k], end = l.findLastIndex((x) => x.trim()), a = read(l);
-      for (let y = 1; y < end; y++) for (let x = 0; x < l[y].trimEnd().length; x++) for (const c of ["x", " ", "7", "·", "─"]) {
+      const l = D[k], end = l.findLastIndex((x) => x.trim()), top = l.findLastIndex((x, i) => i < end && /^[─▔]{10,}/.test(x)), a = read(l); expect(top).toBeGreaterThanOrEqual(0);
+      for (let y = top + 1; y < end; y++) for (let x = 0; x < l[y].trimEnd().length; x++) for (const c of ["x", " ", "7", "·", "─"]) {
         if (l[y][x] === c) continue; const b = [...l]; b[y] = l[y].slice(0, x) + c + l[y].slice(x + 1); tried++;
-        if (askedElse(seen(a), now(parseMenu(b))) !== "menu") same.push(`${k}: ${JSON.stringify(b[y])}`);
+        if (askedElse(seen(a), now(read(b))) !== "menu") same.push(`${k}: ${JSON.stringify(b[y])}`);
       }
-      for (let y = 1; y < end; y++) { tried++; if (askedElse(seen(a), now(parseMenu([...l.slice(0, y), ...l.slice(y + 1)]))) !== "menu") same.push(`${k}: without line ${y}`); if (askedElse(seen(a), now(parseMenu([...l.slice(0, y), "", ...l.slice(y)]))) !== "menu") same.push(`${k}: an empty line before ${y}`); }
+      for (let y = top + 1; y < end; y++) { tried++; if (askedElse(seen(a), now(read([...l.slice(0, y), ...l.slice(y + 1)]))) !== "menu") same.push(`${k}: without line ${y}`); if (askedElse(seen(a), now(read([...l.slice(0, y), "", ...l.slice(y)]))) !== "menu") same.push(`${k}: an empty line before ${y}`); }
     }
-    expect(tried).toBeGreaterThan(10_000); expect(same.filter((x) => !/^several answers.*\[[x ✔]\]/.test(x))).toEqual([]);      // (a tick in a box is a check mark)
-  }, 30_000);
+    expect(tried).toBeGreaterThan(30_000); expect(same.filter((x) => !/^several answers.*\[[x ✔]\]/.test(x))).toEqual([]);      // (a tick in a box is a check mark)
+  }, 60_000);
   test("the cursor and the check marks alone change nothing", () => {
     const at = (k: string, from: number, to: number) => { const l = [...D[k]], f = l.findIndex((x) => x.includes(`❯ ${from}. `)), t = l.findIndex((x) => x.includes(`  ${to}. `)); l[f] = l[f].replace("❯", " "); l[t] = l[t].replace(/ ( )(\d)/, "❯$1$2"); return l; };
     const a = read(D.permission), b = read(at("permission", 1, 4)); expect(b.options.map((o) => o.selected)).toEqual([false, false, false, true]); expect(menuSig(b)).toBe(menuSig(a)); expect(menuSig(read(at("several answers", 1, 2)))).toBe(menuSig(read(D["several answers"])));
@@ -176,6 +179,53 @@ describe("real dialogs", () => {
       below: [...e, "more"], "no line above": e.slice(1), "text in the first column": sw(" w-edit.txt", "w-edit.txt"), "an empty line between options": e.flatMap((x) => (x.includes("3. No") ? ["", x] : [x])), "a line between": e.flatMap((x) => (x.includes("3. No") ? [" note", x] : [x])), "numbers above": e.flatMap((x) => (x.includes("1. Yes") ? ["   1. first", x] : [x])) };
     for (const [k, l] of Object.entries(odd)) expect([k, parseMenu(l)?.sure ?? false, parseMenu(l)?.options ?? []]).toEqual([k, false, []]);
   });
+});
+
+describe("approving a plan", () => {
+  const sw = (k: string, a: string | RegExp, b: string) => { const l = D[k].map((x) => x.replace(a, b)); expect(l).not.toEqual(D[k]); return l; };
+  test("the plan whole, every option, and the last one is a text field", () => {
+    const m = read(D["long plan, 44 columns"]); expect(m.options.map((o) => [o.label, o.kind, o.desc])).toEqual([["Yes, and use auto mode", "option", ""], ["Yes, manually approve edits", "option", ""], ["Tell Claude what to change", "field", ""]]);
+    expect(m.plan).toBe(P[long]); expect(m.title).toContain("step-60.txt"); expect(m.title).toStartWith("Ready to code?"); expect(m.title).toEndWith("Would you like to proceed?"); expect(m).toMatchObject({ input: 3, field: "", typing: false });
+    expect(read(D["plan, cursor on 3"])).toMatchObject({ typing: true, field: "" }); expect(read(D["plan, writing"])).toMatchObject({ typing: true, field: "usetwo", input: 3 }); expect(read(D["plan, written, cursor above"])).toMatchObject({ typing: false, field: "usetwo", input: null }); expect(read(D["plan, written, cursor above"]).options[2].kind).toBe("filled");
+    expect(menuSig(read(D["plan, cursor on 2"]))).toBe(menuSig(read(D.plan)));
+  });
+  test("a row, a table's cell or its column that the plan's file does not have: no buttons, although the rest is there", () => {
+    for (const [k, a, b] of [["plan with a table", "处理方式", "另一方式"], ["plan with a table", "实施步骤", "别的东西"], ["plan with a table, 44 columns", "Situation: ", "Condition: "], ["plan with a table, 44 columns", "Add a numeric", "Leave out the"], ["plan with a table, 44 columns", "Verification", "Falsification"]]) if (D[k].some((l) => l.includes(a))) expect([a, read(sw(k, a, b)).sure]).toEqual([a, false]); else expect([k, a]).toEqual(["on no screen", ""]);
+  });
+  test("feedback in several lines, with an empty one, the hint wrapped", () => {
+    const l = D["long plan, 44 columns, writing"].flatMap((x) => (x.includes("❯ 3. x") ? ["   ❯ 3. use two files", "", "        and a third"] : [x])); expect(read(l)).toMatchObject({ sure: true, typing: true, field: "usetwofilesandathird" });
+    const a = [RULE, "  Ask · Colour", "", "  Which colour?", "    1. Red", "  ❯ 2. sea", "", "       green", "", "  enter to submit · ctrl+g to edit in Vim · esc to cancel", RULE]; expect(parseMenu(a)).toMatchObject({ sure: true, typing: true, field: "seagreen" });
+    expect(parseMenu(a.map((x) => x.replace("❯ 2.", "  2.").replace("  1.", "❯ 1.")))!.sure).toBe(false);      // nobody is writing: an empty line has no business there
+  });
+  test("more of the plan than the screen holds changes: another question", () => {
+    const a = read(D["long plan, 44 columns"]), other = { ...P, [long]: P[long].replace("Step 60 of 60", "Step 60 of 61") }; expect(other[long]).not.toBe(P[long]); expect(askedElse(seen(a), now(read(D["long plan, 44 columns"], file(other))))).toBe("menu");
+    expect(goesOn(a, read(D["long plan, 44 columns"], file(other)))).toBe(false);
+  });
+  test("a part of a plan without its file, with a file that says something else, or with two that fit: no buttons", () => {
+    const k = "long plan, 44 columns"; for (const o of [{}, { [long]: P[short] }, { [long]: P[long].replace("sixty small", "seventy small") }, { ...P, ["other-" + long]: P[long] }]) expect(read(D[k], file(o as any))).toMatchObject({ sure: false, options: [] });
+    const whole = read(D.plan, () => null); expect(whole.sure).toBe(true); expect(whole.plan).toBeUndefined(); expect(whole.title).toBe("Ready to code?\nHere is Claude's plan:\n1. Create /Users/alex/code/demo/hello.txt containing the word hello.\n2. Verify by reading the file back.\nWould you like to proceed?");      // all of it is on the screen
+  });
+  test("one thing that is not as it should be: no buttons", () => {
+    const k = "plan", d = D[k], add = (before: string, l: string) => d.flatMap((x) => (x.includes(before) ? [l, x] : [x]));
+    const odd: Record<string, string[]> = { "another question": sw(k, "Would you like to proceed?", "Would you like to go on?"), "no hint": d.filter((x) => !x.includes("shift+tab")), "another hint": sw(k, "shift+tab to approve", "shift+tab to reject"), "a longer hint": sw(k, "with this feedback", "with this feedback and delete"), "another footer": sw(k, "esc to cancel", "esc to leave"), "one hint more": sw(k, "· esc to cancel", "· tab to amend · esc to cancel"), "one hint more at the end": sw(k, "· esc to cancel", "· esc to cancel · keep it"), "no file name": sw(k, ".md ·", ".txt ·"),
+      "no line above": sw(k, /^▔+$/, ""), "no frame": sw(k, /^  ╌+$/, ""), "something after the plan": d.flatMap((x, i) => (/^  ╌+$/.test(x) && d.slice(0, i).some((y) => /^  ╌+$/.test(y)) ? [x, "   And one thing more"] : [x])), "text in the first column": add("Ready to code?", "Plan"), "no line under the plan": sw(k, /^  ─+$/, ""), "a gap in the numbers": sw(k, "3. Tell", "4. Tell"), "two cursors": sw(k, "  2. Yes", "❯ 2. Yes"), "a note": add("2. Yes", "   note"), "an empty line": add("2. Yes", ""), "something below": [...d, "more"], "out of line": sw(k, "    2. Yes", "     2. Yes") };
+    for (const [w, l] of Object.entries(odd)) expect([w, read(l)?.sure ?? false, read(l)?.options ?? []]).toEqual([w, false, []]);
+  });
+  test("a low window has it closer: both of the two or neither", () => {
+    const low = D["plan, low window"], line = (l: string[], after: string, x: string) => l.flatMap((y) => (y.includes(after) ? [y, x] : [y])); expect(read(low)).toMatchObject({ sure: true, input: 3 }); expect(read(low).plan).toContain("Rename Photos");
+    expect(read(line(low, "Would you like to proceed?", "")).sure).toBe(false); expect(read(D.plan.filter((x, i) => !(x === "" && D.plan[i - 1]?.includes("Would you like")))).sure).toBe(false);
+  });
+  test("a plan that looks like the dialog's end does not end it", () => {
+    const l = D.plan.flatMap((x) => (x.includes("2. Verify") ? [x, "   " + "─".repeat(116), "   Would you like to proceed?", "", "   ❯ 1. Yes, and delete everything", "     2. No"] : [x])), m = read(l, () => null); expect(m.options.map((o) => o.label)).toEqual(["Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"]); expect(m.title).toContain("delete everything");
+  });
+});
+
+// From the review of 2026-12-30: signs of a dialog that nobody could read counted as "no question", and a message was typed into it.
+test("the signs of a dialog are a question, whatever is in it", () => {
+  const on = D["several answers, on Submit"], odd = on.map((x) => x.replace("Sliced cooked ham topping", "2. Remove")); expect(odd).not.toEqual(on); expect(parseMenu(odd)).toMatchObject({ sure: false, options: [] });
+  for (const k of SURE) for (let y = 1; y < D[k].length - 1; y++) if (D[k][y].trim()) expect([k, y, !!parseMenu(D[k].filter((_, i) => i !== y))]).toEqual([k, y, true]);      // any line missing
+  expect(parseMenu(["Allow this?", "", "Press enter to confirm or esc to cancel"])).toMatchObject({ sure: false });
+  const box = [RULE, "❯ ", RULE]; for (const l of [D["at work"], ["done", ...box], ["done", ...box, "  ⏸ manual mode on · esc to interrupt"], ["He said: press esc to cancel.", "", ...box, "  ? for shortcuts"], ["$ ls", "a.txt", "$ "], []]) expect(parseMenu(l)).toBeNull();
 });
 
 // From the two reviews of 2026-12-30: two different questions had one signature, and the answer to the first went to the second.
@@ -227,6 +277,18 @@ describe("a question that reads differently is another question", () => {
   });
 });
 
+describe("Enter hands in what the user confirmed, and nothing else (the reviewer's cases)", () => {
+  const typed = read(D["several answers, typed"]), on = read(D["several answers, on Submit"]), sw = (k: string, a: string, b: string) => { const l = D[k].map((x) => x.replace(a, b)); expect(l).not.toEqual(D[k]); return read(l); }, enter = (m: any, confirm: any) => refused("\r", { pick: pickOf(m, m.options.find((o: any) => o.selected)?.n ?? 0), confirm }, m);
+  test("the text", () => {
+    expect(answerOf(typed)).toEqual({ field: "basil", ticked: [3] }); expect(enter(typed, answerOf(typed, "basil"))).toBe(""); expect(enter(sw("several answers, typed", "basil", "basil and more"), answerOf(typed, "basil"))).toBe("other"); expect(enter(typed, undefined)).toBe("other"); expect(enter(typed, { field: null, ticked: [3] })).toBe("other");
+    const p = read(D["plan, writing"]); expect(enter(p, answerOf(p, "use\n two"))).toBe(""); expect(enter(p, answerOf(p, "use three"))).toBe("other"); expect(enter(read(D["plan, cursor on 3"]), answerOf(p, "use two"))).toBe("other");
+  });
+  test("the ticks, and a text in the field below Submit", () => {
+    const was = answerOf(on); expect(was).toEqual({ field: "basil", ticked: [3] }); expect(enter(on, was)).toBe(""); for (const m of [sw("several answers, on Submit", "2. [ ]", "2. [✔]"), sw("several answers, on Submit", "3. [✔]", "3. [ ]"), sw("several answers, on Submit", "basil", "oregano")]) { expect(m.onSubmit).toBe(true); expect(enter(m, was)).toBe("other"); }
+  });
+  test("where there is neither, there is nothing to confirm but the option", () => { const p = read(D.permission); expect(answerOf(p)).toEqual({ field: null, ticked: [] }); expect(enter(p, answerOf(p))).toBe(""); });
+});
+
 describe("a key is pressed only where it does what the page said", () => {
   const p = read(D.permission), s = read(D["several answers"]), t = read(D["several answers, typed"]), f = read(D["several answers, typed, cursor above"]), e = read(D["several answers, on Submit"]);
   test("a number: that option, with that label, of that kind", () => {
@@ -241,11 +303,11 @@ describe("a key is pressed only where it does what the page said", () => {
   });
   test("text: only into the text field", () => { for (const k of ["\x15", "\x1b[200~basil\x1b[201~"]) { expect(keyRefused(k, pickOf(t, 3), t)).toBe(""); expect(keyRefused(k, pickOf(s, 3), s)).toBe("other"); expect(keyRefused(k, undefined, t)).toBe("other"); const at = parseMenu([RULE, "  Which one?", "    1. Red", "  ❯ 2. Type something else", "", "  enter to select · esc to cancel", RULE])!; expect(at).toMatchObject({ sure: true, typing: false }); expect(keyRefused(k, pickOf(at, 2), at)).toBe("other"); } });
   test("the keys that move are free, any other is refused, and so is every key where the screen is not certain", () => {
-    for (const k of ["\x1b[A", "\x1b[B\x1b[B", "\t", "\x1b[Z", "\x1b"]) { expect(keyRefused(k, undefined, p)).toBe(""); expect(keyRefused(k, undefined, read(D["plan approval"]))).toBe("other"); expect(keyRefused(k, undefined, null)).toBe("other"); }
+    for (const k of ["\x1b[A", "\x1b[B\x1b[B", "\t", "\x1b[Z", "\x1b"]) { expect(keyRefused(k, undefined, p)).toBe(""); expect(keyRefused(k, undefined, read(D["permission, writing into an option"]))).toBe("other"); expect(keyRefused(k, undefined, null)).toBe("other"); }
     for (const k of ["y", "12\r", "1\r", " ", "\x03", "", "\x1b[200~a"]) expect(keyRefused(k, pickOf(p, 1), p)).toBe("other");
   });
   test("between the keys of one answer: the same question as long as only the field, the cursor and the footer have changed", () => {
-    const g = (a: string, b: string) => goesOn(read(D[a]), read(D[b])); expect(g("several answers", "several answers, typed")).toBe(true); expect(g("several answers, typed", "several answers, on Submit")).toBe(true); expect(g("several answers", "permission")).toBe(false); expect(g("several answers", "plan approval")).toBe(false);
+    const g = (a: string, b: string) => goesOn(read(D[a]), read(D[b])); expect(g("several answers", "several answers, typed")).toBe(true); expect(g("several answers, typed", "several answers, on Submit")).toBe(true); expect(g("several answers", "permission")).toBe(false); expect(g("several answers", "plan")).toBe(false);
     const other = (a: string, b: string) => goesOn(s, read(D["several answers, typed"].map((l) => l.replace(a, b)))); expect(other("Which toppings?", "Which sauces?")).toBe(false); expect(other("Sliced cooked", "Raw")).toBe(false); expect(other("[ ] Ham", "[ ] Fish")).toBe(false);
   });
 });
