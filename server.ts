@@ -1092,7 +1092,7 @@ async function elseAsked(key: string, p: Pty, shown: Shown | undefined) {
   const job = key.startsWith("job:") ? listJobs().find((j) => j.id === key.slice(4)) : undefined, f = job?.sessionId ? findSessionFile(job.sessionId) : null;
   const act = f ? statSync(f).mtimeMs : job ? activity(job) : 0, why = askedElse(shown, { menu: parseMenu(p.lines()), act, tail: () => (f ? readTail(f, 400_000) : ""), last: p.last });
   if (!why) return null;
-  console.log(`[act] ${key}: not sent, it was meant for another question (${why})`); return json({ error: "the question has changed", changed: true }, 409);
+  console.log(`[act] ${key}: not sent, it was meant for another question (${why}${why === "menu" ? (parseMenu(p.lines()) ? ": another one is open" : ": none is open") : ""})`); return json({ error: "the question has changed", changed: true }, 409);
 }
 const wrote = (p: Pty, body: any) => { p.last = { at: Date.now(), token: String(body.shown?.token || ""), ...(typeof body.shown?.menu === "string" ? { menu: body.shown.menu } : {}) }; };
 async function actKeys(body: any) {
@@ -1101,6 +1101,8 @@ async function actKeys(body: any) {
   const data = String(body.data || "");
   await p.ready;
   if (opensOverview(key, p, data)) return json({ ok: true, blocked: "overview" });
+  // An answer that names no question would pass as "none was shown, none is there", and its key would go into a session at work.
+  if (body.shown && !body.shown.menu) return json({ error: "the question has changed", changed: true }, 409);
   const no = await elseAsked(key, p, body.shown); if (no) return no;
   wrote(p, body); p.write(data); return json({ ok: true });
 }
@@ -2634,7 +2636,10 @@ const websocket = {
   message(ws: ServerWebSocket<WsData>, msg: string | Buffer) {
     const d = ws.data;
     if (d.kind === "proxy" || d.kind === "tail") { // page in front / in the background (the hub notes it for relayed streams too)
-      if (typeof msg === "string" && msg.length < 40 && msg.startsWith('{"t":"vis"')) { try { d.visible = !!JSON.parse(msg).v; } catch {} }
+      if (typeof msg === "string" && msg.length < 40 && msg.startsWith('{"t":"vis"')) {
+        try { d.visible = !!JSON.parse(msg).v; } catch {}
+        if (d.kind === "tail") ws.send('{"t":"alive"}');      // the page asks this way whether its stream still leads here (streamsAlive)
+      }
     }
     if (d.kind === "proxy") { if (d.up?.readyState === 1) d.up.send(msg); else if (d.queue.length < 200) d.queue.push(msg); return; }
     if (d.kind !== "pty") return;
