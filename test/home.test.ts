@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseReview } from "../lib/reports";
-import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState as stateOf, closedAt, dealtWith, waitsInWords, machineTrouble, seenStamp, stillHandled, successorOf, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
+import { byProject, coordinatorTone, counts, flat, laterTimes, lastReview, listRows, listState as stateNow, EARLIER_MS, longSilent, closedAt, dealtWith, waitsInWords, machineTrouble, seenStamp, stillHandled, successorOf, offlineWhy, projectTone, reportOf, reportTone, sessionTone, threadTone } from "../public/home.js";
 
 const T = Date.parse("2027-01-12T10:00:00"), min = (n: number) => T - n * 60_000;
 const job = (id: string, state: string, mins: number, o: any = {}) => ({ id, name: id, state, detail: `${id} detail`, needs: state === "blocked" ? `${id}?` : null, updatedAt: min(mins), ...o });
@@ -11,7 +11,8 @@ const thread = (name: string, state: string, o: any = {}) => ({ name, agent: "cl
 const project = (id: string, threads: any[], o: any = {}) => ({ id, name: `P${id}`, home: "", roots: [{ node: "", cwd: "/x" }], paused: "", coordinator: { id: `c-${id}`, state: "done", last: "All is well." }, threads, ...o });
 const land = (ahead: number, head = "aaa") => ({ ahead, head, stat: "" });
 const rows = (d: any, aside: (key: string, about: string, s: any) => string = () => "") => listRows({ jobs: [], codex: [], tmux: [], projects: [], ...d }, {
-  jobs: d.jobs || [], jobState: (j: any) => j.state, cxState: (c: any) => c.state, cxTmux: () => null, tmuxNeeds: (s: any) => s.asks, cxLinked: (s: any) => !!s.linked, needsText: (n: any) => n || "", outText: () => "", aside });
+  jobs: d.jobs || [], jobState: (j: any) => j.state, cxState: (c: any) => c.state, cxTmux: () => null, tmuxNeeds: (s: any) => s.asks, cxLinked: (s: any) => !!s.linked, needsText: (n: any) => n || "", outText: () => "", aside, now: T });
+const stateOf = (state: string, x: any, o: any = {}) => stateNow(state, x, { now: T, ...o });
 const names = (xs: any[]) => xs.map((r) => (r.who === "thread" ? `${r.p.name}/${r.name}` : r.name));
 const where = (g: any, name: string) => Object.entries(g).filter(([, xs]: any) => names(xs).includes(name)).map(([k]) => k);
 
@@ -273,4 +274,23 @@ test("a refused merge is a problem, with the reason; a question or work comes fi
   expect(of("idle")).toEqual({ tone: "problem", word: "merge refused", mark: "✕", more: "conflicts in a.txt" }); expect(of("idle", { refused: null })?.tone).toBe("ready");
   expect([of("asking")?.tone, of("working")?.tone, of("done"), of("gone")]).toEqual(["needs", "work", null, null]);
   expect(projectTone(project("1", [thread("a", "idle", { land: land(1), refused })]))?.word).toBe("merge refused");
+});
+describe("old words are folded away under “Earlier”", () => {
+  const H = 3600_000, OLD = T - 48 * H - 1, w = (o: any = {}) => ({ kind: "job", id: "a1", name: "a", node: "", state: "blocked", needs: "A?", phase: "idle", saidAt: OLD, activityAt: OLD, updatedAt: new Date(OLD).toISOString(), ...o }), st = (o: any = {}, more: any = {}) => stateOf("blocked", w(o), more);
+  test("after 48 hours, not before; it comes back with new words", () => { expect(EARLIER_MS).toBe(48 * H); expect([st(), st({ saidAt: OLD + 1 }), st({ saidAt: T })]).toEqual(["earlier", "blocked", "blocked"]); });
+  test("never a dialog, or what may be one, however old", () => { for (const o of [{ phase: "waiting" }, { phase: undefined }, { subagent: true }]) expect(st({ saidAt: T - 999 * H, ...o })).toBe("blocked"); expect(stateOf("blocked", { kind: "tmux", name: "build", agent: { event: "needs", at: OLD } })).toBe("blocked"); });
+  test("something it started still runs: not silent. Its record written again without a message: silent all the same", () => { expect(st({ bg: 1 })).toBe("blocked"); expect(st({ activityAt: T, updatedAt: new Date(T).toISOString() })).toBe("earlier"); });
+  test("where the time of its words is not known, the record's counts; with none at all it stays", () => { expect([st({ saidAt: undefined }), st({ saidAt: undefined, activityAt: T }), st({ saidAt: undefined, activityAt: 0, updatedAt: null })]).toEqual(["earlier", "blocked", "blocked"]); });
+  test("handled stays handled, and only what waits is touched", () => { expect(st({}, { marks: { later: { ":a1": { done: true, said: OLD, until: T * 2 } } } })).toBe("done"); for (const s of ["working", "done", "failed"]) expect(stateOf(s, w())).toBe(s); });
+  test("a Codex terminal's words, and a Codex session by its record", () => { expect(stateOf("blocked", { kind: "tmux", name: "cx-1", activity: T, agent: { event: "needs", at: OLD } })).toBe("earlier"); expect([longSilent({ kind: "codex", mtime: OLD }, T), longSilent({ kind: "codex", mtime: T }, T)]).toEqual([true, false]); });
+  const list = (d: any) => { const g = listRows({ jobs: [], codex: [], tmux: [], projects: [], ...d }, { jobs: d.jobs || [], jobState: (j: any) => stateOf(j.state, j), cxState: (c: any) => c.state, cxTmux: () => null, tmuxNeeds: () => false, cxLinked: () => false, needsText: (n: any) => n || "", outText: () => "", aside: () => "", now: T }); return g; };
+  test("the one list: in `earlier`, once, and not counted", () => { const g = list({ jobs: [w(), w({ id: "a2", name: "b", saidAt: T - H }), w({ id: "a3", name: "c", phase: "waiting" })] }); expect([names(g.earlier), names(g.needs).sort(), counts(g).needs, names(flat(g)).length]).toEqual([["a"], ["b", "c"], 2, 3]); });
+  test("…a decision asked for in a report", () => {
+    const of = (said: number, s: any = {}, o: any = {}) => { const g = list({ projects: [project("1", [thread("x", "idle", { id: "s1", report: { n: 1, at: said, said, needs: ["A?"] }, ...o })])], jobs: s && [w({ id: "s1", state: "done", saidAt: said, ...s })] }); return where(g, "P1/x")[0]; };
+    expect([of(OLD), of(T - H), of(OLD, { saidAt: T }), of(OLD, null), of(T - H, null), of(OLD, { phase: "waiting" }, { state: "asking" })]).toEqual(["earlier", "needs", "needs", "earlier", "needs", "needs"]);
+  });
+  test("…a coordinator: a thread at work does not disappear with it", () => {
+    const of = (o: any) => list({ projects: [project("1", [thread("run", "working"), thread("rest", "idle")], { coordinator: { id: "c-1", state: "done", last: "NEEDS YOU: A?", said: OLD } })], jobs: [w({ id: "c-1", state: "done", ...o })] });
+    const g = of({}); expect([names(g.earlier), names(g.earlier[0].kids), names(g.working), g.working[0].alone, counts(g).needs, names(flat(g)).length]).toEqual([["P1"], ["P1/rest"], ["P1/run"], true, 0, 3]); expect(names(of({ saidAt: T }).needs)).toEqual(["P1"]);
+  });
 });

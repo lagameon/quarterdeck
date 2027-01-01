@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs|closed|seen]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs|closed|seen|needs]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -937,7 +937,60 @@ def seen(b):
     Z = open_page(b, 1180, 820, lang="zh"); Z.evaluate("localStorage.setItem('lang', 'zh')"); Z.reload(); pause(Z, 1200); row(Z, PAY).click(); pause(Z, 400); Z.keyboard.press("e"); pause(Z, 300); ok("Chinese", "这个问题要回答后才会消失" in Z.inner_text("#toasts"))
     return [CO, CT, L, PH, C2, D1, D2, D3, Z]
 
-PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs, "closed": closed, "seen": seen}
+def needs_you(b):
+    """The sidebar's "Needs you" beside the classic home page: ✓ on what waits in words, and "Earlier" for what has waited for more than two days. With QD_SHOTS=<folder> it leaves pictures there."""
+    HR, W, SEARCH = 3600_000, f"{F.H}/code/crm-tools", "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"; A, OLD, AGED = (F.NOW - 180_000) // 1000 * 1000, F.NOW - 75 * HR, F.NOW - 47 * HR
+    def words(id, name, at, **k): return {**F.job(id, name, "blocked", "waits for a word", W, (F.NOW - at) // 60_000, needs=f"Shall I go on with {name}?", tempo="blocked", phase="idle"), "saidAt": at - 1000, "activityAt": at, **k}
+    def kit(w=1440, h=900, look_="classic", lang="en", home="old", touch=False, hash_="", edit=None, **keep):
+        st = S.home_state(); d = copy.deepcopy(F.HOME); d["marks"] = m = server_marks(); fl = copy.deepcopy(F.HOME_FLEET); st["api"].update({"/api/sessions": d, "/api/fleet": fl, "/api/ui": {"lang": lang}})
+        for j in d["jobs"]: j.setdefault("saidAt", j["activityAt"] - 1000)
+        d["jobs"] += [words("0c3f0003", "price list", A), words("0c3f0004", "address book", AGED), words("0c3f0005", "font choice", OLD), words("0c3f0006", "old export", OLD, updatedAt=F.iso(20), activityAt=F.NOW - 20 * 60_000), words("0c3f0007", "delete it", OLD, phase="waiting", needs="answer: Delete it?")]
+        P = d["projects"][1]; P["threads"].append({**copy.deepcopy(P["threads"][0]), "name": "stemming", "title": "stemming", "id": "0c3f0008", "state": "idle", "land": None, "note": ""}); d["jobs"].append(words("0c3f0008", "stemming", OLD, cwd=f"{F.H}/code/search"))
+        for p in d["projects"]: p["coordinator"]["said"] = next(j for j in d["jobs"] if j["id"] == p["coordinator"]["id"])["saidAt"]
+        (edit or (lambda d: 0))(d); ctx, pg = S.page_for(b, w, h, 1, st, has_touch=touch); init = {"home": home, "look": look_, "lang": lang, **{k.replace("_", ":"): v for k, v in keep.items()}}
+        ctx.add_init_script(f"for (const [k, v] of Object.entries({json.dumps(init)})) if (localStorage.getItem(k) === null || k === 'home') localStorage.setItem(k, v)"); pg.errs, pg.d, pg.m, pg.sent = [], d, m, []; pg.on("pageerror", lambda e: pg.errs.append(str(e)))
+        def on_marks(route):
+            for it in route.request.post_data_json["items"]:
+                pg.sent.append(it)
+                if "handled" in it: m["handled"].pop(it["key"], None) if not it["handled"] else m["handled"].__setitem__(it["key"], it["upTo"])
+                if "later" in it: m["later"].pop(it["key"], None) if it["later"] is None else m["later"].__setitem__(it["key"], it["later"])
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(m))
+        pg.route("**/api/marks", on_marks); pg.goto(S.BASE + "/" + hash_); return pg
+    def side(pg): return pg.evaluate("""() => { const o = { needs: [], earlier: [], open: null, head: '' }, d = document.querySelector('#sideList [data-g=earlier]'); let on = false; for (const e of document.querySelector('#sideList').children) { if (e.matches('.sg')) on = ['Needs you', '需要你'].includes(e.textContent); else if (on && e.matches('.si')) o.needs.push(e.querySelector('b').textContent); } if (d) { o.earlier = [...d.querySelectorAll('.si b')].map((x) => x.textContent); o.open = d.open; o.head = d.querySelector('summary').textContent; o.at = d.previousElementSibling?.matches('.si, .sg') && !d.nextElementSibling?.matches('.si'); } return o }""")
+    row_ = lambda pg, n: pg.locator("#sideList > .si, #sideList [data-g=earlier] .si", has=pg.locator("b", has_text=n)).first; mk = lambda pg, n: row_(pg, n).locator(".mk"); seen_ = lambda pg, n: float(mk(pg, n).evaluate("e => getComputedStyle(e).opacity"))
+    count = lambda pg: int(pg.title()[1:].split(")")[0]) if pg.title().startswith("(") else 0; job = lambda pg, i: next(j for j in pg.d["jobs"] if j["id"] == i); EARLY = ["font choice", "old export", "stemming"]
+    out = os.environ.get("QD_SHOTS"); shot = lambda pg, n: out and pg.screenshot(path=f"{out}/{n}.png", clip={"x": 0, "y": 0, "width": 300 if pg.viewport_size["width"] > 899 else pg.viewport_size["width"], "height": min(860, pg.viewport_size["height"])})
+    def old_coord(d): c = d["projects"][0]["coordinator"]; c.update({"state": "done", "last": "All merged.\n\nNEEDS YOU: Which name?", "said": OLD}); next(j for j in d["jobs"] if j["id"] == c["id"]).update({"state": "done", "tempo": "idle", "needs": None, "phase": "idle", "saidAt": OLD, "activityAt": OLD, "updatedAt": F.iso(75 * 60)})
+    M, MS, T, TS, IP = kit(), kit(look_="soft"), kit(1180, 820, touch=True), kit(1180, 820, "soft", touch=True), kit(820, 1180, "soft", touch=True); PH, PR, NEW, ZH, CO = kit(390, 844, touch=True), kit(hash_=SEARCH, h=2600), kit(home="new"), kit(lang="zh", look_="soft"), kit(edit=old_coord); pause(CO, 2200)
+    for name, pg in (("classic", M), ("Soft", MS)):
+        print(f"with a mouse, {name}"); s = side(pg); pg.mouse.move(900, 600); r = row_(pg, "price list"); ok("only what is young, or a dialog, under “Needs you”; the rest folded at its end", {"price list", "address book", "delete it"} <= set(s["needs"]) and not set(EARLY) & set(s["needs"]) and sorted(s["earlier"]) == EARLY and s["open"] is False and s["at"] and s["head"] == "Earlier · 3")
+        size = lambda: r.evaluate("e => [e.offsetHeight, e.querySelector('b').clientWidth, e.querySelector('.d').clientWidth]"); was = size(); plain_ = row_(pg, "delete it").evaluate("e => [e.offsetHeight, e.querySelector('.d').clientWidth]"); ok("✓ is there, not seen, and takes no room: row and text as in a row without one", seen_(pg, "price list") == 0 and [was[0], was[2]] == plain_)
+        shot(pg, f"{name.lower()}-folded"); r.hover(); pause(pg, 250); ok("pointed at: seen, nothing moves", seen_(pg, "price list") == 1 and size() == was); shot(pg, f"{name.lower()}-hover")
+        pg.mouse.move(900, 600); mk(pg, "price list").focus(); pg.keyboard.press("Shift+Tab"); pg.keyboard.press("Tab"); pause(pg, 100); ok("with the keyboard: seen", pg.evaluate("document.activeElement.className") == "x mk" and seen_(pg, "price list") == 1)
+        ok("a dialog has none, and says why", mk(pg, "delete it").count() == 0 and "only be answered" in row_(pg, "delete it").get_attribute("title")); ok("the title says until when", mk(pg, "price list").get_attribute("title") == "Handled — it comes back when it says something new" and r.get_attribute("title") is None)
+        n = count(pg); ok("the tab counts what stands there", n == len(s["needs"])); here = pg.evaluate("location.hash"); mk(pg, "price list").focus(); pg.keyboard.press("Enter"); pause(pg, 500)
+        ok("✓: this mark, for the words shown; gone, one less, and no conversation opened", [(x["key"], x["later"]["said"]) for x in pg.sent] == [(":0c3f0003", A - 1000)] and "price list" not in side(pg)["needs"] and count(pg) == n - 1 and pg.evaluate("location.hash") == here)
+        pg.locator("#sideList [data-g=earlier] summary").click(); pause(pg, 300); row_(pg, "font choice").hover(); pause(pg, 200); ok("opened: the question, and ✓", "Shall I go on with font choice?" in row_(pg, "font choice").inner_text() and seen_(pg, "font choice") == 1); shot(pg, f"{name.lower()}-open")
+        left = lambda n: row_(pg, n).evaluate("e => { const r = document.createRange(); r.selectNodeContents(e.querySelector('.d')); return [...r.getClientRects()].pop().left - e.getBoundingClientRect().left }"); ok("…drawn as any other row, with the age of its words", row_(pg, "font choice").evaluate("e => e.offsetHeight") == was[0] and left("old export") < 40 and row_(pg, "old export").locator("i").inner_text() == "3d")
+        job(pg, "0c3f0003").update({"saidAt": F.NOW, "activityAt": F.NOW, "updatedAt": F.iso(-1)}); job(pg, "0c3f0006").update({"saidAt": F.NOW, "activityAt": F.NOW, "updatedAt": F.iso(-1)}); mk(pg, "font choice").click()
+    pause(MS, 4600)
+    for pg in (M, MS): s = side(pg); ok("something new: both are back in the group itself; the one marked in “Earlier” is handled", {"price list", "old export"} <= set(s["needs"]) and s["earlier"] == ["stemming"] and ":0c3f0005" in pg.m["later"])
+    M.reload(); pause(M, 1200); ok("open or folded is remembered", side(M)["open"] is True)
+    print("with a finger")
+    for name, pg in (("classic", T), ("Soft", TS), ("Soft, tablet upright", IP)):
+        bx = mk(pg, "price list").bounding_box(); cut = row_(pg, "price list").evaluate("e => e.querySelector('.d').getBoundingClientRect().right <= e.querySelector('.mk').getBoundingClientRect().left + 1"); ok(f"{name}: always seen, 44 px, beside the text", seen_(pg, "price list") == 1 and bx["width"] >= 44 and bx["height"] >= 43.9 and cut and mk(pg, "delete it").count() == 0); shot(pg, f"touch-{name.split(',')[0].lower()}{'-upright' if ',' in name else ''}")
+    mk(T, "price list").tap(); pause(T, 500); ok("a tap", [x["key"] for x in T.sent] == [":0c3f0003"] and "price list" not in side(T)["needs"])
+    print("cards: the phone's home page, a project's page"); sec = lambda pg: pg.locator("#dash div", has=pg.locator(":scope > h2", has_text="Needs you")).last; top_ = lambda pg: sec(pg).locator(":scope > .card .name").all_inner_texts(); low = lambda pg: pg.locator("#dash [data-g=earlier]")
+    ok("phone: folded at the end, not counted", not set(EARLY) & set(top_(PH)) and low(PH).get_attribute("open") is None and low(PH).locator("summary").inner_text().strip().endswith("Earlier · 3") and sec(PH).locator("h2 .count").inner_text() == str(len(top_(PH))) == str(count(PH)))
+    low(PH).locator("summary").tap(); pause(PH, 300); ok("opened: cards with ✓, and nowhere else on the page", low(PH).locator(".card [data-mark]").count() == 3 and PH.locator("#dash .card .name", has_text="font choice").count() == 1); low(PH).locator("[data-mark]").first.tap(); pause(PH, 500); ok("…which works", len(PH.m["later"]) == 1 and low(PH).locator(".card").count() == 2)
+    ok("project page", low(PR).locator(".card .name").all_text_contents() == ["stemming"] and "stemming" not in top_(PR))
+    print("a coordinator's old NEEDS YOU, its project's card"); pc = lambda pg: pg.locator("#pjStrip .pjcard, #pjStrip .pjc").first.inner_text().lower(); ok("does not say “needs you”; the session is in “Earlier”, with ✓", "needs you" in pc(M) and "needs you" not in pc(CO) and "which name?" in pc(CO) and any("coordinator" in x for x in side(CO)["earlier"]))
+    c = CO.locator("#sideList [data-g=earlier] .si", has_text="coordinator"); CO.locator("#sideList [data-g=earlier] summary").click(); pause(CO, 200); c.hover(); c.locator(".mk").click(); pause(CO, 500); ok("…which marks those words", [x["later"]["said"] for x in CO.sent] == [OLD] and not any("coordinator" in x for x in side(CO)["earlier"]))
+    print("the one list"); ks = lambda: " ".join(keys(NEW)); ok("folded, not counted", "0c3f0005" not in ks() and "0c3f0003" in ks() and count(NEW) == NEW.locator("#sideList .lr.needs").count()); NEW.locator("[data-earlier]").click(); pause(NEW, 200); ok("opened", all(x in ks() for x in ("0c3f0005", "0c3f0006")) and NEW.locator("#sideList .lr.quiet", has_text="font choice").count() == 1)
+    ok("Chinese", side(ZH)["head"] == "更早 · 3" and "只能回答" in row_(ZH, "delete it").get_attribute("title") and mk(ZH, "price list").get_attribute("title") == "已处理：它说了新的话才会再出现"); shot(ZH, "soft-chinese")
+    return [M, MS, T, TS, IP, PH, PR, NEW, ZH, CO]
+
+PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs, "closed": closed, "seen": seen, "needs": needs_you}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

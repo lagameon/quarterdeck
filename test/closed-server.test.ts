@@ -37,6 +37,7 @@ beforeAll(async () => {
     put(join(m.conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port: m.port, bindTailscale: false, claude: join(T, m.id, "claude"), tailscale: "/usr/bin/false", lang: "en", nodeId: m.id, nodeLabel: m.id, ...(m === hub ? { nodes: [{ id: "box", label: "Box", url: `http://127.0.0.1:${box.port}` }] } : {}) }));
   }
   for (const [m, id, name] of [[hub, "aaaa0001", "near"], [box, "aaaa0001", "far"], [hub, "aaaa0002", "asks"], [hub, "aaaa0003", "plain"], [hub, "aaaa0004", "marked"], [hub, "aaaa0005", "old"], [hub, "aaaa0007", "helped"]] as const) { put(talk(m, id), ""); told(m, id, "do it"); const at = Date.now() + (m === box ? AHEAD : 0); said(m, id, "Agree to go live?", at); state(m, id, name, {}, at); }
+  for (const [id, name] of [["aaaa0008", "longago"], ["aaaa0009", "dayold"]] as const) { const at = Date.now() - (id === "aaaa0008" ? 49 : 47) * 3600_000; put(talk(hub, id), ""); line(hub, id, "user", { content: "do it" }, at - 1000); said(hub, id, "Agree to go live?", at); state(hub, id, name, {}, at); }
   // a dialog that has been open for an hour: nothing was written since
   told(hub, "aaaa0005", "go on"); waits(hub, "aaaa0005", "old", Date.now() - 3590_000); utimesSync(talk(hub, "aaaa0005"), Date.now() / 1000 - 3600, Date.now() / 1000 - 3600);
   const t = (name: string, node: string, id: string, more: object = {}) => ({ name, agent: "claude", node, at: 1, id, state: "idle", ...more });
@@ -85,3 +86,7 @@ portTest.concurrent("a finished Codex thread's hook raises none, an open one's d
   for (const [tmux, message] of [["cx-ab11", "closed"], ["cx-ab12", "open"]]) await post("/api/notify", { agent: "codex", event: "needs", tmux, message });
   const of = (n: string) => log().includes(`[notify] ⚑ codex · ${n} —`); expect(await until(() => of("cx-ab12"))).toBe(true); await Bun.sleep(300); expect(of("cx-ab11")).toBe(false);
 }, 20_000);
+portTest.concurrent("words of more than 48 hours ago raise none when their state is written again; younger ones and new ones do", async () => {
+  waits(hub, "aaaa0008", "longago"); waits(hub, "aaaa0009", "dayold"); expect(await until(() => held("longago") && pushed("dayold") === 1)).toBe(true); expect([pushed("longago"), await shown(hub, "aaaa0008"), await shown(hub, "aaaa0009")]).toEqual([0, "earlier", "blocked"]);
+  told(hub, "aaaa0008", "go on"); state(hub, "aaaa0008", "longago", { state: "working", tempo: "active" }); await Bun.sleep(TICKS); said(hub, "aaaa0008", "And this?"); waits(hub, "aaaa0008", "longago"); expect(await until(() => pushed("longago") === 1)).toBe(true); expect(await shown(hub, "aaaa0008")).toBe("blocked");
+}, 40_000);

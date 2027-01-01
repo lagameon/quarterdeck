@@ -118,6 +118,7 @@
   [data-look="soft"] #sideList .sgrp { margin-bottom: 3px; }
   [data-look="soft"] #sideList .sgrp > summary { min-height: 26px; padding: 3px 6px; font-size: 13px; }
 }
+@media not all and (hover: hover) and (pointer: fine) { [data-look="soft"] #sideList .si.can { padding-right: 46px; } [data-look="soft"] #sideList .si .mk { top: -1px; right: -1px; bottom: -1px; } }
 @media (pointer: coarse) { [data-look="soft"] #sideList .sgrp > summary, [data-look="soft"] #sideList .si { min-height: 44px; } }
 @media (max-width: 899px) { [data-look="soft"] body:not(.onelist) #sideList { padding: 0 8px 24px; } }
 @media (prefers-reduced-motion: no-preference) { [data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .actm-cells) { transition: background-color .15s ease, opacity .15s ease; } }

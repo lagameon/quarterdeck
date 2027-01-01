@@ -117,6 +117,16 @@ dialog label > * { margin-top: 4px; color: var(--text); }
 .si .n b { font-weight: 500; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .si .n i { font-style: normal; color: var(--dim); font-size: 11px; }
 .si .d { color: var(--dim); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ✓ on a row that asks in words. A finger sees it always, 44 px wide and as high as the row. */
+.si.can { position: relative; padding-right: 46px; min-height: 44px; }
+.si .mk { position: absolute; top: 0; right: 0; bottom: 0; width: 44px; min-height: 0; padding: 0; border: 0; border-radius: inherit; background: none; color: var(--dim); font-size: 17px; line-height: 1; cursor: pointer; }
+.si .mk:hover, .si .mk:focus-visible { color: var(--ok); }
+/* With a mouse it lies over the end of the row, only while that is pointed at or has the keyboard's focus: nothing moves, and nothing is cut short for it. */
+@media (hover: hover) and (pointer: fine) {
+  .si.can { padding-right: 8px; min-height: 0; }
+  .si .mk { width: 34px; opacity: 0; background: inherit; }
+  .si:hover .mk, .si:focus-visible .mk, .si .mk:focus-visible { opacity: 1; }
+}
 #session { flex: 1; min-width: 0; }
 #panes { flex: 1; min-height: 0; display: flex; }
 #panes .pane { flex: 1; min-width: 0; }

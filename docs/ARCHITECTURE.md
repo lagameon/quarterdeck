@@ -112,6 +112,9 @@ The lists on the dashboard: background sessions, resumable transcripts, tmux ses
   "blocked" becomes "done" only for what waits in words (`waitsInWords`): a thread that was marked finished after its last message (`closedAt`), and words the user has marked handled
   (`dealtWith`, a mark `later` with `done` and `said`). `finishThread` asks it, too: a thread the lists would go on showing as waiting cannot be marked finished. Whatever may be a dialog counts, whoever has closed the thread: phase `waiting`, no phase, a sub-agent still running (`subagent`),
   a question on a Codex terminal (`ask`). `pjTick` opens a finished thread again when it works or has a dialog open.
+  For words that nobody has come back to for 48 hours (`EARLIER_MS`, `longSilent`) the answer is "earlier": still open, but folded away at the end of *Needs you*, not counted, not announced (to the
+  server it is "held"). Silent means: no message from either side, and nothing it started still runs. The times of the record and of `state.json` do not count, because Claude Code writes both again
+  (cost notes, a restart) for sessions nobody has touched for days. A dialog never gets there. On the page `isEarlier` adds a coordinator whose old `NEEDS YOU:` is all that asks; `pjSeen` takes that from its project's card.
 - A dialog writes nothing to the transcript while it is open. `transcriptPhase` calls a turn that has written nothing for 20 minutes idle, so `pendingQuestion` goes by `open`, how the record ends.
 
 ### Codex sessions
@@ -384,7 +387,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Push, sounds | `ensurePush`, `pushOff`, `chime`, `speakLatest`, `notifyTransitions` | |
 | Voice mode | `setVoice`, `voiceEvents`, `voiceAsk`, `drawVoice`; the rules in `voice.js` | `#voiceBar`; per device: `voice`, `voiceSend`, `voiceHint`; see below |
 
-**The one list.** `public/home.js` has no DOM and no network: `listRows` puts every session and project into one of four groups,
+**The one list.** `public/home.js` has no DOM and no network: `listRows` puts every session and project into one of four groups (and `earlier`, folded at the end of *Needs you*),
 exactly once; `byProject` regroups the same rows; `lastReview` and `reportOf` read what the project listing says about reports.
 `reportOf` is the only place that knows the names of those fields; without them everything goes by a thread's state.
 What to know before changing it:
