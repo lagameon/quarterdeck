@@ -21,7 +21,7 @@ PORT = int(os.environ.get("QD_DEMO_PORT", "7790")); BASE = f"http://127.0.0.1:{P
 def start_server():
     conf = Path(tempfile.mkdtemp(prefix="qd-demo-")); atexit.register(shutil.rmtree, conf, ignore_errors=True)      # this one folder, when the script ends
     (conf / "config.json").write_text(json.dumps({"owner": "demo@example.com", "port": PORT, "bindTailscale": False, "nodeId": "desk", "nodeLabel": "Desk"}))
-    env = {**os.environ, "QUARTERDECK_CONFIG_DIR": str(conf), "QUARTERDECK_DATA_DIR": str(conf)}
+    env = {**os.environ, "QUARTERDECK_CONFIG_DIR": str(conf), "QUARTERDECK_DATA_DIR": str(conf), "QUARTERDECK_BOX": str(conf / "box")}
     p = subprocess.Popen(["bun", "server.ts"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(50):
         try:

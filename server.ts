@@ -20,6 +20,8 @@ import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, 
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, hasTidyLine, tidyLine, tidyShown, type Memory } from "./lib/pjmemory";
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
+import { FILE_MAX, Refused, Shelf, readUpTo, relayedHeaders, shelfHeaders } from "./lib/shelf";
+import { shelfBox, takeHanded } from "./lib/shelfbox";
 import { replaceFile } from "./lib/replacefile";
 import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
@@ -1432,6 +1434,7 @@ const fleetStatus = () => ({ self: FLEET.self, nodes: FLEET.nodes.map((n) => { c
 async function proxyToNode(req: Request, server: any, url: URL, id: string, inner: string, auth: { who: string }, ip?: string): Promise<Response | undefined> {
   const node = FLEET.nodes.find((n) => n.id === id); if (!node) return json({ error: "unknown machine" }, 404);
   if (!sameOrigin(req)) return json({ error: "bad origin" }, 403);
+  if (/^\/api\/shelf(\/|$)/.test(inner)) return shelfFrom(req, node, inner, url.search);
   const target = node.url + inner + url.search;
   if (inner.startsWith("/ws/")) {
     if (server.upgrade(req, { data: { kind: "proxy", target: target.replace(/^http/, "ws"), queue: [], who: auth.who, peer: authPeer(req, ip) } })) return;
@@ -1447,6 +1450,68 @@ async function proxyToNode(req: Request, server: any, url: URL, id: string, inne
     return new Response(await r.arrayBuffer(), { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...Object.fromEntries(keep) } });
   } catch (e: any) { const raw = String(e?.message || e).slice(0, 200); return json({ error: `${node.label} is unreachable (${raw})`, unreachable: { label: node.label, raw } }, 502); }      // the page makes a sentence of the second (api in app.js)
 }
+
+// ───────────────────────────── the shelf: files a session shows for some hours (lib/shelf.ts) ─────────────────────────────
+// Kept on the machine where they were made. A program on that machine hands the bytes over (`qd show`); the page reads them, from another machine through
+// shelfFrom, which takes nothing but these files and sends them with our own headers, not with that machine's.
+const shelf = new Shelf(join(DATA_DIR, "shelf"), Date.now, testDisk());
+/** For tests, which must not depend on how full the disk is they run on: "<free>:<total>" in bytes. */
+function testDisk() { const m = /^(\d+):(\d+)$/.exec(process.env.QUARTERDECK_TEST_DISK || ""); return m ? () => ({ free: Number(m[1]), total: Number(m[2]) }) : undefined; }
+const SHELF_BOX = shelfBox(process.env.QUARTERDECK_BOX || boxPath(PORT));
+const sweepShelf = () => { try { const n = shelf.sweep(); if (n) console.log(`[shelf] removed ${n}`); } catch (e: any) { console.warn(`[shelf] not tidied: ${e?.code || "the folder is not ours alone"}`); } };
+if (existsSync(shelf.dir)) sweepShelf(); setInterval(() => { if (existsSync(shelf.dir)) sweepShelf(); }, paced(5 * 60_000));
+/** What went wrong, for the caller; the text of a file system error names a path, so only its code is passed on. */
+const shelfWhy = (e: any) => (e instanceof Refused ? { why: e.message, status: e.status } : { why: `It could not be done (${e?.code || "unknown error"}).`, status: 500 });
+/** A session of this machine, by the id its agent gives to the commands it runs. */
+const shelfSession = (id: string, codexOnly = false) => { if (!/^[0-9a-f-]{20,40}$/.test(id) || !(codexFile(id) || (!codexOnly && findSessionFile(id)))) throw new Refused(`Quarterdeck knows no ${codexOnly ? "Codex " : ""}session with the id this command was run with.`, 404); return id; };
+async function shelfKeep(o: { name: string; session: string; hours?: unknown; size: number }, read: () => Promise<Uint8Array>): Promise<string> {
+  const x = await shelf.put(o, read); console.log(`[shelf] kept ${x.id} ${x.kind} ${x.size} bytes`);
+  return `Shown: ${x.name}, until ${new Date(x.until).toLocaleString("sv").slice(0, 16)}. The user sees it as a card with "Open" at this place of the conversation. If this command ran in a sub-agent or in the background, put the link into your answer: the card then stands there.\nLink: /api/shelf/${x.id}\nTo take it back before that: qd unshow ${x.id}`;
+}
+function shelfBack(id: string, session: string): string { const g = shelf.takeBack(id, session); console.log(`[shelf] taken back ${g.id} ${g.kind} ${g.size} bytes`); return "Taken back: it cannot be opened any more. What was saved from it on a device stays there."; }
+async function shelfApi(req: Request, url: URL, who: string): Promise<Response> {
+  const m = /^\/api\/shelf(?:\/([0-9a-f]{32})(\/info)?)?$/.exec(url.pathname), q = (k: string) => url.searchParams.get(k) || ""; if (!m) return json({ error: "no such file" }, 404);
+  if (req.method === "GET" && m[1]) {
+    const r = shelf.find(m[1]), session = r && ("snap" in r ? r.snap : r.gone).session; if (!r || (m[2] && session !== q("session"))) return json({ error: "no such file" }, 404);       // the card stands in the conversation it belongs to and in no other
+    if (m[2]) return json("snap" in r ? { name: r.snap.name, kind: r.snap.kind, size: r.snap.size, left: r.snap.until - Date.now() } : { gone: r.gone.why, size: r.gone.size });
+    if ("gone" in r) return json({ error: r.gone.why, gone: r.gone.why }, 410);
+    try { return new Response(r.bytes() as any, { headers: shelfHeaders(r.snap.kind, r.snap.name, r.snap.size) }); } catch { return json({ error: "no such file" }, 404); }
+  }
+  if (!((req.method === "POST" && !m[1]) || (req.method === "DELETE" && m[1] && !m[2]))) return json({ error: "not possible" }, 405);
+  if (who !== "local") return json({ error: "only from this machine" }, 403);
+  try {
+    const session = shelfSession(q("session")); if (m[1]) return json({ text: shelfBack(m[1], session) });
+    const size = req.headers.get("content-length"); return json({ text: await shelfKeep({ name: q("name"), session, hours: q("hours"), size: size === null ? NaN : Number(size) }, () => readUpTo(req.body, FILE_MAX)) });
+  } catch (e) { const { why, status } = shelfWhy(e); return json({ error: why }, status); }
+}
+let shelfComing = 0;
+/** A file of another machine's shelf, for the page. Read only, a few at a time, each as large as a snapshot can be and no larger. */
+async function shelfFrom(req: Request, node: NodeConf, inner: string, search: string): Promise<Response> {
+  if (req.method !== "GET" || !/^\/api\/shelf\/[0-9a-f]{32}(\/info)?$/.test(inner)) return json({ error: "not possible" }, 405);
+  if (shelfComing >= 4) return json({ error: "too many files at once, try again" }, 503);
+  shelfComing++; const stop = new AbortController(); let timer = setTimeout(() => stop.abort(new Error("timeout")), 15_000);
+  try {
+    const r = await fetch(node.url + inner + search, { redirect: "manual", signal: stop.signal }); clearTimeout(timer); timer = setTimeout(() => stop.abort(new Error("timeout")), 120_000);
+    if (inner.endsWith("/info") || r.status !== 200) { const d = JSON.parse(new TextDecoder().decode(await readUpTo(r.body, 4096)) || "{}"); return json(d, [200, 404, 410].includes(r.status) ? r.status : 502); }
+    const b = await readUpTo(r.body, FILE_MAX), said = r.headers.get("content-length"), h = relayedHeaders(r.headers, b.length); if (!h || (said && Number(said) !== b.length)) return json({ error: `${node.label} did not send it whole, or not as a file that is shown` }, 502);
+    return new Response(b as any, { headers: h });
+  } catch (e: any) { if (e instanceof Refused || e instanceof SyntaxError) return json({ error: `${node.label} did not send a file that is shown` }, 502); const raw = String(e?.message || e).slice(0, 200); return json({ error: `${node.label} is unreachable (${raw})`, unreachable: { label: node.label, raw } }, 502); }
+  finally { clearTimeout(timer); shelfComing--; }
+}
+// A Codex session without network (lib/shelfbox.ts). What lies there is carried out one after the other, in the name of a Codex session only.
+let shelfTaking = false;
+const shelfTake = async () => {
+  if (shelfTaking || !existsSync(CODEX_DIR)) return; shelfTaking = true;
+  try {
+    for (let x; (x = takeHanded(SHELF_BOX)); ) {
+      const h = x.handed; let text: string;
+      try { if (!h) throw new Refused("This is not a file to be shown, or it is too large."); const session = shelfSession(h.session, true); text = h.op === "unshow" ? shelfBack(h.id, session) : await shelfKeep({ name: h.name, session, hours: h.hours, size: h.bytes.length }, async () => h.bytes); }
+      catch (e) { text = `NOT done: ${shelfWhy(e).why}`; }
+      putAnswer(SHELF_BOX, x.id, text);
+    }
+  } catch (e: any) { console.warn(`[shelf] hand-over: ${e?.code || "failed"}`); } finally { shelfTaking = false; }
+};
+setInterval(shelfTake, 500);
 
 // ───────────────────────────── this machine: build + health ─────────────────────────────
 const health = startHealth(run, CLAUDE_BIN, HOME);
@@ -2395,6 +2460,7 @@ async function finalize(req: Request, res: Response | undefined): Promise<Respon
   const path = new URL(req.url).pathname;
   if (!type) type = /\.(m?js)$/.test(path) ? "text/javascript; charset=utf-8" : /\.css$/.test(path) ? "text/css; charset=utf-8" : /\.(html)$|^\/$/.test(path) ? "text/html; charset=utf-8" : "";
   if (!TEXT_TYPES.test(type)) return res;
+  if (/\/api\/shelf(\/|$)/.test(path)) return res;          // no tag and no copy of a file that is shown for some hours only
   const body = new Uint8Array(await res.arrayBuffer());
   const isApi = path.includes("/api/");
   // Clock-like fields must not defeat the tag: "now", a node's "lastOk"/"at", health sample time.
@@ -2443,6 +2509,7 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
 
   if (path.startsWith("/api/")) {
     if (req.method !== "GET" && !sameOrigin(req)) return json({ error: "bad origin" }, 403);
+    if (/^\/api\/shelf(\/|$)/.test(path)) return shelfApi(req, url, auth.who);
     if (path === "/api/fleet") return json(fleetStatus());
     if (path === "/api/hello") return json(machineInfo());
     if (path === "/api/last") {                              // the last things said in a session, for a coordinator's "read" and its reports

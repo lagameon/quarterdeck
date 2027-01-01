@@ -130,6 +130,8 @@ const zh = {
   "Previous picture": "上一张", "Next picture": "下一张", "Picture": "图片", "Loading…": "加载中…", "no connection": "连接不上", "It could not be loaded: {why}": "加载失败：{why}", "This file is not there, or not there any more.": "没有这个文件，或者它已经不在了。",
   "This picture cannot be shown here.": "这张图片在这里显示不了。", "This kind of file cannot be shown here.": "这种文件在这里显示不了。", "Only the beginning is shown. Download it to see all of it.": "只显示了开头，下载后可看全部。",
   "A phone or tablet may show the first page only. Download it to see all of it.": "手机和平板上可能只显示第一页，下载后可看全部。",
+  // a file that a session shows for some hours
+  "expires in {t}": "{t}后过期", "expired": "已过期", "{n} min": "{n} 分钟", "{n} h": "{n} 小时", "{n} days": "{n} 天", "less than a minute": "不到一分钟", "A file that was shown here": "这里展示过的一个文件", "This file has expired.": "这个文件已过期。", "This file was taken back.": "这个文件已被撤回。", "taken back": "已撤回",
   // the one list and what is selected in it
   "1 thread": "1 条对话串", "{n} need you": "{n} 件等你", "{n} to review": "{n} 件待审查", "{n} more": "还有 {n} 条", "show fewer": "收起", "{n} finished": "已完成 {n} 条",
   "Earlier": "更早", "Asked more than two days ago, and nothing said since. Not counted; it comes back when it says something new.": "两天多以前问的，之后再没说过话。不计数；它说了新的话会自动回来。", "It can only be answered: a question is, or may be, open on its screen": "只能回答：它的屏幕上开着（或可能开着）一个问题",

@@ -32,7 +32,7 @@ const shown = async (node: string, id: string) => {
 };
 const boot = async (m: Machine) => {
   const log = Bun.file(join(T, m.id, "log"));
-  m.proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { PATH: process.env.PATH || "", HOME: m.home, TMUX_TMPDIR: T, QUARTERDECK_PORT: String(m.port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: m.conf, QUARTERDECK_DATA_DIR: m.conf }, stdout: log, stderr: log });
+  m.proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { PATH: process.env.PATH || "", HOME: m.home, TMUX_TMPDIR: T, QUARTERDECK_PORT: String(m.port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: m.conf, QUARTERDECK_DATA_DIR: m.conf, QUARTERDECK_BOX: join(m.conf, "box") }, stdout: log, stderr: log });
   if (!(await until(() => get(m, "/api/hello").then(() => true, () => false)))) throw new Error("the test server did not start:\n" + readFileSync(join(T, m.id, "log"), "utf8"));
 };
 const stop = async (m: Machine) => { m.proc?.kill(); await m.proc?.exited; };

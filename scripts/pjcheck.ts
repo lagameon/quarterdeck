@@ -206,7 +206,7 @@ async function checks() {
   if (!(await step("a Quarterdeck of its own starts", async () => {
     writeFileSync(join(TEMP, "config.json"), JSON.stringify({ owner: "alex@example.com", port: run.port, bindTailscale: false, nodeId: "pjcheck", nodeLabel: "Check", claude: CLAUDE, lang: "en", projectThreadModel: MODEL }));
     const out = Bun.file(join(TEMP, "server.log"));
-    srv = Bun.spawn([process.execPath, join(REPO, "server.ts")], { cwd: REPO, env: { ...ENV, QUARTERDECK_PORT: String(run.port), QUARTERDECK_CONFIG_DIR: TEMP, QUARTERDECK_DATA_DIR: TEMP }, stdin: "ignore", stdout: out, stderr: out });
+    srv = Bun.spawn([process.execPath, join(REPO, "server.ts")], { cwd: REPO, env: { ...ENV, QUARTERDECK_PORT: String(run.port), QUARTERDECK_CONFIG_DIR: TEMP, QUARTERDECK_DATA_DIR: TEMP, QUARTERDECK_BOX: join(TEMP, "box") }, stdin: "ignore", stdout: out, stderr: out });
     run.server = srv.pid; keep(); URL0 = `http://127.0.0.1:${run.port}`;
     const h = await until("an answer", 20, async () => { if (srv!.exitCode !== null) throw new Error("the server exited: " + readFileSync(join(TEMP, "server.log"), "utf8").trim().slice(-200)); const x = await api("/api/hello"); return x.node?.id === "pjcheck" ? x : null; });
     codex = !NO_CODEX && !!(h.codex || Bun.which("codex")); return `port ${run.port}, ${h.quarterdeck?.version}`;

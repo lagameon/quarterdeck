@@ -33,6 +33,7 @@ bullet blinks, a table drawn as a box. Each of those is now a test built on what
 | `closed-server.test.ts` | Which waiting sessions raise a notification: not a finished thread's last words, but a dialog on its screen does. A hub and a node of its own. |
 | `marks.test.ts` | What a page may store as pinned, handled and later. |
 | `marks-server.test.ts` | Marks on another machine's sessions, and what a handover leaves behind, through a hub and a node of its own. |
+| `shelf.test.ts`, `shelf-server.test.ts` | Files that a session shows: what is refused, with what headers they are sent, who may read them, limits for two at once, a full disk, expiry, a crash, another machine, a sandbox without network. The second through servers of its own. |
 | `pjcheck.test.ts` | What `scripts/pjcheck.ts` may remove when it cleans up, and above all what it must leave alone. |
 
 `fixtures/` holds screens recorded from real, throw-away sessions (Claude Code 2.1.332), with the banner and status

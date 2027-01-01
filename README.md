@@ -249,6 +249,22 @@ What Quarterdeck adds is the plumbing, not the judgement:
 
 A project lives on the machine its coordinator runs on. Created from a folder on the hub, it can list the same repository on other machines, and the coordinator chooses with `--on`. Created from a folder on another machine (that machine's project page), it stays there: coordinator and threads run on that machine, its own Quarterdeck carries the reports, and the hub's page shows it like any other project and sends the push when its coordinator says *NEEDS YOU:*. Known edges: Codex asks in its terminal before working in a folder it has not seen, so a Codex thread there waits until you have answered; and Claude Code refuses to close a session whose branch has commits that are on no remote.
 
+## Showing a file
+
+A session can show you one file it has made — a picture, a PDF, a text — on whatever device you are using. Tell it to run:
+
+```sh
+/path/to/quarterdeck/scripts/qd show chart.png            # for 24 hours
+/path/to/quarterdeck/scripts/qd show chart.png --hours 3  # at most 168 (7 days)
+```
+
+A card with the name, the size, the time left and *Open* appears in that session's conversation. It works in any Claude Code or Codex session on any of your machines, also in a Codex sandbox without network. Add `--port` if Quarterdeck does not listen on 7690.
+
+- You see the file as it was at that moment; changing or deleting it afterwards changes nothing. `qd unshow <id>` takes it back early. What you have saved on a device stays there.
+- PNG, JPEG, WebP, PDF, plain text (`.txt`, `.log`) and Markdown (shown as plain text). Everything else is refused, web pages and SVG above all: a page would run with your rights in Quarterdeck.
+- At most 10 MiB a file, 50 files and 100 MiB a machine. Nothing is kept when less than 5 GiB or 5% of the disk would stay free.
+- The file stays on the machine where it was made; while that machine is offline it cannot be opened.
+
 ## Plug-ins
 
 Features you want only for yourself (say, a private Q&A over your own notes) can live outside this repo as a plug-in, so you keep running the same Quarterdeck as everyone else. List them in `config.json`: `"plugins": ["~/my-quarterdeck-plugin/plugin.ts"]`.

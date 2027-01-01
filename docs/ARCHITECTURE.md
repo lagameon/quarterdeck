@@ -40,7 +40,7 @@ Five ideas explain most of the code:
 | `lib/*.ts` | Pure parsing and rules, plus `stats.ts` (a separate process), `machine.ts` (health, build id), `land.ts` (merging a thread's branch) and `watchdog.ts` |
 | `public/app.js` | The page: one ES module, divided by `// ───── name ─────` and `// ── name ──` comments |
 | `public/` (rest) | `index.html` (all static elements and dialogs), `style.css`, `look-soft.css` (the second look: the classic colours in rounder shapes, every rule under `<html data-look="soft">`; the choice is kept on the device as `look`, set before the first paint in `index.html`, offered by `lookLinks` in `app.js`), `i18n.js`, `home.js` (what is in the list, and where), `activity.js` (activity map, quota, ranking), `pjtext.js` (reads a coordinator's messages; what a thread needs), `voice.js` (voice mode: what is read, when a dictated message goes out), `sw.js` |
-| `scripts/` | `qd` (a coordinator's command), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
+| `scripts/` | `qd` (a coordinator's command; `show` and `unshow` for every session), `qd-notify` (hook for other agents), `selfcheck.ts`, `pjcheck.ts`, `deploy-node.sh`, `release.sh`, `record-screens.ts`, `demo/` (screenshots from fictional data) |
 | `test/` | `bun test`; recorded screens and records in `test/fixtures/` |
 
 ### State on disk
@@ -62,6 +62,8 @@ The data directory is `~/.local/share/quarterdeck` (`QUARTERDECK_DATA_DIR` or `d
 | data: `reports/<project>/<n>.json` | `Ledger` (`lib/reports.ts`) | One report of a thread each, in full, with its delivery state; kept when the project is removed |
 | data: `reports/<project>/files-<thread>.json` | `folderMark` | How the folder looked at the thread's last report, to tell what changed since |
 | `/tmp/quarterdeck-<uid>-<port>/` (`QUARTERDECK_BOX`) | `lib/qdbox.ts` | The letter box of sandboxed threads; made with the first Codex session, each file lives for a second |
+| data: `shelf/` | `Shelf` (`lib/shelf.ts`) | Files that sessions show for some hours: `<id>.shelf` (a line of JSON, then the bytes), `<id>.gone` (why one is over, without its name; 30 days). Folder 0700, files 0600 |
+| `/tmp/quarterdeck-<uid>-<port>-shelf/` | `lib/shelfbox.ts` | Where a Codex session without network hands such a file over; each lies there for a second. Made when this machine has Codex sessions |
 | data: `codex-start/` | `lib/codexstart.ts` | The text a Codex session is being started with (mode 600); each file is gone once Codex has it |
 | data: `outbox/` | `peerSend` | The text on its way to a coordinator; each file lives for a second |
 
@@ -196,6 +198,21 @@ Starting, resuming, talking to, stopping and removing a session.
 
 - **Where:** *attachments*: `uploadDirFor`, `actUpload`. **Endpoint:** `POST /api/upload?target=|session=&name=` with the raw file as body.
 - **State:** `<project>/.quarterdeck/uploads/`, inside the project so that Claude Code reads it without asking. Files older than 30 days are deleted at the next upload to that folder.
+
+### The shelf: files a session shows
+
+`qd show <file>` gives the user one file for some hours, as a card in the conversation of the session that ran it.
+
+- **Where:** *the shelf* in `server.ts` (`shelfApi`, `shelfFrom`, `shelfTake`); `lib/shelf.ts` (kinds, names, headers, the folder and its limits), `lib/shelfbox.ts` (hand-over without network), `scripts/qd`, `public/shelf.js` (the card).
+- **Endpoints:** `POST /api/shelf?session=&name=&hours=` with the bytes as body and `DELETE /api/shelf/<id>?session=`, both from this machine only; `GET /api/shelf/<id>` (the file) and `GET /api/shelf/<id>/info?session=` (what the card needs).
+- **The bytes are handed over, never a path:** `qd` reads the file with the caller's own rights (`readForShelf`: no link, no folder, no special file). What is kept is a snapshot.
+- **Whose it is:** every session, a project's thread or not, is named by the id its agent puts into the environment of a command (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`; with both, the nearer process). That is a claim, and any program of this user can make it. What a false one cannot do is appear anywhere: a card stands only where the link is in the session's own record *and* the file is that session's. Through the hand-over folder only a Codex session can be named.
+- **What is served** has one of four fixed types, `nosniff`, `no-store` and a CSP with `sandbox`; a PDF opened by its address is saved, because no browser draws one under `sandbox`. `finalize` leaves these answers alone (no ETag, no copy). Do not serve another kind without asking what it can do when its address is opened directly.
+- **Another machine's file** stays there. `shelfFrom` takes the place of `proxyToNode` for it: GET only, four at a time, 10 MiB each, and our own headers instead of that machine's (`relayedHeaders`). Nothing is looked for elsewhere when it fails.
+- **Limits** (constants in `lib/shelf.ts`): room is set aside before the bytes are read, without an `await` in between (`reserve`). Free space is asked of the volume the shelf's folder is on (`statfs` of the folder itself), not of the home folder. Expiry is decided when a file is read; `sweep` (start, every 5 minutes) only tidies, and touches only files with our names in a folder that is ours alone.
+- **Log:** id, kind, size. An error of the file system is logged by its code, because its text has a path.
+- **Left out on purpose:** a page that lists all files, HTML, copying between machines, anything that goes back to the session.
+- **Tests:** `test/shelf.test.ts`, `test/shelf-server.test.ts` (`QUARTERDECK_TEST_DISK` stands in for the disk), `pagecheck.py shelf`.
 
 ### Usage stats
 
@@ -378,6 +395,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Questions | `renderPrompt`, `readPrompt`, `pollPrompt` | Menu → card of buttons; an answer is keystrokes. `readPrompt` reads what is asked now and believes it, also "nothing"; `pollPrompt` leaves "nothing" to the stream |
 | Contact | `contact`, `streamsAlive` | After failed polls, a pause of 15 s (sleep) or another server build: the card is hidden until it has been read again, and a stream that gives no sign of life in 4 s is opened anew |
 | Dialogs | `openDlg` | The only way a `<dialog>` is opened: it resets `returnValue`, or Esc would count as the OK of the last time (`test/dialogs.test.ts`) |
+| A file shown by a session | `makeShelf` in `shelf.js`, called by `addEvent` | The card; only in the main Chat view, not in the small conversations (`miniChat`) |
 | Viewer | `makeViewer` in `viewer.js`, `openLink` | Pictures and files of this server, in a layer over the page; see below |
 | Turn dots | `navInit`, `navBuild` | |
 | Terminal | `openTerm`, `connectPty`, `fitTerm`, `renderKeys` | xterm.js on `/ws/pty`; finger scrolling is sent as mouse wheel |

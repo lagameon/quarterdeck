@@ -31,7 +31,7 @@ export function withEnding(name, type) {
 export const within = (at, size, room) => { const far = Math.max(0, (size - room) / 2); return Math.max(-far, Math.min(far, at)); };
 
 const TEXT_MAX = 1_000_000;      // characters of a text that are drawn
-export function makeViewer({ t, openDlg }) {
+export function makeViewer({ t, openDlg, unreachable = (x) => x.label }) {
   const $ = (s) => document.querySelector(s), dlg = $("#viewer"), stage = $("#vwStage"), body = $("#vwBody");
   const inside = staysInside({ ua: navigator.userAgent, touch: navigator.maxTouchPoints, standalone: matchMedia("(display-mode: standalone)").matches || navigator.standalone === true });
   let v = null, leaving = 0;       // v: what is shown: { items, at, url (of the blob), stop, img }
@@ -77,7 +77,7 @@ export function makeViewer({ t, openDlg }) {
     let r, blob, as = "";
     try {
       r = await fetch(it.url, { signal: stop.signal }); if (gone()) return;
-      if (!r.ok) { const why = await r.json().catch(() => ({})); if (gone()) return; save.hidden = share.hidden = true; return say(r.status === 404 ? t("This file is not there, or not there any more.") : t("It could not be loaded: {why}", { why: why.error || `HTTP ${r.status}` }), true); }
+      if (!r.ok) { const why = await r.json().catch(() => ({})); if (gone()) return; save.hidden = share.hidden = true; if (r.status === 410) return say(why.gone === "expired" ? t("This file has expired.") : t("This file was taken back.")); return say(why.unreachable ? unreachable(why.unreachable) : r.status === 404 ? t("This file is not there, or not there any more.") : t("It could not be loaded: {why}", { why: why.error || `HTTP ${r.status}` }), true); }
       if (!it.name && !it.label) { v.name = nameOf(it.url, r.headers.get("content-disposition") || "") || v.name; }
       const type = r.headers.get("content-type") || "", len = r.headers.get("content-length"); as = showAs(type); v.type = type; head(); v.size = len && !r.headers.get("content-encoding") ? Number(len) : NaN;
       // An address this server does not know is answered with the app's own page.

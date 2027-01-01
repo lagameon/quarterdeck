@@ -29,6 +29,7 @@ Changes since 0.4.0, up to 2026-12-28.
 
 ### In a conversation
 
+- A session can show you a file for some hours: `qd show <file>` puts a card with *Open* into its conversation, for pictures (PNG, JPEG, WebP), PDF, plain text and Markdown, on every machine and also from a Codex sandbox without network. It is a copy of that moment; it expires after 24 hours (at most 7 days) or with `qd unshow <id>`. Nothing is kept when the disk is nearly full.
 - A picture or a file opens in a layer over the conversation, with *← Back*, instead of as a page of its own that had no way back when Quarterdeck was opened from a home-screen icon: the pictures of a report (next and previous by swipe, arrow key or button), pictures in a message, and links to files of this server. Pinch, double tap, wheel or double click zoom. Back, ✕, Esc and the browser's Back return to the same place. On an iPhone or iPad opened from the icon it offers *Copy link* and *Save or share…*, elsewhere *Open in the browser* and *Download*.
 - A message with files goes to the conversation it was written in, also when another one is open by the time the files are there; the page then says so. One that could not be sent waits there with its files. A half-written message stays with its conversation when you look at another one.
 - A question with a countdown (Claude Code blocks a command it cannot read safely by itself after two minutes) can be answered: the time counted as part of the question, so that almost every answer was refused as meant for another one. The time left is shown at the question.

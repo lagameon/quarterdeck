@@ -8,7 +8,8 @@ import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
 import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, seenStamp, stampOf, stillHandled, listState, dealtWith, wordsSeen, waitsInWords, markKeyOf, successorOf, threadTone } from "/home.js";
-import { makeViewer } from "/viewer.js";
+import { makeViewer, sizeText } from "/viewer.js";
+import { isShelfLink, makeShelf } from "/shelf.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -23,6 +24,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     if (!src.startsWith("data:")) { node.removeAttribute("src"); node.removeAttribute("srcset"); node.setAttribute("alt", `[external image not loaded: ${src}]`); }
     else { node.classList.add("pic"); if (!node.closest("a")) { node.setAttribute("tabindex", "0"); node.setAttribute("role", "button"); } }      // opens in the viewer
   }
+  if (node.tagName === "A" && isShelfLink(node.getAttribute("href"))) node.removeAttribute("href");      // its card opens it (shelf.js)
   if (node.tagName === "A") { node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer"); }
 });
 const md = (s) => DOMPurify.sanitize(marked.parse(String(s ?? ""), { breaks: true, gfm: true }));
@@ -78,7 +80,7 @@ async function api(path, body, opts = {}) {
 }
 /** The only way a dialog is opened. It keeps its returnValue from the last time and Esc does not change it: after one OK, Esc would count as OK. */
 const openDlg = (d) => { d.returnValue = ""; d.showModal(); };
-const viewer = makeViewer({ t, openDlg });      // pictures and files of this server: a layer over the page, never a page of its own
+const viewer = makeViewer({ t, openDlg, unreachable });      // pictures and files of this server: a layer over the page, never a page of its own
 const short = (p) => (p || "").replace(/^\/(?:Users|home)\/[^/]+/, "~");
 // mcp__server__tool → tool (full name on hover). A bare path shows the file name first, the folder dimmed after it,
 // so the part that matters survives truncation on a phone.
@@ -187,6 +189,7 @@ let data = { jobs: [], transcripts: [], tmux: [], cwds: [], ptys: [] };
 let fleet = { self: null, nodes: [] };
 const multiHost = () => (fleet.nodes || []).length > 0;
 const nb = (node) => (node ? `/n/${encodeURIComponent(node)}` : ""); // URL prefix for a machine's API / WebSockets
+const shelf = makeShelf({ t, viewer, nb, unreachable, sizeText });      // files a session shows for some hours: their cards
 const nodeOf = (node) => (fleet.nodes || []).find((n) => n.id === node);
 const hostLabel = (node) => (node ? nodeOf(node)?.label || node : fleet.self?.label || "this machine");
 const hostChip = (node) => (multiHost() ? `<span class="chip host${node && !nodeOf(node)?.online ? " off" : ""}" title="${node && !nodeOf(node)?.online ? "offline" : "machine"}">${esc(hostLabel(node))}</span>` : "");
@@ -1764,7 +1767,7 @@ function setTab(tab, byUser) {
 // ───────────── chat (rendered transcript, live) ─────────────
 function openChat(opt = {}) {
   const ev = $("#events"); if (!opt.keep) ev.innerHTML = `<div class="empty">${t("loading…")}</div>`;
-  cur.toolEls = new Map(); cur.lastTs = 0; cur.subs = new Map(); cur.bgs = new Map(); cur.agentIds = new Map();
+  cur.toolEls = new Map(); cur.shelf = null; cur.lastTs = 0; cur.subs = new Map(); cur.bgs = new Map(); cur.agentIds = new Map();
   cur.tailLimit = cur.tailLimit || 150; cur.newDiv = null;
   // What arrived since you last read this session (on this device) gets a "new since" divider.
   if (cur.seenAt === undefined) cur.seenAt = Number(store.get(`seen:${cur.sessionId}`)) || 0;
@@ -2082,7 +2085,7 @@ function addEvent(e) {
     renderTasks(); return;
   }
   if (e.k === "result") {
-    const det = cur.toolEls.get(e.toolId); if (!det) return;
+    const det = cur.toolEls.get(e.toolId); shelf.cards(cur, e.text, det?.closest(".ev") || ev.lastElementChild || ev.appendChild(document.createElement("div"))); if (!det) return;
     if (cur.runningTool === e.toolId) cur.runningTool = null;
     { const st = det.querySelector(".st"); st.textContent = e.isError ? t("error") : "✓"; st.className = `st ${e.isError ? "err" : ""}`; } // generic first; special states below override it
     const sub = cur.subs.get(e.toolId);
@@ -2175,6 +2178,7 @@ function addEvent(e) {
     }
   }
   if (!reused) ev.appendChild(div);
+  if (e.k === "assistant") shelf.cards(cur, e.text, div);      // named in words: a command of a sub-agent, or one in the background, leaves no output here
 }
 
 // ───────────── changes (files this session edited, with diffs) ─────────────
