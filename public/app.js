@@ -463,7 +463,7 @@ function replacedTag(j) {
 }
 { const open = (e) => { const x = e.target.closest?.("[data-successor]"); if (!x || (e.type === "keydown" && e.key !== "Enter")) return; e.preventDefault(); e.stopPropagation(); if ($("#findDlg").open) $("#findDlg").close(); location.hash = x.dataset.successor; };
   for (const ev of ["click", "keydown"]) document.addEventListener(ev, open, true); }
-async function setMark(items) { try { data.marks = await api("/api/marks", { items }); pollPaint(); } catch (e) { toast(e.message); } }
+async function setMark(items) { try { data.marks = await api("/api/marks", { items }); pollPaint(); return true; } catch (e) { toast(e.message); return false; } }
 // ───────────── a project = a folder on a machine; its page is the dashboard narrowed to that folder ─────────────
 const projHref = (cwd, node) => `#/proj/${encodeURIComponent(cwd || "")}${node ? "/" + node : ""}`;
 const projNow = () => { const r = route(); return r.view === "proj" ? { cwd: r.id || "", node: r.node || "" } : null; };
@@ -1274,7 +1274,17 @@ function wireWork(root) {
     b.disabled = true; const r = await projectOp(tg, "land", { thread: tg.thread, session: tg.session, head: tg.head }); if (r?.ok) toast(t("merged") + (r.out ? `: ${r.out}` : ""), 6000); else poll();      // the refusal is kept: shown at once
   }));
 }
-const wireMarks = (root) => root.querySelectorAll("[data-mark]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); setMark([markOf(b.dataset)]); }));
+/** ✓ or ↩ on a card or a row. After ✓ a line offers Undo: it puts back the mark that was there before, or none. Shown once the mark is stored, for the latest ✓ only.
+ *  `byKey`: pressed with the keyboard, whose place in the page goes with the row; so it goes on to Undo, and from there back to the row. */
+let markTaps = 0;
+async function markTapped(b, byKey) {
+  const it = markOf(b.dataset), key = it.key, n = ++markTaps, had = data.marks?.later?.[key], seen = data.marks?.handled?.[key]; hideUndo();
+  const back = it.later ? { key, later: had || null } : seen ? { key, handled: true, upTo: seen } : { key, handled: false };
+  if (!(await setMark([it])) || b.dataset.h !== "1" || n !== markTaps) return;
+  showUndo(t("Handled"), async () => { const keys = document.activeElement?.closest("#undoBar"); if (await setMark([back]) && keys) [...document.querySelectorAll("[data-mark]")].find((x) => x.dataset.mark === key)?.focus(); }, true);
+  if (byKey) $("#undoBar button").focus();
+}
+const wireMarks = (root) => root.querySelectorAll("[data-mark]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); markTapped(b, !e.detail); }));
 // The small buttons and links on cards and in the page's footer.
 function wireCards(root) {
   const all = (sel, fn) => root.querySelectorAll(sel).forEach(fn);
@@ -1360,10 +1370,19 @@ const goNext = (from) => { hn.later = hn.more = false; hn.sel = nextKey(listNow(
 // ── Undo instead of asking first ──
 // Marks and "later" are done at once and taken back; an answer is held for a few seconds, because a key that has been
 // pressed in a session cannot be taken back. Leaving the page sends what is held.
-const HOLD = 4000;
-function showUndo(text, back) {
-  hn.undo = back; clearTimeout(hn.undoTimer); const el = $("#undoBar"); el.innerHTML = `<span>${esc(text)}</span><button>${t("Undo")}<kbd>Z</kbd></button>`; el.hidden = false; el.querySelector("button").onclick = undo;
-  hn.undoTimer = setTimeout(hideUndo, HOLD);
+const HOLD = 4000, QUIET = 6000;
+/** `quiet`: after the ✓ of a card or a sidebar row: a plain line, for longer, and without the key Z, which only the one list knows. */
+function showUndo(text, back, quiet = false) {
+  hn.undo = back; clearTimeout(hn.undoTimer); const el = $("#undoBar"); el.innerHTML = `<span>${esc(text)}</span>${quiet ? `<i>·</i><button>${t("Undo")}</button>` : `<button>${t("Undo")}<kbd>Z</kbd></button>`}`; el.classList.toggle("quiet", quiet); el.style.bottom = ""; el.hidden = false; el.querySelector("button").onclick = undo;
+  hn.undoTimer = setTimeout(hideUndo, quiet ? QUIET : HOLD); if (quiet) placeUndo();
+}
+// In a conversation the line stands above everything below the text: message box, keys, a question's buttons. They come and go (and a conversation can be opened meanwhile), so it follows.
+let undoFrame = 0;
+function placeUndo() {
+  cancelAnimationFrame(undoFrame);
+  const el = $("#undoBar"); if (el.hidden || !el.classList.contains("quiet")) return;
+  const tops = ["#taskStrip", "#bgStrip", "#threadAsks", "#promptCard", "#keys", "#attachRow", "#voiceBar", "#composer"].map((q) => $(q).getBoundingClientRect()).filter((r) => r.height).map((r) => r.top);
+  el.style.bottom = tops.length ? `${Math.min(innerHeight - Math.min(...tops) + 8, innerHeight - el.offsetHeight - 8)}px` : ""; undoFrame = requestAnimationFrame(placeUndo);
 }
 const hideUndo = () => { clearTimeout(hn.undoTimer); hn.undo = null; $("#undoBar").hidden = true; };
 function undo() { const f = hn.undo; hideUndo(); f?.(); }

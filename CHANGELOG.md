@@ -9,6 +9,7 @@ Changes since 0.4.0, up to 2026-12-28.
 ### Home page
 
 - ✓ *handled* in the sidebar: every row under *Needs you* that waits in words has it — with a mouse when you point at the row or reach it with the keyboard, on a touch screen always. A row with a question open on its screen has none: it can only be answered.
+- After a ✓ on a card or a sidebar row, *Handled · Undo* stands at the bottom of the page for six seconds.
 - What has waited in words for more than 48 hours without a further message moves into *Earlier · N*, folded at the end of *Needs you*. It is not counted in the tab's title, on a project's card or beside *Needs you*, and raises no notification; it comes back when it says something new. A question open on a screen never goes there.
 - The home page and the sidebar are now one list: every session and project in exactly one row, grouped by *Needs you*, *To review*, *Working* and *Quiet*, or by project (`G`). Beside it — on a phone in a sheet — is the selected row, with the question, its choices or a reply box, the work to merge, and the conversation as it goes on.
 - After an answer the next one that waits is selected. An answer goes out after four seconds, or at once when you move on; until then *Undo* takes it back. If the question has changed by then, the answer is not sent and the new question is shown. Closing the page sends it, too. *Handled* and *later* can be undone too. Merging still asks first, and merges only the commit that was shown.
