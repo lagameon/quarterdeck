@@ -65,9 +65,11 @@
     <div id="keys"></div>
     <div id="attachRow" hidden></div>
     <div id="voiceBar" hidden></div>
+    <div id="shelfStrip" hidden></div>
     <form id="composer">
       <button type="button" id="attach" class="icon" data-i18n-title title="Attach a picture or file">📎</button>
       <button type="button" id="speak" class="icon" data-i18n-title title="Read the latest reply aloud" hidden>🔊</button>
+      <button type="button" id="askFiles" class="icon" hidden>🗂️</button>
       <input type="file" id="file" multiple hidden>
       <textarea id="input" rows="1"></textarea>
       <button id="send" class="primary" type="submit" data-i18n>Send</button>
@@ -127,7 +129,7 @@
 
 <dialog id="viewer" aria-labelledby="vwName">
   <div id="vwBar">
-    <button id="vwBack" data-i18n>← Back</button><span id="vwName"></span><span id="vwCount"></span>
+    <button id="vwBack" data-i18n>← Back</button><span id="vwName"></span><span id="vwCount"></span><span id="vwAs" hidden></span>
     <span id="vwActs"><a id="vwOpen" class="btnlink" target="_blank" rel="noopener noreferrer" data-i18n>Open in the browser</a><button id="vwCopy" hidden></button><a id="vwSave" class="btnlink" data-i18n>Download</a><button id="vwShare" data-i18n hidden>Save or share…</button></span>
     <button id="vwX">✕</button>
   </div>

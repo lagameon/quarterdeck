@@ -74,6 +74,13 @@ export function parseQd(argv: string[]): { cmd: string; flags: Record<string, st
   return { cmd, flags, rest };
 }
 
+/** How a session shows the user a file (`qd show`, lib/shelf.ts). `qd`: its command, "" = its machine has none. */
+export const showHow = (qd: string) => (qd ? `When the user should look at a file — a picture, a PDF, a text or Markdown file — show it with this command (one file each time), and name it in your message. Never ask them to open a path on a machine: they read this on a phone.
+
+  ${qd} show 'file'
+
+A card with an "Open" button then appears in this conversation, for 24 hours. A kind it refuses (web page, Office file, archive, video): name the file with its path and say that it cannot be shown here.` : "");
+
 const machineList = (p: Project, label: (node: string) => string) => p.roots.map((r) => `${label(r.node)} (${r.cwd})`).join(", ");
 
 const HOW_REPORTS_ARRIVE = `It comes from Quarterdeck, so it may be shown as a message from another session; that is normal. A long one is cut in the middle, and says so. It begins with three lines: RESULT, NEEDS THE USER, NOT VERIFIED. The user sees those three on the project's page; you still name every decision they have to take.`;
@@ -111,6 +118,8 @@ ${many ? `The project is on these machines: ${machineList(p, label)}. A thread r
 - When a thread asks a question: if the way forward is obvious or a matter of ordinary good practice, answer it yourself with "send" and mention it in your next summary. If it is a real decision — it changes what the user asked for, deletes or overwrites something, costs something, or is a matter of taste the user would care about — do not answer it: tell the user here, in a paragraph that begins with "NEEDS YOU:".
 - A report that says a thread is waiting at a question in its own view is for your information: the user answers those.
 - After acting on a report, tell the user in one or two sentences what finished, what is still running, and what needs them. Begin a paragraph with "NEEDS YOU:" only when something really does.
+
+${showHow(qd)}
 ${p.instructions.trim() ? `\nAbout this project (from the user):\n${p.instructions.trim()}\n` : ""}
 Acknowledge in one sentence and wait for the user's first request.`;
 }
@@ -146,6 +155,8 @@ From now on:
 - When a thread asks a question: answer it yourself with "send" if the way forward is obvious or ordinary good practice, and mention it in your next summary. If it is a real decision — it changes what the user asked for, deletes or overwrites something, costs something, or is a matter of taste the user would care about — do not answer: tell the user here, in a paragraph that begins with "NEEDS YOU:".
 - A report that says a thread is waiting at a question in its own view is for your information: the user answers those.
 - After acting on a report, tell the user in one or two sentences what finished, what is running, and what needs them. Begin a paragraph with "NEEDS YOU:" only when something really does.
+
+${showHow(qd)}
 ${p.instructions.trim() ? `\nAbout this project (from the user):\n${p.instructions.trim()}\n` : ""}
 Acknowledge in one sentence; do not start anything because of this message.`;
 }
@@ -191,7 +202,7 @@ ${OPENING}
 ${p.instructions.trim() ? `\nAbout this project:\n${p.instructions.trim()}\n` : ""}
 ${memoryStart(memoryOf(p), qd)}
 
-${memoryHow(qd)}
+${memoryHow(qd)}${qd ? `\n\n${showHow(qd)}` : ""}
 
 Your task:
 ${task.trim()}

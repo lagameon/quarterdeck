@@ -260,9 +260,12 @@ A session can show you one file it has made — a picture, a PDF, a text — on 
 
 A card with the name, the size, the time left and *Open* appears in that session's conversation. It works in any Claude Code or Codex session on any of your machines, also in a Codex sandbox without network; what a Codex sub-agent shows appears in the conversation of the session that started it. Add `--port` if Quarterdeck does not listen on 7690.
 
+You need not type that: 🗂️ *Show me the files* beside the message box asks the session to do it, and the coordinator and threads of a project know it from their start. While there is something to open, *Files to look at · N* stands above the message box, and the session has a small mark with the number in the lists.
+
 - You see the file as it was at that moment; changing or deleting it afterwards changes nothing. *Take back* on the card ends it early, and so does `qd unshow <id> <key>` with the key the session was given. What you have saved on a device stays there.
 - PNG, JPEG, WebP, PDF, plain text (`.txt`, `.log`) and Markdown (shown as plain text). Everything else is refused, web pages and SVG above all: a page would run with your rights in Quarterdeck.
 - At most 10 MiB a file, 50 files and 100 MiB a machine. Nothing is kept when less than 5 GiB or 5% of the disk would stay free.
+- In a thread's report, *Files (N)* opens pictures, PDF and plain text, too. Those are not copies: you see the file as it is now.
 - The file stays on the machine where it was made; while that machine is offline it cannot be opened.
 
 ## Plug-ins

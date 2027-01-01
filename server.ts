@@ -21,6 +21,7 @@ import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, c
 import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, hasTidyLine, tidyLine, tidyShown, type Memory } from "./lib/pjmemory";
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
 import { FILE_MAX, Refused, Shelf, readUpTo, relayedHeaders, shelfHeaders } from "./lib/shelf";
+import { NotShown, readReportFile, worthALink } from "./lib/reportfile";
 import { shelfBox, takeHanded } from "./lib/shelfbox";
 import { PS, claudeSession, isPeer, nearestAgent, procsOf } from "./lib/shelfcaller";
 import { replaceFile } from "./lib/replacefile";
@@ -845,7 +846,7 @@ const PROJECT_MARKERS = ["CLAUDE.md", ".git", "AGENTS.md", "package.json", "pypr
 const expandHome = (d: string) => d.replace(/^~(?=\/|$)/, HOME).replace(/\/+$/, "") || "/";
 // macOS privacy-protected folders: touching them from a login service pops an "allow access?" dialog on that
 // machine's screen and the call blocks until someone answers it (seen: the whole server hung). Never touch them.
-const TCC_DIRS = process.platform === "darwin" ? [...["Documents", "Desktop", "Downloads", "Library", "Pictures", "Movies", "Music"].map((x) => join(HOME, x)), "/Volumes"] : [];
+const TCC_DIRS = process.platform === "darwin" ? [...["Documents", "Desktop", "Downloads", "Library", "Pictures", "Movies", "Music"].map((x) => join(HOME, x)), ...(HOME.startsWith("/Volumes/") ? [] : ["/Volumes"])] : [];      // (a home folder on another disk: then everything is there, and so are the invented ones of the tests)
 const tccProtected = (dir: string) => TCC_DIRS.some((t) => dir === t || dir.startsWith(t + "/"));
 function projectDirOk(dir: string): boolean {
   if (!dir.startsWith("/") || dir.includes("\0") || tccProtected(dir)) return false;
@@ -1437,6 +1438,7 @@ async function proxyToNode(req: Request, server: any, url: URL, id: string, inne
   const node = FLEET.nodes.find((n) => n.id === id); if (!node) return json({ error: "unknown machine" }, 404);
   if (!sameOrigin(req)) return json({ error: "bad origin" }, 403);
   if (/^\/api\/shelf(\/|$)/.test(inner)) return shelfFrom(req, node, inner, url.search);
+  if (inner === "/api/report-file") return shelfFrom(req, node, inner, reportFileQuery(url));
   const target = node.url + inner + url.search;
   if (inner.startsWith("/ws/")) {
     if (server.upgrade(req, { data: { kind: "proxy", target: target.replace(/^http/, "ws"), queue: [], who: auth.who, peer: authPeer(req, ip) } })) return;
@@ -1504,14 +1506,14 @@ async function shelfApi(req: Request, url: URL, who: string, port: number): Prom
   } catch (e) { const { why, status } = shelfWhy(e); return json({ error: why }, status); }
 }
 const shelfWaiting: (() => void)[] = []; let shelfComing = 0;
-/** A file of another machine's shelf, for the page. Reading, and the user taking one back; four at a time, the others wait their turn, each as large as a snapshot can be and no larger. */
+/** A file of another machine's shelf, or one that a report there names, for the page. Reading, and the user taking one back; four at a time, the others wait their turn, each as large as a snapshot can be and no larger. */
 async function shelfFrom(req: Request, node: NodeConf, inner: string, search: string): Promise<Response> {
-  const back = req.method === "POST"; if (!(back ? /^\/api\/shelf\/[0-9a-f]{32}\/back$/ : req.method === "GET" ? /^\/api\/shelf\/[0-9a-f]{32}(\/info)?$/ : /^$/).test(inner)) return json({ error: "not possible" }, 405); if (back && !req.headers.get("origin")) return json({ error: "only from the page" }, 403);
+  const back = req.method === "POST"; if (!(back ? /^\/api\/shelf\/[0-9a-f]{32}\/back$/ : req.method === "GET" ? /^\/api\/(shelf\/[0-9a-f]{32}(\/info)?|report-file)$/ : /^$/).test(inner)) return json({ error: "not possible" }, 405); if (back && !req.headers.get("origin")) return json({ error: "only from the page" }, 403);
   if (shelfComing < 4) shelfComing++; else if (shelfWaiting.length < 200) await new Promise<void>((go) => shelfWaiting.push(go)); else return json({ error: "too many files at once, try again" }, 503);      // who waited takes over the place of who left
   const stop = new AbortController(); let timer = setTimeout(() => stop.abort(new Error("timeout")), 15_000);
   try {
     const r = await fetch(node.url + inner + search, { redirect: "manual", signal: stop.signal, ...(back ? { method: "POST", headers: { origin: new URL(node.url).origin } } : {}) }); clearTimeout(timer); timer = setTimeout(() => stop.abort(new Error("timeout")), 120_000);
-    if (back || inner.endsWith("/info") || r.status !== 200) { const d = JSON.parse(new TextDecoder().decode(await readUpTo(r.body, 4096)) || "{}"); return json(d, [200, 404, 410].includes(r.status) ? r.status : 502); }
+    if (back || inner.endsWith("/info") || r.status !== 200) { const d = JSON.parse(new TextDecoder().decode(await readUpTo(r.body, 4096)) || "{}"); return json(d, [200, 404, 410, 413, 415].includes(r.status) ? r.status : 502); }
     const b = await readUpTo(r.body, FILE_MAX), said = r.headers.get("content-length"), h = relayedHeaders(r.headers, b.length); if (!h || (said && Number(said) !== b.length)) return json({ error: `${node.label} did not send it whole, or not as a file that is shown` }, 502);
     return new Response(b as any, { headers: h });
   } catch (e: any) { if (e instanceof Refused || e instanceof SyntaxError) return json({ error: `${node.label} did not send a file that is shown` }, 502); const raw = String(e?.message || e).slice(0, 200); return json({ error: `${node.label} is unreachable (${raw})`, unreachable: { label: node.label, raw } }, 502); }
@@ -1999,6 +2001,10 @@ setInterval(pjTick, paced(3000));
 const ledger = new Ledger(join(DATA_DIR, "reports"));
 const reportLimitOf = (p: Project) => Math.max(1000, Math.min(200_000, Math.round(Number(p.reportLimit || CONFIG.projectReportLimit) || REPORT_LIMIT_DEFAULT)));
 const pjReport = (url: URL) => { const p = pj.projects.find((x) => x.id === url.searchParams.get("project")); return p ? ledger.get(p.id, Number(url.searchParams.get("n"))) : undefined; };
+/** Where its files can be: the thread's working copy, else the project folder. */
+const reportDirs = (r: Report) => [r.dir || "", r.root || ""].filter((d) => d && !tccProtected(d));
+/** What a request for such a file may say to another machine: which report, and which of its files. */
+const reportFileQuery = (url: URL) => "?" + ["project", "n", "file"].map((k) => `${k}=${encodeURIComponent((url.searchParams.get(k) || "").slice(0, 40))}`).join("&");
 /** A thread's latest report as the project listing carries it: what the user has to know without the coordinator repeating it. */
 function pjLatest(p: Project, t: Thread) {
   const r = ledger.latest(p.id, t.name, "idle"); if (!r) return null;
@@ -2479,7 +2485,7 @@ async function finalize(req: Request, res: Response | undefined): Promise<Respon
   const path = new URL(req.url).pathname;
   if (!type) type = /\.(m?js)$/.test(path) ? "text/javascript; charset=utf-8" : /\.css$/.test(path) ? "text/css; charset=utf-8" : /\.(html)$|^\/$/.test(path) ? "text/html; charset=utf-8" : "";
   if (!TEXT_TYPES.test(type)) return res;
-  if (/\/api\/shelf(\/|$)/.test(path)) return res;          // no tag and no copy of a file that is shown for some hours only
+  if (/\/api\/(shelf(\/|$)|report-file$)/.test(path)) return res;          // no tag and no copy of a file that is shown for some hours only, or lies in a project
   const body = new Uint8Array(await res.arrayBuffer());
   const isApi = path.includes("/api/");
   // Clock-like fields must not defeat the tag: "now", a node's "lastOk"/"at", health sample time.
@@ -2545,8 +2551,14 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
     }
     if (path === "/api/report-picture") {                    // the n-th file of a report: the request never names a path
       const r = pjReport(url), i = url.searchParams.get("file") || "", f = r && /^\d{1,5}$/.test(i) ? r.files[Number(i)] : undefined;
-      const pic = r && f && r.node === "" ? readPicture([r.dir || "", r.root || ""].filter((d) => d && !tccProtected(d)), f) : null; if (!pic) return json({ error: "no such picture" }, 404);
+      const pic = r && f && r.node === "" ? readPicture(reportDirs(r), f) : null; if (!pic) return json({ error: "no such picture" }, 404);
       return new Response(pic.data as any, { headers: { "content-type": pic.type, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });   // an SVG opened by itself runs nothing
+    }
+    if (path === "/api/report-files") { const r = pjReport(url); return r ? json({ show: r.node === "" ? r.files.flatMap((f, i) => (worthALink(reportDirs(r), f) ? [i] : [])) : [] }) : json({ error: "no such report" }, 404); }      // which of them can be opened
+    if (path === "/api/report-file") {                       // one of them, as it is now: by its place in the report's list, never by a path
+      if (req.method !== "GET") return json({ error: "not possible" }, 405); const r = pjReport(url), i = url.searchParams.get("file") || "", f = r && r.node === "" && /^\d{1,5}$/.test(i) ? r.files[Number(i)] : undefined;
+      try { if (!r || f === undefined) throw new NotShown("gone", 404); const x = readReportFile(reportDirs(r), f); return new Response(x.bytes as any, { headers: shelfHeaders(x.kind, x.name, x.bytes.length) }); }
+      catch (e) { return e instanceof NotShown ? json({ error: e.message, refused: e.why }, e.status) : json({ error: "It could not be read." }, 500); }
     }
     if (path === "/api/land" && req.method === "GET") {
       const info: any = await landInfo(url.searchParams.get("id") || ""); if (!info) return json({ error: "no branch" }, 404);
@@ -2582,7 +2594,8 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const cwds = [...new Set([...jobs.map((j) => j.cwd), ...transcripts.map((t) => t.cwd)].filter(Boolean))].slice(0, 25);
       let codex: any[] = []; try { codex = listCodex(tm).map((c: any) => (c.tmux && cxAsking.has(c.tmux) ? { ...c, asking: true } : c)); } catch (e: any) { console.warn(`[codex] ${e?.message || e}`); }
       pjCodexLocal = codex;
-      return json({ jobs, transcripts, tmux, codex, cwds, marks, projects: pjView(), ...(relays.size ? { pjAsks: relaysShown() } : {}), handoffs: Object.fromEntries(handoffs), ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
+      let shown = {}; try { shown = shelf.openNow(); } catch {}                // (a folder that is not ours alone: nothing is shown)
+      return json({ jobs, transcripts, tmux, codex, cwds, marks, shelf: shown, projects: pjView(), ...(relays.size ? { pjAsks: relaysShown() } : {}), handoffs: Object.fromEntries(handoffs), ptys: [...ptys.keys()], accounts: await accountsStatus(), machine: machineInfo(), push: { devices: subs.length, lost: pushLost }, agentEvents: agentEvents.slice(-30), notifyPrefs, who: auth.who, now: Date.now() });
     }
     if (path === "/api/job") {
       const id = url.searchParams.get("id") || "";

@@ -20,7 +20,7 @@ export class Refused extends Error { constructor(why: string, public status = 40
 // ── kinds: the name and the content have to say the same ──
 export type Kind = "png" | "jpeg" | "webp" | "pdf" | "text" | "markdown";
 const TYPES: Record<Kind, string> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", pdf: "application/pdf", text: "text/plain; charset=utf-8", markdown: "text/plain; charset=utf-8" };
-const ENDINGS: Record<string, Kind> = { png: "png", jpg: "jpeg", jpeg: "jpeg", webp: "webp", pdf: "pdf", txt: "text", text: "text", log: "text", md: "markdown", markdown: "markdown" };
+export const ENDINGS: Record<string, Kind> = { png: "png", jpg: "jpeg", jpeg: "jpeg", webp: "webp", pdf: "pdf", txt: "text", text: "text", log: "text", md: "markdown", markdown: "markdown" };
 const ONLY = "Only PNG, JPEG, WebP, PDF, plain text (.txt, .log) and Markdown (.md) can be shown.";
 /** The kind of a binary file by its first bytes; "" = none of ours. */
 function signature(b: Uint8Array): Kind | "" {
@@ -103,7 +103,7 @@ const hash = (key: string) => createHash("sha256").update(key).digest("hex");
 const ID = /^[0-9a-f]{32}$/, OURS = /^([0-9a-f]{32})\.(shelf|gone|tmp)$/;
 export class Shelf {
   /** Goes up with every change, so that whoever follows a session need not look at the disk again and again. */
-  rev = 1; private told: { rev: number; by: Map<string, { id: string; at: number }[]> } = { rev: 0, by: new Map() };
+  rev = 1; private told: { rev: number; by: Map<string, { id: string; at: number }[]>; live: { session: string; id: string; until: number }[] } = { rev: 0, by: new Map(), live: [] };
   private writing = new Map<string, number>();                     // id → bytes set aside for it
   constructor(public dir: string, private now: () => number = Date.now, private disk: (dir: string) => Disk = volumeOf) {}
   private path = (id: string, end: "shelf" | "gone" | "tmp") => join(this.dir, `${id}.${end}`);
@@ -154,16 +154,21 @@ export class Shelf {
     try { writeFileSync(this.path(s.id, "gone"), JSON.stringify(g), { mode: 0o600, flag: "wx" }); } catch {} this.rev++; return g;
   }
   /** What a session has shown and when, also what is over: its cards are drawn from this, whatever became of the words the command printed. */
-  of(session: string): { id: string; at: number }[] {
+  of(session: string): { id: string; at: number }[] { return this.known().by.get(session) || []; }
+  /** The files that can be opened now, by session: for the lists, and for the line above the message box. */
+  openNow(): Record<string, string[]> {
+    const out: Record<string, string[]> = Object.create(null), now = this.now(); for (const x of this.known().live) if (x.until > now) (out[x.session] ||= []).push(x.id); return out;
+  }
+  private known() {
     if (this.told.rev !== this.rev) {
-      const by: typeof this.told.by = new Map(), rev = this.rev, add = (s: string, id: string, at: unknown) => { if (typeof at === "number") by.set(s, [...(by.get(s) || []), { id, at }]); };
+      const by: typeof this.told.by = new Map(), live: (typeof this.told.live[number] & { at: number })[] = [], rev = this.rev, add = (s: string, id: string, at: unknown) => { if (typeof at === "number") by.set(s, [...(by.get(s) || []), { id, at }]); };
       if (existsSync(this.dir)) for (const f of this.list()) {
-        if (f.end === "shelf" && !this.writing.has(f.id)) { const r = this.open(f.id); if (r) add(r.snap.session, f.id, r.snap.at); }
+        if (f.end === "shelf" && !this.writing.has(f.id)) { const r = this.open(f.id); if (r) { add(r.snap.session, f.id, r.snap.at); live.push({ session: r.snap.session, id: f.id, until: r.snap.until, at: r.snap.at }); } }
         else if (f.end === "gone") try { const g = JSON.parse(readFileSync(this.path(f.id, "gone"), "utf8")); add(g.session, f.id, g.shown); } catch {}
       }
-      for (const l of by.values()) l.sort((a, b) => a.at - b.at); this.told = { rev, by };
+      for (const l of by.values()) l.sort((a, b) => a.at - b.at); this.told = { rev, by, live: live.sort((a, b) => a.at - b.at) };
     }
-    return this.told.by.get(session) || [];
+    return this.told;
   }
   /** Before its time: with the key that whoever showed it was given, or (null) for the user, whose page needs none. */
   takeBack(id: string, key: string | null): Gone {
