@@ -4,7 +4,8 @@
 // One folder of ours (0700), one file per snapshot (0600): `<id>.shelf` is a line of JSON and then the bytes, so that one move into place makes the whole
 // of it; `<id>.gone` says why one is not there any more; `<id>.tmp` is being written. The id finds a file, it allows nothing: who may ask is decided
 // by the server before it gets here. Texts for a caller are English sentences (they are read by a model); none of them goes into the log.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import { open, rename, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { boxReady } from "./qdbox";
@@ -93,13 +94,16 @@ export function hoursOf(x: unknown): number {
 }
 
 // ── the folder ──
-export type Snapshot = { id: string; name: string; kind: Kind; size: number; session: string; at: number; until: number };
-export type Gone = { id: string; why: "expired" | "taken back"; session: string; kind: Kind; size: number; at: number };
+export type Snapshot = { id: string; name: string; kind: Kind; size: number; session: string; at: number; until: number; back: string };      // back: hash of the key it can be taken back with
+export type Gone = { id: string; shown: number; why: "expired" | "taken back"; session: string; kind: Kind; size: number; at: number };
 type Disk = { free: number; total: number };
 /** Of the volume the folder itself is on, whatever that is: asked of the folder, not of the home folder. "free" is what we may use, "total" that and what is used (as `df` counts). */
 const volumeOf = (dir: string): Disk => { const s = statfsSync(dir); return { free: s.bavail * s.bsize, total: (s.blocks - s.bfree + s.bavail) * s.bsize }; };
+const hash = (key: string) => createHash("sha256").update(key).digest("hex");
 const ID = /^[0-9a-f]{32}$/, OURS = /^([0-9a-f]{32})\.(shelf|gone|tmp)$/;
 export class Shelf {
+  /** Goes up with every change, so that whoever follows a session need not look at the disk again and again. */
+  rev = 1; private told: { rev: number; by: Map<string, { id: string; at: number }[]> } = { rev: 0, by: new Map() };
   private writing = new Map<string, number>();                     // id → bytes set aside for it
   constructor(public dir: string, private now: () => number = Date.now, private disk: (dir: string) => Disk = volumeOf) {}
   private path = (id: string, end: "shelf" | "gone" | "tmp") => join(this.dir, `${id}.${end}`);
@@ -118,15 +122,15 @@ export class Shelf {
     this.writing.set(id, need);
   }
   /** Keep a snapshot. `read` gives the bytes once there is room for them. It returns when the file is on the disk, under its name. */
-  async put(o: { name: string; session: string; hours?: unknown; size: number }, read: () => Promise<Uint8Array>): Promise<Snapshot> {
+  async put(o: { name: string; session: string; hours?: unknown; size: number }, read: () => Promise<Uint8Array>): Promise<Snapshot & { key: string }> {
     const name = safeName(o.name), hours = hoursOf(o.hours), size = o.size; if (!(Number.isInteger(size) && size >= 0)) throw new Refused("The size of the file is not known.", 411); if (size > FILE_MAX) throw new Refused(tooLarge, 413);
-    const id = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex"); this.reserve(id, size);
+    const random = () => Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex"), id = random(), key = random(); this.reserve(id, size);
     const tmp = this.path(id, "tmp"); let mine = false;
     try {
       const bytes = await read(); if (bytes.length !== size) throw new Refused("The file did not arrive whole. Nothing was kept.");
-      const kind = kindOf(name, bytes), at = this.now(), snap: Snapshot = { id, name, kind, size, session: o.session, at, until: at + hours * HOUR }, head = Buffer.from(JSON.stringify(snap) + "\n"); if (head.length > HEAD_MAX) throw new Refused("The name is too long.");
+      const kind = kindOf(name, bytes), at = this.now(), snap: Snapshot = { id, name, kind, size, session: o.session, at, until: at + hours * HOUR, back: hash(key) }, head = Buffer.from(JSON.stringify(snap) + "\n"); if (head.length > HEAD_MAX) throw new Refused("The name is too long.");
       const f = await open(tmp, "wx", 0o600); mine = true; try { await f.writeFile(head); await f.writeFile(bytes); await f.sync(); } finally { await f.close(); }
-      await rename(tmp, this.path(id, "shelf")); mine = false; return snap;
+      await rename(tmp, this.path(id, "shelf")); mine = false; this.writing.delete(id); this.rev++; return { ...snap, key };
     } finally { if (mine) await unlink(tmp).catch(() => {}); this.writing.delete(id); }
   }
   /** One snapshot as it is now: itself, why it is gone, or null = there is none (and never was one, or that is too long ago). */
@@ -140,18 +144,31 @@ export class Shelf {
     try {
       const st = fstatSync(fd); if (!st.isFile()) return null; b = Buffer.alloc(Math.min(HEAD_MAX, st.size)); readSync(fd, b, 0, b.length, 0);
       const cut = b.indexOf("\n"); if (cut < 0) return null; let s: any; try { s = JSON.parse(b.subarray(0, cut).toString()); } catch { return null; }
-      if (s?.id !== id || !Object.hasOwn(TYPES, s.kind) || typeof s.name !== "string" || typeof s.session !== "string" || s.size !== st.size - cut - 1 || !(s.until <= s.at + HOURS_MAX * HOUR)) return null;
+      if (s?.id !== id || !Object.hasOwn(TYPES, s.kind) || typeof s.name !== "string" || typeof s.session !== "string" || !/^[0-9a-f]{64}$/.test(s.back) || s.size !== st.size - cut - 1 || !(s.until <= s.at + HOURS_MAX * HOUR)) return null;
       return { snap: s, bytes: () => { const all = readFileSync(this.path(id, "shelf")); if (all.length !== st.size) throw new Error("changed"); return all.subarray(cut + 1); } };
     } finally { closeSync(fd); }
   }
   /** Remove the bytes; a note without the name stays for some weeks, so that the card can say what became of it. */
   private end(s: Snapshot, why: Gone["why"]): Gone {
-    const g: Gone = { id: s.id, why, session: s.session, kind: s.kind, size: s.size, at: this.now() }; try { unlinkSync(this.path(s.id, "shelf")); } catch (e: any) { if (e?.code !== "ENOENT" && why !== "expired") throw e; }
-    try { writeFileSync(this.path(s.id, "gone"), JSON.stringify(g), { mode: 0o600, flag: "wx" }); } catch {} return g;
+    const g: Gone = { id: s.id, shown: s.at, why, session: s.session, kind: s.kind, size: s.size, at: this.now() }; try { unlinkSync(this.path(s.id, "shelf")); } catch (e: any) { if (e?.code !== "ENOENT" && why !== "expired") throw e; }
+    try { writeFileSync(this.path(s.id, "gone"), JSON.stringify(g), { mode: 0o600, flag: "wx" }); } catch {} this.rev++; return g;
   }
-  /** Before its time. Only for the session it belongs to. */
-  takeBack(id: string, session: string): Gone {
-    const r = this.find(id), whose = r && ("snap" in r ? r.snap : r.gone).session; if (!r || whose !== session) throw new Refused("This session shows no file with this id.", 404);
+  /** What a session has shown and when, also what is over: its cards are drawn from this, whatever became of the words the command printed. */
+  of(session: string): { id: string; at: number }[] {
+    if (this.told.rev !== this.rev) {
+      const by: typeof this.told.by = new Map(), rev = this.rev, add = (s: string, id: string, at: unknown) => { if (typeof at === "number") by.set(s, [...(by.get(s) || []), { id, at }]); };
+      if (existsSync(this.dir)) for (const f of this.list()) {
+        if (f.end === "shelf" && !this.writing.has(f.id)) { const r = this.open(f.id); if (r) add(r.snap.session, f.id, r.snap.at); }
+        else if (f.end === "gone") try { const g = JSON.parse(readFileSync(this.path(f.id, "gone"), "utf8")); add(g.session, f.id, g.shown); } catch {}
+      }
+      for (const l of by.values()) l.sort((a, b) => a.at - b.at); this.told = { rev, by };
+    }
+    return this.told.by.get(session) || [];
+  }
+  /** Before its time: with the key that whoever showed it was given, or (null) for the user, whose page needs none. */
+  takeBack(id: string, key: string | null): Gone {
+    const r = this.find(id); if (!r) throw new Refused("There is no such file.", 404);
+    if (key !== null && "snap" in r && !timingSafeEqual(Buffer.from(hash(key)), Buffer.from(r.snap.back))) throw new Refused("This is not the key it can be taken back with. Nothing was changed.", 403);
     if ("gone" in r) throw new Refused(r.gone.why === "expired" ? "It has expired already." : "It was taken back already.", 410); return this.end(r.snap, "taken back");
   }
   /** At the start and from time to time: what has expired, and what a crash left. Only files with our names in our folder. */
@@ -159,7 +176,7 @@ export class Shelf {
     let n = 0; const files = this.list(), now = this.now(), rm = (id: string, end: "gone" | "tmp" | "shelf") => { try { unlinkSync(this.path(id, end)); n++; } catch {} };
     for (const f of files) {
       if (f.end === "tmp") { if (!this.writing.has(f.id)) rm(f.id, "tmp"); continue; } if (f.end !== "shelf" || this.writing.has(f.id)) continue;
-      const r = this.open(f.id); if (r ? r.snap.until <= now : now - f.mtime > HOURS_MAX * HOUR) { if (r) { this.end(r.snap, "expired"); n++; } else rm(f.id, "shelf"); }      // one that cannot be read has no date: it goes when no file could be valid any more
+      const r = this.open(f.id); if (r ? r.snap.until <= now : now - f.mtime > HOURS_MAX * HOUR) { if (r) { this.end(r.snap, "expired"); n++; } else { rm(f.id, "shelf"); this.rev++; } }      // one that cannot be read has no date: it goes when no file could be valid any more
     }
     files.filter((f) => f.end === "gone").sort((a, b) => b.mtime - a.mtime).forEach((f, i) => { if (i >= GONE_MAX || now - f.mtime > GONE_MS) rm(f.id, "gone"); });
     return n;

@@ -3,7 +3,7 @@
 // It only passes its arguments to the Quarterdeck on this machine and prints the answer.
 //   qd --port 7690 -p <project> threads | start --agent claude|codex --name <n> [--on <machine>] "task" | send <n> "msg" | read <n> | report <n> [number] | reports | rename <n>|coordinator "New name" | done <n> | review <n>
 //                               | note 'text' | notes | replace <number> 'text' | forget <number> | pin <number> | unpin <number>
-//   qd [--port 7690] show <file> [--hours 24] | unshow <id>
+//   qd [--port 7690] show <file> [--hours 24] | unshow <id> <key>
 //                         any session, no project needed: show the user this one file for some hours (README, "Showing a file"). The file is read here and its bytes are handed over.
 //   --as <thread>.<key>   a thread speaks, not the coordinator: only note, notes, replace and forget
 //   --box <folder>  where to leave the request when the server cannot be reached over the network, as in Codex's sandbox (lib/qdbox.ts)
@@ -13,6 +13,7 @@ import { boxGood, boxPath } from "../lib/qdbox";
 import { paced } from "../lib/reports";
 import { Refused, hoursOf, readForShelf } from "../lib/shelf";
 import { handOver, shelfBox } from "../lib/shelfbox";
+import { PS, inCodex, procsOf } from "../lib/shelfcaller";
 const a = process.argv.slice(2), o: Record<string, string> = { "--port": process.env.QUARTERDECK_PORT || "7690", "-p": "", "--as": "", "--box": "" };
 while (a.length && Object.hasOwn(o, a[0])) { const k = a.shift()!; o[k] = a.shift() || ""; }
 const port = o["--port"], ask = { project: o["-p"], as: o["--as"], argv: a };
@@ -26,28 +27,18 @@ async function byBox(dir: string, letter: string | Uint8Array = JSON.stringify(a
   try { unlinkSync(f + end); } catch { return fail(UNSURE_) as never; }
   return fail(`Quarterdeck did not answer. ${LOST_}`) as never;
 }
-/** Which session runs this command? Its agent says so in the environment. Where both are named, one was started from the other: the nearer one runs it. */
-async function session(): Promise<{ id: string; codex: boolean }> {
-  const claude = process.env.CLAUDE_CODE_SESSION_ID || "", codex = process.env.CODEX_THREAD_ID || "";
-  if (claude && codex && !process.env.CODEX_SANDBOX) for (let pid = process.ppid, i = 0; pid > 1 && i < 30; i++) {
-    const p = Bun.spawnSync(["ps", "-o", "ppid=,comm=", "-p", String(pid)]), m = /^\s*(\d+)\s+(.*)$/.exec(p.stdout.toString().trim()); if (!m) break;
-    if (String(pid) === process.env.CLAUDE_PID) return { id: claude, codex: false }; if (/(^|\/)codex[^\/]*$/.test(m[2])) break; pid = Number(m[1]);
-  }
-  if (!claude && !codex) return fail("NOT done: this only works in a command that a Claude Code or Codex session runs; neither has left its session id here.") as never;
-  return { id: codex || claude, codex: !!codex };
-}
 if (a[0] === "show" || a[0] === "unshow") {
   const back = a.shift() === "unshow", rest: string[] = []; let hours = "", plain = false;
   while (a.length) { const x = a.shift()!; if (!plain && x === "--") plain = true; else if (!plain && !back && x === "--hours") hours = a.shift() || "none"; else if (!plain && x.startsWith("--")) fail(`NOT done: ${x} is not known here.`); else rest.push(x); }
-  if (rest.length !== 1) fail(back ? "NOT done: qd unshow <id> takes the id of one file." : "NOT done: qd show <file> [--hours N] takes exactly one file.");
-  const me = await session(), NOT = "NOT done: nothing was kept or taken back.", OPEN = "There was no answer in time, so it is not known whether this was done.";
+  if (rest.length !== (back ? 2 : 1)) fail(back ? "NOT done: qd unshow <id> <key> takes the id of one file and the key that qd show printed with it." : "NOT done: qd show <file> [--hours N] takes exactly one file.");
+  const codex = process.env.CODEX_THREAD_ID || "", NOT = "NOT done: nothing was kept or taken back.", OPEN = "There was no answer in time, so it is not known whether this was done.";
   try {
-    hoursOf(hours); const file = back ? null : readForShelf(rest[0]), q = new URLSearchParams({ session: me.id, ...(file ? { name: file.name, hours } : {}) }); let r: Response;
-    try { r = await fetch(`http://127.0.0.1:${port}/api/shelf${back ? `/${encodeURIComponent(rest[0])}` : ""}?${q}`, { method: back ? "DELETE" : "POST", ...(file ? { headers: { "content-type": "application/octet-stream" }, body: file.bytes as any } : {}), signal: AbortSignal.timeout(60_000) }); }
+    hoursOf(hours); const file = back ? null : readForShelf(rest[0]), q = new URLSearchParams(file ? { pid: String(process.pid), codex, name: file.name, hours } : {}); let r: Response;
+    try { r = await fetch(`http://127.0.0.1:${port}/api/shelf${back ? `/${encodeURIComponent(rest[0])}` : ""}?${q}`, { method: back ? "DELETE" : "POST", ...(file ? { headers: { "content-type": "application/octet-stream" }, body: file.bytes as any } : { headers: { "x-shelf-key": rest[1] } }), signal: AbortSignal.timeout(60_000) }); }
     catch (e: any) {
-      if (e?.name === "TimeoutError" || e?.code === "ECONNRESET") throw new Refused(OPEN); if (!me.codex) throw new Refused(`Quarterdeck is not reachable on port ${port}. ${NOT}`);
+      if (e?.name === "TimeoutError" || e?.code === "ECONNRESET") throw new Refused(OPEN); const ps = (() => { try { const p = Bun.spawnSync(PS); return p.exitCode === 0 ? procsOf(p.stdout.toString()) : null; } catch { return null; } })(); if (!inCodex(process.pid, ps, process.env)) throw new Refused(`Quarterdeck is not reachable on port ${port}. ${NOT}`);
       const dir = shelfBox(o["--box"] || process.env.QUARTERDECK_BOX || boxPath(port)); if (!boxGood(dir)) throw new Refused(`Quarterdeck is not reachable on port ${port}, and nothing can be left for it in ${dir}. ${NOT}`);
-      const said = await byBox(dir, file ? handOver({ op: "show", session: me.id, name: file.name, hours }, file.bytes) : handOver({ op: "unshow", session: me.id, id: rest[0] }), ".show", NOT, OPEN); console.log(said); process.exit(said.startsWith("NOT done") ? 1 : 0);
+      const said = await byBox(dir, file ? handOver({ op: "show", session: codex, name: file.name, hours }, file.bytes) : handOver({ op: "unshow", id: rest[0], key: rest[1] }), ".show", NOT, OPEN); console.log(said); process.exit(said.startsWith("NOT done") ? 1 : 0);
     }
     const d: any = await r.json().catch(() => ({})); if (typeof d.text === "string") { console.log(d.text); process.exit(0); }
     throw new Refused(r.status === 404 && d.error === "not found" ? "NOT done: this Quarterdeck is too old to show files." : `NOT done: ${d.error || `Quarterdeck answered ${r.status}`}`);

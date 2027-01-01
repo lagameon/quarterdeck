@@ -45,6 +45,7 @@ def wire(page, state):
         chat = F.COORD_CHAT if "c0de0001" in ws.url else F.CHAT          # the coordinator's conversation; any other session shows the webhook fix
         if "chats" in state: chat = next((c for k, c in state["chats"].items() if k in ws.url), F.COORD_CHAT if "c0de0001" in ws.url else [])
         ws.send(json.dumps({"t": "events", "evs": chat if not state.get("short") else chat[:1], "initial": True, "truncated": False}))
+        if state.get("shelf"): ws.send(json.dumps({"t": "shelf", "items": state["shelf"]}))
         if state.get("menu") and "c0de0001" not in ws.url: ws.send(json.dumps({"t": "menu", "menu": F.signed(F.MENU)}))
         state["tail"] = ws
         ws.on_message(lambda m: None)

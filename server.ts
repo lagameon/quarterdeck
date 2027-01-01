@@ -22,6 +22,7 @@ import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryRemind
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
 import { FILE_MAX, Refused, Shelf, readUpTo, relayedHeaders, shelfHeaders } from "./lib/shelf";
 import { shelfBox, takeHanded } from "./lib/shelfbox";
+import { PS, claudeSession, isPeer, nearestAgent, procsOf } from "./lib/shelfcaller";
 import { replaceFile } from "./lib/replacefile";
 import { isSelfCheck } from "./lib/selfname";
 import { PROTOCOL, buildId, startHealth } from "./lib/machine";
@@ -200,6 +201,7 @@ function swr<T>(maxAgeMs: number, load: () => Promise<T>, initial: T) {
 function childEnv(): Record<string, string> {
   const env: Record<string, string> = { ...(process.env as Record<string, string>) };
   delete env.TMUX; delete env.TMUX_PANE; delete env.CLAUDECODE; delete env.CLAUDE_CODE_ENTRYPOINT;
+  for (const k of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED"]) delete env[k];      // of the session this server was started from, if it was
   env.TERM = "xterm-256color"; env.COLORTERM = "truecolor"; env.LANG = env.LANG || "en_US.UTF-8";
   env.PATH = [join(HOME, ".local/bin"), join(HOME, ".bun/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", env.PATH || ""].join(":");
   return env;
@@ -794,7 +796,7 @@ async function actCodexClose(body: any) {
 type WsAuth = { who: string; peer?: string }; // peer = tailnet address to re-check (absent for plain local)
 // A chat stream ("tail") also carries the menu of its session (target) and knows whether its page is in front
 // (visible) — so a finished turn isn't pushed to a phone while its owner is reading that very session.
-type WsData = ({ kind: "pty"; key: string } | { kind: "tail"; tail: Tail; limit: number; timer?: Timer; target?: string; menuSig?: string; liveSig?: string; liveAcc?: string; visible?: boolean ; runSig?: string }
+type WsData = ({ kind: "pty"; key: string } | { kind: "tail"; tail: Tail; limit: number; timer?: Timer; target?: string; menuSig?: string; liveSig?: string; liveAcc?: string; visible?: boolean ; runSig?: string; shows: string; shown?: string; shelfRev?: number }
   | { kind: "proxy"; target: string; queue: (string | Buffer)[]; up?: WebSocket; visible?: boolean }) & WsAuth;
 const openSockets = new Set<ServerWebSocket<WsData>>();
 const RING = 400_000;
@@ -1462,17 +1464,34 @@ const sweepShelf = () => { try { const n = shelf.sweep(); if (n) console.log(`[s
 if (existsSync(shelf.dir)) sweepShelf(); setInterval(() => { if (existsSync(shelf.dir)) sweepShelf(); }, paced(5 * 60_000));
 /** What went wrong, for the caller; the text of a file system error names a path, so only its code is passed on. */
 const shelfWhy = (e: any) => (e instanceof Refused ? { why: e.message, status: e.status } : { why: `It could not be done (${e?.code || "unknown error"}).`, status: 500 });
-/** A session of this machine, by the id its agent gives to the commands it runs. */
-const shelfSession = (id: string, codexOnly = false) => { if (!/^[0-9a-f-]{20,40}$/.test(id) || !(codexFile(id) || (!codexOnly && findSessionFile(id)))) throw new Refused(`Quarterdeck knows no ${codexOnly ? "Codex " : ""}session with the id this command was run with.`, 404); return id; };
-async function shelfKeep(o: { name: string; session: string; hours?: unknown; size: number }, read: () => Promise<Uint8Array>): Promise<string> {
-  const x = await shelf.put(o, read); console.log(`[shelf] kept ${x.id} ${x.kind} ${x.size} bytes`);
-  return `Shown: ${x.name}, until ${new Date(x.until).toLocaleString("sv").slice(0, 16)}. The user sees it as a card with "Open" at this place of the conversation. If this command ran in a sub-agent or in the background, put the link into your answer: the card then stands there.\nLink: /api/shelf/${x.id}\nTo take it back before that: qd unshow ${x.id}`;
+/** Whose conversation a file is shown in: of the Codex session with this id, or of the one that started it, if its record names one. Its own record says so, not the caller. */
+function shelfOfCodex(id: string): { session: string; where: "here" | "parent" | "alone" } {
+  const at = codexFile(id) && codexById.get(id); if (!at) throw new Refused("Quarterdeck knows no Codex session with the id this command was run with.", 404);
+  let top = at; for (let i = 0; i < 8 && top.meta.parent; i++) { const up = codexFile(top.meta.parent) && codexById.get(top.meta.parent); if (!up) break; top = up; }
+  return top.meta.mine ? { session: top.meta.id, where: top === at ? "here" : "parent" } : { session: id, where: "alone" };
 }
-function shelfBack(id: string, session: string): string { const g = shelf.takeBack(id, session); console.log(`[shelf] taken back ${g.id} ${g.kind} ${g.size} bytes`); return "Taken back: it cannot be opened any more. What was saved from it on a device stays there."; }
-async function shelfApi(req: Request, url: URL, who: string): Promise<Response> {
-  const m = /^\/api\/shelf(?:\/([0-9a-f]{32})(\/info)?)?$/.exec(url.pathname), q = (k: string) => url.searchParams.get(k) || ""; if (!m) return json({ error: "no such file" }, 404);
-  if (req.method === "GET" && m[1]) {
+/** …of the command at the other end of this connection: the agent nearest above it in the process tree decides, not what it says about itself (lib/shelfcaller.ts). */
+async function shelfCaller(pid: number, port: number, codex: string): Promise<ReturnType<typeof shelfOfCodex>> {
+  const no = (why: string) => new Refused(`It cannot be told for certain which session runs this command: ${why}. Nothing was kept.`, 409);
+  if (!(await isPeer(pid, port, run))) throw no("the process could not be found"); const r = await run(PS, { timeoutMs: 5000 }), a = r.code === 0 ? nearestAgent(pid, procsOf(r.out)) : null;
+  if (!a) throw no("neither Claude Code nor Codex is running it"); if (a.agent === "codex") return shelfOfCodex(codex);
+  const s = claudeSession(a.pid, PROFILES.map((p) => p.dir)); if (!s || !findSessionFile(s)) throw no("Claude Code has not written down in which session it is"); return { session: s, where: "here" };
+}
+async function shelfKeep(o: { name: string; hours?: unknown; size: number }, { session, where }: ReturnType<typeof shelfOfCodex>, read: () => Promise<Uint8Array>): Promise<string> {
+  const x = await shelf.put({ ...o, session }, read); console.log(`[shelf] kept ${x.id} ${x.kind} ${x.size} bytes`);
+  const card = !shelf.of(session).some((y) => y.id === x.id) ? "It is kept, but no card could be put on record: give the user the link." : where === "here" ? "A card with \"Open\" appears in this conversation." : where === "parent" ? "A card with \"Open\" appears in the conversation of the session that started this one, not here."
+    : "Its card appears in this session only, and Quarterdeck does not list this session: the user will not come across it. Have the session the user talks to show the file instead.";
+  return `Shown: ${x.name}, until ${new Date(x.until).toLocaleString("sv").slice(0, 16)}. ${card}\nLink: /api/shelf/${x.id}\nTo take it back before that: qd unshow ${x.id} ${x.key}`;
+}
+function shelfBack(id: string, key: string | null): string { const g = shelf.takeBack(id, key); console.log(`[shelf] taken back ${g.id} ${g.kind} ${g.size} bytes`); return "Taken back: it cannot be opened any more. What was saved from it on a device stays there."; }
+async function shelfApi(req: Request, url: URL, who: string, port: number): Promise<Response> {
+  const m = /^\/api\/shelf(?:\/([0-9a-f]{32})(\/info|\/back)?)?$/.exec(url.pathname), q = (k: string) => url.searchParams.get(k) || ""; if (!m) return json({ error: "no such file" }, 404);
+  if (m[1] && ((req.method === "GET" && m[2] !== "/back") || (req.method === "POST" && m[2] === "/back"))) {
     const r = shelf.find(m[1]), session = r && ("snap" in r ? r.snap : r.gone).session; if (!r || (m[2] && session !== q("session"))) return json({ error: "no such file" }, 404);       // the card stands in the conversation it belongs to and in no other
+    if (m[2] === "/back") {                                      // the user, on the card: from our own page, here or through the hub. A browser says where a request comes from; a command has the key
+      if (!req.headers.get("origin")) return json({ error: "only from the page" }, 403);
+      try { return json({ text: shelfBack(m[1], null) }); } catch (e) { const { why, status } = shelfWhy(e); return json({ error: why }, status); }
+    }
     if (m[2]) return json("snap" in r ? { name: r.snap.name, kind: r.snap.kind, size: r.snap.size, left: r.snap.until - Date.now() } : { gone: r.gone.why, size: r.gone.size });
     if ("gone" in r) return json({ error: r.gone.why, gone: r.gone.why }, 410);
     try { return new Response(r.bytes() as any, { headers: shelfHeaders(r.snap.kind, r.snap.name, r.snap.size) }); } catch { return json({ error: "no such file" }, 404); }
@@ -1480,23 +1499,23 @@ async function shelfApi(req: Request, url: URL, who: string): Promise<Response> 
   if (!((req.method === "POST" && !m[1]) || (req.method === "DELETE" && m[1] && !m[2]))) return json({ error: "not possible" }, 405);
   if (who !== "local") return json({ error: "only from this machine" }, 403);
   try {
-    const session = shelfSession(q("session")); if (m[1]) return json({ text: shelfBack(m[1], session) });
-    const size = req.headers.get("content-length"); return json({ text: await shelfKeep({ name: q("name"), session, hours: q("hours"), size: size === null ? NaN : Number(size) }, () => readUpTo(req.body, FILE_MAX)) });
+    if (m[1]) return json({ text: shelfBack(m[1], req.headers.get("x-shelf-key") || "") }); const whose = await shelfCaller(Number(q("pid")), port, q("codex"));
+    const size = req.headers.get("content-length"); return json({ text: await shelfKeep({ name: q("name"), hours: q("hours"), size: size === null ? NaN : Number(size) }, whose, () => readUpTo(req.body, FILE_MAX)) });
   } catch (e) { const { why, status } = shelfWhy(e); return json({ error: why }, status); }
 }
-let shelfComing = 0;
-/** A file of another machine's shelf, for the page. Read only, a few at a time, each as large as a snapshot can be and no larger. */
+const shelfWaiting: (() => void)[] = []; let shelfComing = 0;
+/** A file of another machine's shelf, for the page. Reading, and the user taking one back; four at a time, the others wait their turn, each as large as a snapshot can be and no larger. */
 async function shelfFrom(req: Request, node: NodeConf, inner: string, search: string): Promise<Response> {
-  if (req.method !== "GET" || !/^\/api\/shelf\/[0-9a-f]{32}(\/info)?$/.test(inner)) return json({ error: "not possible" }, 405);
-  if (shelfComing >= 4) return json({ error: "too many files at once, try again" }, 503);
-  shelfComing++; const stop = new AbortController(); let timer = setTimeout(() => stop.abort(new Error("timeout")), 15_000);
+  const back = req.method === "POST"; if (!(back ? /^\/api\/shelf\/[0-9a-f]{32}\/back$/ : req.method === "GET" ? /^\/api\/shelf\/[0-9a-f]{32}(\/info)?$/ : /^$/).test(inner)) return json({ error: "not possible" }, 405); if (back && !req.headers.get("origin")) return json({ error: "only from the page" }, 403);
+  if (shelfComing < 4) shelfComing++; else if (shelfWaiting.length < 200) await new Promise<void>((go) => shelfWaiting.push(go)); else return json({ error: "too many files at once, try again" }, 503);      // who waited takes over the place of who left
+  const stop = new AbortController(); let timer = setTimeout(() => stop.abort(new Error("timeout")), 15_000);
   try {
-    const r = await fetch(node.url + inner + search, { redirect: "manual", signal: stop.signal }); clearTimeout(timer); timer = setTimeout(() => stop.abort(new Error("timeout")), 120_000);
-    if (inner.endsWith("/info") || r.status !== 200) { const d = JSON.parse(new TextDecoder().decode(await readUpTo(r.body, 4096)) || "{}"); return json(d, [200, 404, 410].includes(r.status) ? r.status : 502); }
+    const r = await fetch(node.url + inner + search, { redirect: "manual", signal: stop.signal, ...(back ? { method: "POST", headers: { origin: new URL(node.url).origin } } : {}) }); clearTimeout(timer); timer = setTimeout(() => stop.abort(new Error("timeout")), 120_000);
+    if (back || inner.endsWith("/info") || r.status !== 200) { const d = JSON.parse(new TextDecoder().decode(await readUpTo(r.body, 4096)) || "{}"); return json(d, [200, 404, 410].includes(r.status) ? r.status : 502); }
     const b = await readUpTo(r.body, FILE_MAX), said = r.headers.get("content-length"), h = relayedHeaders(r.headers, b.length); if (!h || (said && Number(said) !== b.length)) return json({ error: `${node.label} did not send it whole, or not as a file that is shown` }, 502);
     return new Response(b as any, { headers: h });
   } catch (e: any) { if (e instanceof Refused || e instanceof SyntaxError) return json({ error: `${node.label} did not send a file that is shown` }, 502); const raw = String(e?.message || e).slice(0, 200); return json({ error: `${node.label} is unreachable (${raw})`, unreachable: { label: node.label, raw } }, 502); }
-  finally { clearTimeout(timer); shelfComing--; }
+  finally { clearTimeout(timer); const next = shelfWaiting.shift(); if (next) next(); else shelfComing--; }
 }
 // A Codex session without network (lib/shelfbox.ts). What lies there is carried out one after the other, in the name of a Codex session only.
 let shelfTaking = false;
@@ -1505,7 +1524,7 @@ const shelfTake = async () => {
   try {
     for (let x; (x = takeHanded(SHELF_BOX)); ) {
       const h = x.handed; let text: string;
-      try { if (!h) throw new Refused("This is not a file to be shown, or it is too large."); const session = shelfSession(h.session, true); text = h.op === "unshow" ? shelfBack(h.id, session) : await shelfKeep({ name: h.name, session, hours: h.hours, size: h.bytes.length }, async () => h.bytes); }
+      try { if (!h) throw new Refused("This is not a file to be shown, or it is too large."); text = h.op === "unshow" ? shelfBack(h.id, h.key) : await shelfKeep({ name: h.name, hours: h.hours, size: h.bytes.length }, shelfOfCodex(h.session), async () => h.bytes); }
       catch (e) { text = `NOT done: ${shelfWhy(e).why}`; }
       putAnswer(SHELF_BOX, x.id, text);
     }
@@ -2502,14 +2521,14 @@ async function handle(req: Request, server: any): Promise<Response | undefined> 
       const tkey = normKey(url.searchParams.get("target") || ""); const target = tkey && targetCommand(tkey) ? tkey : undefined;
       const sid = url.searchParams.get("session") || "";
       const mk = () => { const tl = new Tail(file, bytes, cx ? (codexEvents as unknown as (l: string) => Ev[]) : parseLine); if (!cx) tl.relocate = () => findSessionFile(sid); return tl; };
-      if (server.upgrade(req, { data: { kind: "tail", tail: mk(), limit, target: cx ? undefined : target, who: auth.who, peer: authPeer(req, ip) } })) return;
+      if (server.upgrade(req, { data: { kind: "tail", tail: mk(), limit, target: cx ? undefined : target, shows: cx || sid, who: auth.who, peer: authPeer(req, ip) } })) return;
     }
     return new Response("upgrade failed", { status: 400 });
   }
 
   if (path.startsWith("/api/")) {
     if (req.method !== "GET" && !sameOrigin(req)) return json({ error: "bad origin" }, 403);
-    if (/^\/api\/shelf(\/|$)/.test(path)) return shelfApi(req, url, auth.who);
+    if (/^\/api\/shelf(\/|$)/.test(path)) return shelfApi(req, url, auth.who, server.requestIP(req)?.port || 0);
     if (path === "/api/fleet") return json(fleetStatus());
     if (path === "/api/hello") return json(machineInfo());
     if (path === "/api/last") {                              // the last things said in a session, for a coordinator's "read" and its reports
@@ -2724,6 +2743,10 @@ const websocket = {
     } else {
       const evs = d.tail.readNew();
       ws.send(JSON.stringify({ t: "events", evs: evs.slice(-d.limit), truncated: evs.length > d.limit || d.tail.startedMidFile, initial: true }));
+      const sendShelf = () => {                                  // what this session has shown, from our own record: the command's output may be cut, or not be here at all
+        if (d.shelfRev === shelf.rev) return; d.shelfRev = shelf.rev; const items = shelf.of(d.shows), sig = items.map((x) => x.id).join(); if (sig === (d.shown || "")) return; d.shown = sig; ws.send(JSON.stringify({ t: "shelf", items }));
+      };
+      try { sendShelf(); } catch {}
       const sendMenu = () => {
         if (!d.target) return;
         const p = getPty(d.target); if (!p) return;        // keeps an attach client alive, so the screen mirror is current
@@ -2748,7 +2771,7 @@ const websocket = {
       let tick = 0;
       d.timer = setInterval(() => {
         try {
-          if (tick++ % 2 === 0) { const n = d.tail.readNew(); if (n.length) { ws.send(JSON.stringify({ t: "events", evs: n })); } }
+          if (tick++ % 2 === 0) { const n = d.tail.readNew(); if (n.length) { ws.send(JSON.stringify({ t: "events", evs: n })); } sendShelf(); }
           sendMenu();
         } catch {}
       }, 350);

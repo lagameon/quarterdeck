@@ -7,7 +7,7 @@
 //   codex_exec  `codex exec …` — a script or another agent delegating work → not listed (there are thousands)
 // and a `source` that is an object marks a sub-agent thread of another session → not listed either.
 
-export type CodexMeta = { id: string; cwd: string; originator: string; version: string; at: string; mine: boolean };
+export type CodexMeta = { id: string; cwd: string; originator: string; version: string; at: string; mine: boolean; parent?: string };      // parent: of a sub-agent, the session that started it
 
 // The first line can be very long (it carries the base instructions), so the few fields are picked out of its start
 // instead of parsing the whole line.
@@ -17,7 +17,8 @@ export function codexMeta(head: string): CodexMeta | null {
   const id = str("id") || str("session_id"); if (!id) return null;
   const originator = str("originator"); const source = str("source");               // "" when `source` is an object (a sub-agent)
   let cwd = str("cwd"); try { cwd = JSON.parse(`"${cwd}"`); } catch {}
-  return { id, cwd, originator, version: str("cli_version"), at: (head.match(/"timestamp":"([^"]+)"/) || [])[1] || "",
+  const sub = str("thread_source") === "subagent" && str("parent_thread_id");
+  return { id, cwd, originator, ...(sub ? { parent: sub } : {}), version: str("cli_version"), at: (head.match(/"timestamp":"([^"]+)"/) || [])[1] || "",
     mine: originator !== "codex_exec" && !!source && str("thread_source") !== "subagent" };
 }
 

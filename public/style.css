@@ -574,7 +574,7 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 .ev.report { border: 1px solid var(--line); border-left: 3px solid var(--accent2); border-radius: 8px; background: var(--panel); padding: 6px 10px; margin: 8px 0; }
 .ev.report.asking { border-left-color: var(--warn); } .ev.report.closed { border-left-color: var(--dim); opacity: .8; }
 .ev.shelf { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 52px; padding: 6px 10px; border: 1px solid var(--line); border-left: 3px solid var(--accent2); border-radius: 8px; background: var(--panel); font-size: 13.5px; }
-.ev.shelf b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; } .ev.shelf span { color: var(--dim); flex: 1 1 auto; } .ev.shelf .btn { min-height: 38px; flex: none; } .ev.shelf.over { border-left-color: var(--dim); } .ev.shelf.over b { font-weight: 400; color: var(--dim); } @media (pointer: coarse) { .ev.shelf .btn { min-height: 44px; } }
+.ev.shelf b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; } .ev.shelf span { color: var(--dim); flex: 1 1 auto; } .ev.shelf .btn { min-height: 38px; flex: none; } .ev.shelf .quiet { background: none; border-color: transparent; color: var(--dim); } .ev.shelf.over { border-left-color: var(--dim); } .ev.shelf.over b { font-weight: 400; color: var(--dim); } @media (pointer: coarse) { .ev.shelf .btn { min-height: 44px; } }
 .ev.report .rh { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .ev.report .rarrow { color: var(--accent2); } .ev.report .rname { font-weight: 600; color: var(--text); text-decoration: none; } .ev.report a.rname:hover { color: var(--accent2); }
 .ev.report .rstate { color: var(--dim); } .ev.report .spacer { flex: 1; }

@@ -24,7 +24,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     if (!src.startsWith("data:")) { node.removeAttribute("src"); node.removeAttribute("srcset"); node.setAttribute("alt", `[external image not loaded: ${src}]`); }
     else { node.classList.add("pic"); if (!node.closest("a")) { node.setAttribute("tabindex", "0"); node.setAttribute("role", "button"); } }      // opens in the viewer
   }
-  if (node.tagName === "A" && isShelfLink(node.getAttribute("href"))) node.removeAttribute("href");      // its card opens it (shelf.js)
+  if (node.tagName === "A" && isShelfLink(node.getAttribute("href"), location.href)) node.removeAttribute("href");      // its card opens it (shelf.js)
   if (node.tagName === "A") { node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer"); }
 });
 const md = (s) => DOMPurify.sanitize(marked.parse(String(s ?? ""), { breaks: true, gfm: true }));
@@ -189,7 +189,7 @@ let data = { jobs: [], transcripts: [], tmux: [], cwds: [], ptys: [] };
 let fleet = { self: null, nodes: [] };
 const multiHost = () => (fleet.nodes || []).length > 0;
 const nb = (node) => (node ? `/n/${encodeURIComponent(node)}` : ""); // URL prefix for a machine's API / WebSockets
-const shelf = makeShelf({ t, viewer, nb, unreachable, sizeText });      // files a session shows for some hours: their cards
+const shelf = makeShelf({ t, viewer, nb, unreachable, sizeText, toast });      // files a session shows for some hours: their cards
 const nodeOf = (node) => (fleet.nodes || []).find((n) => n.id === node);
 const hostLabel = (node) => (node ? nodeOf(node)?.label || node : fleet.self?.label || "this machine");
 const hostChip = (node) => (multiHost() ? `<span class="chip host${node && !nodeOf(node)?.online ? " off" : ""}" title="${node && !nodeOf(node)?.online ? "offline" : "machine"}">${esc(hostLabel(node))}</span>` : "");
@@ -1783,10 +1783,11 @@ function openChat(opt = {}) {
       if (det) { const st = det.querySelector(".st"); if (st?.classList.contains("pending")) st.textContent = `${t("running")} · ${d.run.secs}${d.run.lines != null ? " · " + t("{n} lines of output", { n: d.run.lines }) : ""}`; }
       return;
     }
+    if (d.t === "shelf") { const end = following(); shelf.listed(ctx, d.items, ev, ctx.cut); if (end) $("#chat").scrollTop = $("#chat").scrollHeight; return; }
     if (d.t !== "events") return;
     const chat = $("#chat"); const stick = !d.initial && following();
     if (d.initial) {
-      ev.innerHTML = !d.truncated ? "" : ctx.tailLimit >= 6000 ? `<div class="empty">${t("(older messages omitted)")}</div>` : `<div class="earlier"><button id="earlierBtn">${t("Load earlier messages")}</button></div>`;
+      ctx.cut = !!d.truncated; ev.innerHTML = !d.truncated ? "" : ctx.tailLimit >= 6000 ? `<div class="empty">${t("(older messages omitted)")}</div>` : `<div class="earlier"><button id="earlierBtn">${t("Load earlier messages")}</button></div>`;
       if ($("#earlierBtn")) $("#earlierBtn").onclick = loadEarlier;
       ctx.initialLoad = true;
     }
@@ -2126,7 +2127,7 @@ function addEvent(e) {
   else if (e.k === "tool" || e.k === "user") liveDrop();
   const reused = !!div;
   if (!div) div = document.createElement("div");
-  div.className = `ev ${e.k}`; if (e.id) div.dataset.id = e.id;
+  div.className = `ev ${e.k}`; if (e.id) div.dataset.id = e.id; if (ts) div.dataset.at = ts;
   if (e.k === "note") {
     // recap after being away · conversation compacted · a notice · a message from another session · output of your own "!" command
     div.className = `ev note ${e.kind}`;
