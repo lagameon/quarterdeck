@@ -162,8 +162,8 @@ function signReport(div, kind, text) {
 const refreshPlugins = () => Promise.all(plug.refresh.map((f) => Promise.resolve().then(f).catch((e) => console.warn(e))));
 // Language: this device's own choice (the switch at the bottom of the dashboard), else the server's "lang" setting.
 const LANGS = [["en", "English"], ["zh", "中文"]];
-// The look is this device's choice, too: "classic" (the default) or "soft" (public/look-soft.css: rounder shapes, and a day of the activity map can be chosen). index.html sets it before the first paint.
-const look = () => (store.get("look") === "soft" ? "soft" : "classic");
+// The look is this device's choice, too: "soft" (the default; public/look-soft.css: rounder shapes, and a day of the activity map can be chosen) or "classic". Only index.html decides, before the first paint; here it is read from the page, so the two cannot differ.
+const look = () => (document.documentElement.dataset.look === "soft" ? "soft" : "classic");
 const lookLinks = () => `${t("Look")}: ${[["classic", t("Classic")], ["soft", t("Soft")]].map(([k, n]) => (k === look() ? `<b>${n}</b>` : `<a href="#" data-setlook="${k}">${n}</a>`)).join(" · ")}`;
 // Both start from what this device saw last time (no waiting on the network) and are refreshed in the background;
 // a changed server setting applies on the next open.

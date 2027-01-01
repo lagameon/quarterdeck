@@ -15,10 +15,20 @@ test("every rule of the look starts from its attribute", () => {
   expect(selectors(css).length).toBeGreaterThan(50); expect(stray(css)).toEqual([]);
   expect(stray(`[data-look="soft"] a, .b { color: red } @media (x) { .c { x: y } } [data-look="soft"] :is(d, e) {}`)).toEqual([".b", ".c"]); expect(stray(":root { --a: 1 } @font-face { x: y }")).toEqual([":root", "@font-face"]);
 });
-test("classic is the default: only a stored \"soft\" sets the attribute, before the first paint, and the copy for slow links has the sheet", () => {
-  const page = read("public/index.html"), script = /<script>(try \{.*?)<\/script>/.exec(page)![1]; expect(page).toMatch(/<html lang="en">/); expect(page.indexOf(script)).toBeLessThan(page.indexOf("<body>")); expect(page.indexOf('href="/look-soft.css"')).toBeGreaterThan(page.indexOf('href="/style.css"'));
-  const run = (stored: string | null) => { const el: any = { dataset: {} }; new Function("localStorage", "document", script)({ getItem: (k: string) => (k === "look" ? stored : null) }, { documentElement: el }); return el.dataset.look; };
-  expect(run("soft")).toBe("soft"); for (const x of [null, "classic", "", "Soft", "apple"]) expect(run(x)).toBeUndefined();
+/** What index.html makes of a stored value (Error: the storage itself is refused), and which look app.js then goes by. */
+function lookWith(stored: string | null | Error, page = read("public/index.html"), app = read("public/app.js")) {
+  const script = /<script>(.*?localStorage.*?)<\/script>/.exec(page)![1], el: any = { dataset: {} }, at = /<html [^>]*data-look="([^"]*)"/.exec(page); if (at) el.dataset.look = at[1];
+  const storage = { getItem: (k: string) => { if (stored instanceof Error) throw stored; return k === "look" ? stored : null; } }, doc = { documentElement: el };
+  new Function("localStorage", "document", script)(storage, doc);
+  const store = { get: (k: string) => { try { return storage.getItem(k); } catch { return null; } } };
+  return [el.dataset.look, new Function("store", "document", `return (${/^const look = (.*);$/m.exec(app)![1]})()`)(store, doc)];
+}
+test("Soft is the default: nothing stored", () => expect(lookWith(null)).toEqual(["soft", "soft"]));
+test("a stored \"classic\" stays classic: no attribute at all", () => expect(lookWith("classic")).toEqual([undefined, "classic"]));
+test("a stored \"soft\" stays soft", () => expect(lookWith("soft")).toEqual(["soft", "soft"]));
+test("a broken or unknown value, or a storage that is refused: soft", () => { for (const x of ["", "Classic", "apple", "null", new Error("denied")]) expect(lookWith(x)).toEqual(["soft", "soft"]); });
+test("the look is settled before the body, its sheet comes after the classic one, and the copy for slow links has it", () => {
+  const page = read("public/index.html"); expect(page.search(/<script>.*?localStorage/)).toBeGreaterThan(0); expect(page.search(/<script>.*?localStorage/)).toBeLessThan(page.indexOf("<body>")); expect(page.indexOf('href="/look-soft.css"')).toBeGreaterThan(page.indexOf('href="/style.css"'));
   expect((read("public/sw.js").match(/look-soft\\\.css/g) || []).length).toBe(2);
 });
 test("the classic colours: no variable is set anew, and a written-out colour is one of style.css (but for the red ground, its outline and one hover fill)", () => {
