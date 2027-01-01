@@ -110,5 +110,5 @@ test("composing that starts during the countdown puts it off, also when the box 
   await sleep(200); expect([a, b].map((x) => x.sent.length)).toEqual([0, 0]); for (const x of [a, b]) x.p.composing(false); await sleep(45); expect([a.p.left, b.p.left]).toEqual([0, 0]); await sleep(155); expect([a, b].map((x) => x.sent.length)).toEqual([1, 1]);
 });
 test("every module the page loads is in the copy for slow links, and a new version of it is noticed", () => {
-  const read = (f: string) => readFileSync(join(import.meta.dir, "../public", f), "utf8"), sw = read("sw.js"); expect(read("app.js")).toContain('from "/voice.js"'); expect((sw.match(/voice\\\.js/g) || []).length).toBe(2);
+  const read = (f: string) => readFileSync(join(import.meta.dir, "../public", f), "utf8"), sw = read("sw.js"); expect(read("app.js")).toContain('from "/voice.js"'); expect((sw.match(/voice\\\.js/g) || []).length).toBe(2); expect(read("app.js")).toContain('from "/viewer.js"'); expect((sw.match(/viewer\\\.js/g) || []).length).toBe(2);
 });

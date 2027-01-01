@@ -125,6 +125,15 @@
   <div id="findList"></div>
 </dialog>
 
+<dialog id="viewer" aria-labelledby="vwName">
+  <div id="vwBar">
+    <button id="vwBack" data-i18n>← Back</button><span id="vwName"></span><span id="vwCount"></span>
+    <span id="vwActs"><a id="vwOpen" class="btnlink" target="_blank" rel="noopener noreferrer" data-i18n>Open in the browser</a><button id="vwCopy" hidden></button><a id="vwSave" class="btnlink" data-i18n>Download</a><button id="vwShare" data-i18n hidden>Save or share…</button></span>
+    <button id="vwX">✕</button>
+  </div>
+  <div id="vwStage"><div id="vwBody"></div><button id="vwPrev" hidden>‹</button><button id="vwNext" hidden>›</button></div>
+</dialog>
+
 <div id="toasts" aria-live="polite"></div>
 <div id="tip" hidden></div>
 <script type="module" src="/app.js"></script>

@@ -8,6 +8,7 @@ import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
 import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, seenStamp, stampOf, stillHandled, listState, dealtWith, wordsSeen, waitsInWords, markKeyOf, successorOf, threadTone } from "/home.js";
+import { makeViewer } from "/viewer.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -20,6 +21,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   if (node.tagName === "IMG") {
     const src = node.getAttribute("src") || "";
     if (!src.startsWith("data:")) { node.removeAttribute("src"); node.removeAttribute("srcset"); node.setAttribute("alt", `[external image not loaded: ${src}]`); }
+    else { node.classList.add("pic"); if (!node.closest("a")) { node.setAttribute("tabindex", "0"); node.setAttribute("role", "button"); } }      // opens in the viewer
   }
   if (node.tagName === "A") { node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer"); }
 });
@@ -76,6 +78,7 @@ async function api(path, body, opts = {}) {
 }
 /** The only way a dialog is opened. It keeps its returnValue from the last time and Esc does not change it: after one OK, Esc would count as OK. */
 const openDlg = (d) => { d.returnValue = ""; d.showModal(); };
+const viewer = makeViewer({ t, openDlg });      // pictures and files of this server: a layer over the page, never a page of its own
 const short = (p) => (p || "").replace(/^\/(?:Users|home)\/[^/]+/, "~");
 // mcp__server__tool → tool (full name on hover). A bare path shows the file name first, the folder dimmed after it,
 // so the part that matters survives truncation on a phone.
@@ -2061,7 +2064,7 @@ async function fillReport(div, p, n) {
   if (r.files?.length) {
     const el = document.createElement("div"); el.className = "rfiles";
     el.innerHTML = `<details><summary>${t("Files ({n})", { n: r.files.length })}</summary><ul>${r.files.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></details>`;
-    const pics = r.pictures || []; if (pics.length) { const box = document.createElement("div"); box.className = "rpics"; el.append(box);
+    const pics = r.pictures || []; if (pics.length) { const box = document.createElement("div"); box.className = "rpics"; box.dataset.pics = pics.length; box.pics = pics.map((i) => ({ url: `${nb(p.home)}/api/report-picture?${at}&file=${i}`, name: r.files[i] })); el.append(box);
       for (const i of pics.slice(0, 12)) { const a = document.createElement("a"), img = document.createElement("img"); a.href = img.src = `${nb(p.home)}/api/report-picture?${at}&file=${i}`; a.target = "_blank"; a.rel = "noopener"; img.loading = "lazy"; img.alt = a.title = r.files[i]; img.onerror = () => a.remove(); a.append(img); box.append(a); } }
     more.after(el);
   }
@@ -2209,7 +2212,7 @@ function openTerm() {
     scrollback: 10000, allowProposedApi: true, macOptionIsMeta: true,
     theme: { background: "#0b0d11", foreground: "#e6e8ee", cursor: "#d97757", selectionBackground: "#33415580" },
   });
-  const fit = new FitAddon(); term.loadAddon(fit); term.loadAddon(new WebLinksAddon());
+  const fit = new FitAddon(); term.loadAddon(fit); term.loadAddon(new WebLinksAddon((e, uri) => { if (viewer.openLink(uri)) return; const w = window.open(); if (w) { try { w.opener = null; } catch {} w.location.href = uri; } }));
   term.open($("#xterm"));
   // Let the page's own shortcuts through even when the terminal has focus.
   term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && ((e.metaKey && e.key === "k") || (e.altKey && /^Digit[1-5]$/.test(e.code)))));

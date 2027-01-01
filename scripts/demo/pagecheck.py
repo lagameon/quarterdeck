@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clicks through the list and the selected row in WebKit with touch, at tablet and phone size, on fictional data.
 
-    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs|closed|seen|needs]      (needs: bun, playwright for Python with WebKit, Pillow)
+    python3 scripts/demo/pagecheck.py [desktop|reviewed|leaving|conversation|phone|dash|look|threads|traces|voice|dictate|memory|newproject|newcases|stale|dialogs|closed|seen|needs|viewer]      (needs: bun, playwright for Python with WebKit, Pillow)
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
@@ -1002,7 +1002,106 @@ def needs_you(b):
     pause(UP, 5000); ok("(gone there, too)", line(UP).is_hidden()); UP.goto(S.BASE + "/#"); pause(UP, 900); card_("address book").tap(); pause(UP, 400); line(UP).is_visible() and line(UP).locator("button").tap(); pause(UP, 500); ok("Undo by a tap: the card is back", card_("address book").count() == 1 and ":0c3f0004" not in UP.m["later"] and len(UP.sent) == 3)
     return [M, MS, T, TS, IP, PH, PR, NEW, ZH, CO, U, UP, UK, UZ]
 
-PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs, "closed": closed, "seen": seen, "needs": needs_you}
+def viewer(b):
+    """A picture or a file of this server opens in a layer with a way back, never as a page. With QD_SHOTS=<folder> it leaves pictures there."""
+    import base64, io; from PIL import Image, ImageDraw
+    def png(w, h, title, kind):
+        im = Image.new("RGB", (w, h), "#f7f8fa"); d = ImageDraw.Draw(im); d.text((40, 30), title, fill="#222", font_size=34); top, n = 110, 12
+        for i in range(6): y = top + i * (h - top - 70) / 5; d.line((70, y, w - 40, y), fill="#d5d9e0", width=2)
+        vals = [(i * 37 % 11 + 4) / 16 for i in range(n)]; X = lambda i: 110 + i * (w - 190) / (n - 1); Y = lambda v_: h - 70 - v_ * (h - top - 70)
+        if kind == "bar": [d.rectangle((X(i) - 24, Y(v_), X(i) + 24, h - 70), fill="#4f7fd6") for i, v_ in enumerate(vals)]
+        else: d.line([(X(i), Y(v_)) for i, v_ in enumerate(vals)], fill="#c8593a", width=7)
+        o = io.BytesIO(); im.save(o, "PNG"); return o.getvalue()
+    PICS = [png(1400, 900, "Duplicate events per hour", "bar"), png(700, 1500, "p95 latency, phone layout", "line"), None, b'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><circle cx="200" cy="150" r="90" fill="#4fbf7f"/></svg>', png(900, 900, "Queue depth", "line")]
+    FILES = ["docs/load/duplicates per hour.png", "docs/load/latency-phone.png", "docs/load/gone.png", "docs/load/flow.svg", "docs/load/queue.png"]
+    INLINE = lambda i: "data:image/png;base64," + base64.b64encode(png(420, 260, f"Inline {i}", "bar")).decode(); out = os.environ.get("QD_SHOTS")
+    ways = f"[this server](/api/files/notes.txt) · [a table](/api/files/table.pdf) · [an archive](/api/files/load.zip) · [no such file](docs/missing.md) · [another machine](/n/gpu/api/files/gpu.txt) · [a view](/#/usage) · [outside](https://example.com/report.png)"
+    REP = F.ev("user", 901, 7, text="[report from thread webhooks (claude)] It has stopped. Its last message: (report #7, project 5e1ec7)\nReplayed 40,000 events: no duplicates."); INL = F.ev("assistant", 902, 6, text=f"Two pictures in the text:\n\n![first/one]({INLINE(1)})\n\n![second]({INLINE(2)})\n\n{ways}"); FILL = [F.ev("assistant", 800 + i, 50, text=f"Step {i}: replayed another batch.\n\nNothing unusual.") for i in range(25)]; TAILS = [F.ev("assistant", 950 + i, 5, text=f"Afterwards {i}.\n\nStill quiet.") for i in range(25)]
+    IPHONE, IPAD = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+    def at(w=1180, h=820, look_="classic", lang="en", touch=True, app=False, ua=None, points=None, insets=None, share=True, go=True, scale=1):
+        st = S.home_state(); st["api"].update({"/api/ui": {"lang": lang}, "/api/report": {"text": "Replayed 40,000 events: no duplicates.", "files": FILES, "pictures": [0, 1, 2, 3, 4], "delivery": "delivered"}}); st["chats"] = {"c0de0001": [*FILL, REP, INL, *TAILS]}
+        ctx, pg = S.page_for(b, w, h, scale, st, has_touch=touch, accept_downloads=True, **({"user_agent": ua} if ua else {})); pg.errs, pg.opened, pg.pics = [], [], list(PICS); pg.on("pageerror", lambda e: pg.errs.append(str(e))); ctx.on("page", lambda p_: pg.opened.append(p_))
+        ctx.add_init_script(f"for (const [k, v] of Object.entries({json.dumps({'look': look_, 'lang': lang})})) localStorage.setItem(k, v); window.shared = []; document.addEventListener('click', () => (window.topThen = document.querySelector('#chat').scrollTop), true); window.copied = []; Object.defineProperty(navigator, 'clipboard', {{ value: {{ writeText: async (x) => window.copied.push(x) }} }});")
+        if app: ctx.add_init_script("const mm = window.matchMedia.bind(window); window.matchMedia = (q) => q === '(display-mode: standalone)' ? { matches: true, media: q, addEventListener() {} } : mm(q);")
+        if points is not None: ctx.add_init_script(f"Object.defineProperty(navigator, 'maxTouchPoints', {{ get: () => {points} }})")
+        if share: ctx.add_init_script("navigator.canShare = () => true; navigator.share = async (x) => { window.shared.push([x.files[0].name, x.files[0].type, x.files[0].size]) };")
+        else: ctx.add_init_script("navigator.canShare = () => false")
+        def pic(route):
+            i = int(parse_qs(urlparse(route.request.url).query)["file"][0]); data = pg.pics[i]
+            route.fulfill(status=404, content_type="application/json", body='{"error": "no such picture"}') if data is None else route.fulfill(status=200, content_type="image/svg+xml" if i == 3 else "image/png", body=data)
+        def file(route):
+            u = route.request.url; n = u.rsplit("/", 1)[1]
+            route.fulfill(status=200, content_type={"txt": "text/plain; charset=utf-8", "pdf": "application/pdf", "zip": "application/zip"}[n[-3:]], body=b"%PDF-1.4\n%%EOF" if n.endswith("pdf") else b"P" * 2048 if n.endswith("zip") else ("on the GPU box" if "/n/gpu/" in u else "<b>plain</b> notes").encode())
+        pg.route("**/api/report-picture**", pic); pg.route("**/api/files/**", file)
+        if insets: css = (S.ROOT / "public/style.css").read_text(); [css := css.replace(f"env(safe-area-inset-{k})", f"{v_}px") for k, v_ in insets.items()]; pg.route("**/style.css", lambda r: r.fulfill(status=200, content_type="text/css", body=css))
+        pg.goto(S.BASE + "/#/usage"); pause(pg, 500)
+        if go: pg.evaluate("location.hash = '#/job/c0de0001'"); pg.locator("#chat .rpics a").first.wait_for(timeout=8000); pause(pg, 700); pg.evaluate("document.querySelector('#chat .rpics').scrollIntoView({ block: 'end' })"); pause(pg, 300)
+        pg.h0 = pg.evaluate("location.href"); return pg
+    up = lambda pg: pg.evaluate("document.querySelector('#viewer').open"); text = lambda pg, q: pg.inner_text(q).strip(); top = lambda pg: pg.evaluate("document.querySelector('#chat').scrollTop"); shot = lambda pg, n: out and pg.screenshot(path=f"{out}/{n}.png")
+    thumb = lambda pg, i=0: pg.locator("#chat .rpics a").nth(i); pages = []
+    def press(pg, loc): (loc.tap if pg.touch else loc.click)(); pause(pg, 450)
+    box = lambda pg, q: pg.evaluate("(q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] }", q); seen_ = lambda pg, q: pg.locator(q).is_visible(); scale_ = lambda pg: pg.evaluate("new DOMMatrix(getComputedStyle(document.querySelector('#vwBody img')).transform).a")
+    # Playwright scrolls before it taps: where the page stood is taken at the click itself (topThen)
+    def fingers(pg, *steps):
+        """Pointer events by hand: [(type, id, x, y), …]"""
+        pg.evaluate("(xs) => { for (const [k, id, x, y] of xs) (document.elementFromPoint(x, y)?.closest('#vwStage') || document.querySelector('#vwStage')).dispatchEvent(new PointerEvent('pointer' + k, { pointerId: id, pointerType: 'touch', isPrimary: id === 1, clientX: x, clientY: y, bubbles: true, cancelable: true })) }", list(steps))
+    def same(pg, was): return not up(pg) and pg.evaluate("location.href") == pg.h0 and top(pg) == was and not pg.opened and pg.evaluate("history.state") is None
+    def leave(pg, q):
+        if q == "Esc": pg.keyboard.press("Escape")
+        elif q == "history": pg.evaluate("history.back()")
+        else: (pg.locator(q).tap if pg.touch else pg.locator(q).click)()
+        pause(pg, 450)
+    for name, kw in (("tablet, classic", {}), ("phone, Soft, Chinese", dict(w=390, h=844, look_="soft", lang="zh")), ("desktop with a mouse, Soft", dict(w=1440, h=900, look_="soft", touch=False))):
+        print(name); pg = at(**kw); pg.touch = kw.get("touch", True); pages.append(pg); n0 = pg.evaluate("history.length")
+        for way in ("#vwBack", "#vwX", "Esc", "history"):
+            pg.evaluate("document.querySelector('#chat .rpics').scrollIntoView({ block: 'center' })"); pg.evaluate("document.querySelector('#chat').scrollTop -= 60"); pause(pg, 100); press(pg, thumb(pg)); was = pg.evaluate('topThen'); opened = up(pg) and pg.evaluate("location.href") == pg.h0 and not pg.opened and pg.evaluate("history.length") == n0 + 1 and scale_(pg) == 1
+            if way == "#vwBack": shot(pg, f"{name.split(',')[0].split(' ')[0]}-open")
+            leave(pg, way); ok(f"a tap opens the layer, no page, no window; {way} closes it, scrolled as before", opened and was > 0 and same(pg, was))
+        pg.evaluate("history.back()"); pause(pg, 600); ok("one more Back leaves the conversation, as it always did", pg.evaluate("location.hash") == "#/usage" and not up(pg)); pg.evaluate("history.forward()"); pause(pg, 900); ok("(Forward: the conversation)", pg.evaluate("location.href") == pg.h0 and not up(pg))
+        pg.evaluate("history.forward()"); pause(pg, 500); ok("Forward onto the entry of a closed viewer: nothing opens, and the entry is left again", not up(pg) and pg.evaluate("history.state") is None and pg.evaluate("location.href") == pg.h0)
+    T, P, M = pages[:3]
+    for pg in (T, P, M): pg.evaluate("document.querySelector('#chat .rpics').scrollIntoView({ block: 'end' })"); pause(pg, 200)
+    print("several pictures"); press(T, thumb(T)); ok("name and place", text(T, "#vwName") == "duplicates per hour.png" and text(T, "#vwCount") == "1 / 5" and T.locator("#vwPrev").is_disabled()); T.locator("#vwNext").tap(); pause(T, 300); ok("›", text(T, "#vwCount") == "2 / 5" and text(T, "#vwName") == "latency-phone.png")
+    T.keyboard.press("ArrowRight"); pause(T, 300); said = text(T, "#vwStage"); ok("arrow key; one that is gone says so, by name, with “Open in the browser” and no “Download”", not seen_(T, "#vwSave") and text(T, "#vwCount") == "3 / 5" and "gone.png" in said and "not there" in said and seen_(T, "#vwOpen") and seen_(T, "#vwNext")); shot(T, "tablet-gone")
+    T.pics[2] = PICS[0]; T.locator(".vwSay button").tap(); pause(T, 400); ok("…Try again loads it", T.locator("#vwBody img").count() == 1)
+    fingers(T, ("down", 1, 800, 400), ("move", 1, 700, 405), ("move", 1, 600, 405), ("up", 1, 600, 405)); pause(T, 300); ok("a swipe to the left: the next", text(T, "#vwCount") == "4 / 5"); fingers(T, ("down", 1, 500, 400), ("move", 1, 700, 405), ("up", 1, 700, 405)); pause(T, 300); ok("…to the right: back", text(T, "#vwCount") == "3 / 5")
+    fingers(T, ("down", 1, 600, 300), ("move", 1, 610, 500), ("up", 1, 610, 500)); fingers(T, ("down", 1, 600, 300), ("move", 1, 640, 300), ("up", 1, 640, 300)); pause(T, 200); ok("up and down, or a little sideways: stays", text(T, "#vwCount") == "3 / 5" and T.evaluate("document.querySelector('#vwBody img').style.transform").startswith("translate(0px"))
+    for _ in range(3): T.keyboard.press("ArrowRight")
+    pause(T, 300); ok("the last one is the end", text(T, "#vwCount") == "5 / 5" and T.locator("#vwNext").is_disabled()); leave(T, "#vwBack")
+    print("zoom"); press(T, thumb(T)); a, st_ = box(T, "#vwBody img"), box(T, "#vwStage"); ok("fitted: whole, below the bar", a[0] >= st_[0] and a[1] >= st_[1] == box(T, "#vwBar")[3] and a[2] <= st_[2] and a[3] <= st_[3] and a[2] - a[0] > 900)
+    at_ = lambda x_, y_: (lambda r: [(x_ - r[0]) / (r[2] - r[0]), (y_ - r[1]) / (r[3] - r[1])])(box(T, "#vwBody img")); near = lambda p_, q_: all(abs(m - n) < .01 for m, n in zip(p_, q_)); spot = at_(700, 450)
+    fingers(T, ("down", 1, 650, 450), ("down", 2, 750, 450), ("move", 1, 550, 450), ("move", 2, 850, 450)); ok("two fingers: three times as large, what is between them stays there", abs(scale_(T) - 3) < .01 and near(spot, at_(700, 450))); ok("the bar is not covered", T.evaluate("['#vwBack', '#vwX', '#vwName'].every((q) => { const r = document.querySelector(q).getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(q) })")); shot(T, "tablet-zoomed")
+    fingers(T, ("up", 2, 850, 450), ("up", 1, 550, 450)); ok("lifting them turns no page", text(T, "#vwCount") == "1 / 5"); x0 = box(T, "#vwBody img")[0]; fingers(T, ("down", 1, 600, 400), ("move", 1, 500, 400), ("up", 1, 500, 400)); ok("one finger moves it, and turns no page", abs(box(T, "#vwBody img")[0] - x0 + 100) < 1 and text(T, "#vwCount") == "1 / 5")
+    fingers(T, ("down", 1, 100, 400), ("move", 1, 9000, 400), ("up", 1, 9000, 400)); ok("not past its edge", box(T, "#vwBody img")[0] <= st_[0] + 1); two_taps = lambda x_, y_: fingers(T, *[(k, 1, x_, y_) for k in ("down", "up", "down", "up")]); two_taps(600, 400); pause(T, 300); ok("two taps: fitted again", scale_(T) == 1); two_taps(600, 400); pause(T, 300); ok("two taps: larger", scale_(T) >= 2.5)
+    T.keyboard.press("ArrowRight"); pause(T, 300); ok("the next one starts fitted", scale_(T) == 1); leave(T, "Esc")
+    press(M, thumb(M)); M.mouse.move(700, 450); M.mouse.wheel(0, -120); pause(M, 200); one_ = scale_(M); M.mouse.dblclick(700, 450); pause(M, 300); back_ = scale_(M); M.mouse.dblclick(700, 450); pause(M, 300); ok("mouse: wheel, double click back and forth", one_ > 1.1 and back_ == 1 and scale_(M) >= 2.5)
+    M.keyboard.press("j"); M.keyboard.press("/"); M.keyboard.press("Meta+k"); pause(M, 200); ok("keys do not reach the page below", up(M) and not M.evaluate("document.querySelector('#findDlg').open"))
+    with M.expect_download() as dl: M.locator("#vwSave").click()
+    ok("Download: the file, under its name", dl.value.suggested_filename == "duplicates per hour.png" and Path(dl.value.path()).read_bytes() == PICS[0]); M.locator("#vwOpen").click(); pause(M, 600); ok("in a browser: “Open in the browser” is a tab of its own; the viewer stays", len(M.opened) == 1 and "/api/report-picture" in M.opened[0].url and up(M) and M.evaluate("location.href") == M.h0); [p_.close() for p_ in M.opened]; M.opened.clear(); leave(M, "Esc")
+    print("pictures in a message, files, links"); link = lambda pg, n: pg.locator("#chat a", has_text=n).first; pic = T.locator("#chat .ev.assistant img.pic").nth(1); pic.scroll_into_view_if_needed(); pause(T, 200); was = top(T); press(T, pic); ok("a picture in a message opens, with those of its message", text(T, "#vwCount") == "2 / 2" and text(T, "#vwName") == "second" and T.locator("#vwBody img").count() == 1)
+    ok("…it has no address: no “Open in the browser”, no “Copy link”", not seen_(T, "#vwOpen") and not seen_(T, "#vwCopy") and T.get_attribute("#vwSave", "download") == "second.png"); leave(T, "#vwBack"); ok("…and back", same(T, was))
+    M.locator("#chat .ev.assistant img.pic").first.focus(); M.keyboard.press("Enter"); pause(M, 400); ok("…with the keyboard, too; its description is its name", up(M) and text(M, "#vwName") == "first/one" and text(M, "#vwCount") == "1 / 2"); leave(M, "Esc")
+    for n, want, q in (("this server", "<b>plain</b> notes", "#vwBody pre"), ("another machine", "on the GPU box", "#vwBody pre")): press(T, link(T, n)); ok(f"{n}: a text, as it is written", up(T) and T.locator(q).count() == 1 and text(T, q) == want and not T.opened); leave(T, "#vwBack")
+    press(T, link(T, "a table")); ok("a PDF has its frame", T.locator("#vwBody iframe").count() == 1 and text(T, "#vwName") == "table.pdf"); leave(T, "history"); ok("…closed by one Back", not up(T) and T.evaluate("location.href") == T.h0)
+    press(T, link(T, "an archive")); said = text(T, "#vwStage"); ok("a file it cannot show: name, size, both buttons", "load.zip" in said and "2 kB" in said and "cannot be shown" in said and seen_(T, "#vwOpen") and seen_(T, "#vwSave")); shot(T, "tablet-file"); leave(T, "#vwX")
+    press(T, link(T, "no such file")); ok("an address the server does not know: said, not a second copy of the app", "not there" in text(T, "#vwStage") and not T.opened and T.locator("#vwBody iframe").count() == 0 and not seen_(T, "#vwSave")); leave(T, "#vwX")
+    T.context.route("https://example.com/**", lambda r: r.fulfill(status=200, body="outside"))
+    for n, want in (("outside", "https://example.com/report.png"), ("a view", "/#/usage")): press(T, link(T, n)); pause(T, 500); ok(f"{n}: not in the viewer, a window of its own as before", not up(T) and len(T.opened) == 1 and T.opened[0].url.endswith(want) and T.evaluate("location.href") == T.h0); [p_.close() for p_ in T.opened]; T.opened.clear()
+    press(T, thumb(T)); T.evaluate("location.hash = '#/usage'"); pause(T, 600); ok("the page goes elsewhere (a notification): the viewer is gone", not up(T)); T.evaluate("history.back()"); pause(T, 900); ok("…and Back leads to the conversation itself", T.evaluate("location.href") == T.h0 and T.evaluate("history.state") is None and not up(T)); T.evaluate("history.back()"); pause(T, 600); ok("…the next one before it", T.evaluate("location.hash") == "#/usage")
+    press(P, thumb(P)); P.reload(); pause(P, 1800); ok("loaded anew with the viewer open: the conversation, no dead entry", not up(P) and P.evaluate("location.href") == P.h0 and P.evaluate("history.state") is None)
+    print("a link in the terminal"); F.TERMINAL, kept = f"see {S.BASE}/api/files/notes.txt here\r\n", F.TERMINAL; X = at(1180, 820, touch=False); pages.append(X); X.locator('#tabs .tab[data-tab="term"]').click(); pause(X, 1200); F.TERMINAL = kept
+    r_ = X.evaluate("(() => { const r = document.querySelector('.xterm-screen').getBoundingClientRect(), n = document.querySelector('.xterm-rows > div')?.getBoundingClientRect(); return [n?.left ?? r.left, n?.top ?? r.top, n?.height || 16] })()"); X.mouse.move(r_[0] + 100, r_[1] + r_[2] / 2); pause(X, 300); X.mouse.move(r_[0] + 120, r_[1] + r_[2] / 2); pause(X, 300); X.mouse.click(r_[0] + 120, r_[1] + r_[2] / 2); pause(X, 500); ok("to a file of this server: in the viewer", up(X) and "plain" in text(X, "#vwBody") and not X.opened)
+    print("from the home-screen icon"); IP = at(390, 844, app=True, ua=IPHONE, insets={"top": 59, "bottom": 34, "left": 0, "right": 0}, scale=2); TB = at(1180, 820, "soft", app=True, ua=IPAD, points=5); DK = at(1440, 900, app=True, touch=False, ua=IPAD, points=0); SF = at(390, 844, ua=IPHONE); NS = at(390, 844, app=True, ua=IPHONE, share=False); IP.touch = TB.touch = SF.touch = NS.touch = True; DK.touch = False; pages.extend((IP, TB, DK, SF, NS))
+    for n, pg in (("iPhone", IP), ("iPad", TB)):
+        press(pg, thumb(pg)); ok(f"{n}: no button that stays inside the app; “Copy link” and the share sheet", not seen_(pg, "#vwOpen") and not seen_(pg, "#vwSave") and seen_(pg, "#vwCopy") and seen_(pg, "#vwShare")); pg.locator("#vwCopy").tap(); pg.locator("#vwShare").tap(); pause(pg, 200)
+        ok("…which do it", pg.evaluate("copied").__len__() == 1 and pg.evaluate("copied")[0].startswith(S.BASE + "/api/report-picture?") and text(pg, "#vwCopy") == "Link copied" and pg.evaluate("shared") == [["duplicates per hour.png", "image/png", len(PICS[0])]])
+    for n, pg in (("a Mac's own app window", DK), ("an iPhone's Safari", SF)): press(pg, thumb(pg)); ok(f"{n}: “Open in the browser” and “Download”", seen_(pg, "#vwOpen") and seen_(pg, "#vwSave") and not seen_(pg, "#vwCopy") and not seen_(pg, "#vwShare"))
+    press(NS, thumb(NS)); ok("an iPhone that cannot share files: no download that leaves no way back", not seen_(NS, "#vwShare") and not seen_(NS, "#vwSave") and seen_(NS, "#vwCopy"))
+    bar, st_ = box(IP, "#vwBar"), box(IP, "#vwStage"); btns = IP.evaluate("[...document.querySelectorAll('#vwBar :is(a, button)')].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] })"); ok("390×844: the whole bar below the notch and inside the screen, every button 44 px", bar[1] >= 59 and len(btns) == 4 and all(r[0] >= 0 and r[1] >= 59 and r[2] <= 390 and r[2] - r[0] >= 43.9 and r[3] - r[1] >= 43.9 and r[3] <= st_[1] for r in btns))
+    p_ = box(IP, "#vwBody img"); ok("…the picture below the bar and above the home indicator", p_[1] >= bar[3] and p_[3] <= 844 - 34); shot(IP, "iphone-app"); shot(TB, "ipad-app"); IP.locator("#vwNext").tap(); pause(IP, 400); p_ = box(IP, "#vwBody img"); ok("…a tall one, too", p_[1] >= bar[3] and p_[3] <= 844 - 34 and p_[3] - p_[1] > 400); press(P, thumb(P)); ok("Chinese", text(P, "#vwBack") == "← 返回" and text(P, "#vwOpen") == "在浏览器中打开" and text(P, "#vwSave") == "下载"); shot(P, "phone-soft-zh")
+    return pages
+
+PARTS = {"traces": traces, "dash": dash, "look": look, "threads": threads, "desktop": desktop, "reviewed": reviewed, "leaving": leaving, "conversation": conversation, "phone": phone, "voice": voice, "dictate": dictate, "memory": memory, "newproject": newproject, "newcases": newcases, "stale": stale, "dialogs": dialogs, "closed": closed, "seen": seen, "needs": needs_you, "viewer": viewer}
 def main():
     if len(sys.argv) < 2:                                        # all parts at once, each with its own server and browser
         runs = [subprocess.Popen([sys.executable, __file__, part], env={**os.environ, "QD_DEMO_PORT": str(S.PORT + i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i, part in enumerate(PARTS)]

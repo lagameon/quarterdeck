@@ -378,6 +378,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Questions | `renderPrompt`, `readPrompt`, `pollPrompt` | Menu → card of buttons; an answer is keystrokes. `readPrompt` reads what is asked now and believes it, also "nothing"; `pollPrompt` leaves "nothing" to the stream |
 | Contact | `contact`, `streamsAlive` | After failed polls, a pause of 15 s (sleep) or another server build: the card is hidden until it has been read again, and a stream that gives no sign of life in 4 s is opened anew |
 | Dialogs | `openDlg` | The only way a `<dialog>` is opened: it resets `returnValue`, or Esc would count as the OK of the last time (`test/dialogs.test.ts`) |
+| Viewer | `makeViewer` in `viewer.js`, `openLink` | Pictures and files of this server, in a layer over the page; see below |
 | Turn dots | `navInit`, `navBuild` | |
 | Terminal | `openTerm`, `connectPty`, `fitTerm`, `renderKeys` | xterm.js on `/ws/pty`; finger scrolling is sent as mouse wheel |
 | Split view | `setTab("split")`, `fitTerm` | While a question card shows, the terminal must not ask for fewer rows, or the card flickers |
@@ -415,6 +416,14 @@ What to know before changing it:
 **The message box** belongs to the open conversation: text and files are put away (`putAway`) and brought back (`openDraft`) per `ctxKey`.
 A message leaves the box when Send is pressed; one that was not sent goes back into its own conversation's (`putBack`). `/api/send` presses
 no Enter while a question is on the screen: it looks before the text goes in and again before the Enter.
+
+**The viewer** (`viewer.js`, `<dialog id="viewer">`). From a home-screen icon there is no address bar, so a page of its own has no way back: nothing of this server may be opened as one.
+
+- One click listener on the document takes every link for which `linkKind` says `file` (same origin, not the app itself, `/n/<id>/api/…` included), the report pictures (`data-pics`: all of that report) and `img.pic` (pictures in Markdown, marked by the DOMPurify hook; those of one message together). With ⌘, Ctrl or Shift the browser has the click. Other sites and views of the app are left alone.
+- It owns one history entry (`history.state.viewer`), with the address unchanged, so `go` does not run. Every way out is `history.back()`, and `popstate` closes; an entry met without a viewer (Forward, a reload) is left at once. Do not close the dialog directly: the entry would stay behind.
+- Files are fetched and drawn from a blob: that gives type, size and the reason of a failure. HTML is never drawn. The app's own page as an answer means that there is no such file (`staticFile` falls back to it).
+- `staysInside` (iPhone and iPad from the icon): *Open in the browser* and a download would stay inside the app there, so there are *Copy link* and the share sheet.
+- Tests: `test/viewer.test.ts`, `pagecheck.py viewer`. Not covered: the system's back gesture, the share sheet, PDFs and the real safe areas of a device.
 
 **Voice mode** (off by default, switched on under `⋯` of a session, in the header of a Codex or earlier conversation). `voice.js` has the rules, without DOM and speech; `app.js` brings events and the device's voice.
 

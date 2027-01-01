@@ -122,3 +122,4 @@
 @media (pointer: coarse) { [data-look="soft"] #sideList .sgrp > summary, [data-look="soft"] #sideList .si { min-height: 44px; } }
 @media (max-width: 899px) { [data-look="soft"] body:not(.onelist) #sideList { padding: 0 8px 24px; } }
 @media (prefers-reduced-motion: no-preference) { [data-look="soft"] :is(#sideList .si, #dash .pjcard, #dash .actm-cells) { transition: background-color .15s ease, opacity .15s ease; } }
+[data-look="soft"] #viewer { border-radius: 0; } [data-look="soft"] #vwBar :is(button, a) { border-radius: 999px; }

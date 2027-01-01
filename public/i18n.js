@@ -125,6 +125,11 @@ const zh = {
   "{d}, {a}–{b}: {n} tokens": "{d} {a}–{b} 点：{n} tokens", "tokens written per hour": "每小时输出的 tokens", "all machines": "所有机器", "without {m}": "不含 {m}", "tokens written": "tokens 输出",
   "about {n}× a usual day": "约为平常一天的 {n} 倍", "about a usual day": "和平常差不多", "a quiet day so far": "到现在比平常少", "high": "偏高", "very high": "很高", "signed out": "已退出登录", "snapshot is {h} hours old": "快照是 {h} 小时前的",
   "Top today": "今天最多", "Models": "模型", "{n} active sessions": "{n} 个活跃会话", "{n} messages from you": "你发了 {n} 条消息", "{n} turns": "{n} 个回合", "{n} input tokens": "读入 {n} tokens", "All statistics": "全部统计",
+  // the viewer: a picture or a file over the page
+  "← Back": "← 返回", "Open in the browser": "在浏览器中打开", "Copy link": "复制链接", "Link copied": "链接已复制", "Could not copy": "复制失败", "Download": "下载", "Save or share…": "存储或分享…", "Close (Esc)": "关闭（Esc）",
+  "Previous picture": "上一张", "Next picture": "下一张", "Picture": "图片", "Loading…": "加载中…", "no connection": "连接不上", "It could not be loaded: {why}": "加载失败：{why}", "This file is not there, or not there any more.": "没有这个文件，或者它已经不在了。",
+  "This picture cannot be shown here.": "这张图片在这里显示不了。", "This kind of file cannot be shown here.": "这种文件在这里显示不了。", "Only the beginning is shown. Download it to see all of it.": "只显示了开头，下载后可看全部。",
+  "A phone or tablet may show the first page only. Download it to see all of it.": "手机和平板上可能只显示第一页，下载后可看全部。",
   // the one list and what is selected in it
   "1 thread": "1 条对话串", "{n} need you": "{n} 件等你", "{n} to review": "{n} 件待审查", "{n} more": "还有 {n} 条", "show fewer": "收起", "{n} finished": "已完成 {n} 条",
   "Earlier": "更早", "Asked more than two days ago, and nothing said since. Not counted; it comes back when it says something new.": "两天多以前问的，之后再没说过话。不计数；它说了新的话会自动回来。", "It can only be answered: a question is, or may be, open on its screen": "只能回答：它的屏幕上开着（或可能开着）一个问题",

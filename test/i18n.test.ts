@@ -25,7 +25,7 @@ test("public/i18n.js: plain keys, none twice", () => {
 });
 test("the page: every text given to t() as it stands, and every data-i18n text, has a Chinese entry", () => {
   const zh = keysOf(read("public/i18n.js"), "const zh = {", "\n};"), page = read("public/index.html");
-  const used = [...read("public/app.js").matchAll(new RegExp(String.raw`(?<![\w.])t\(\s*(${STR})`, "g"))].map((m) => text(m[1])).concat([...page.matchAll(/data-i18n(?: [^>]*)?>([^<]+)</g)].map((m) => m[1]));
+  const used = [...(read("public/app.js") + read("public/viewer.js")).matchAll(new RegExp(String.raw`(?<![\w.])t\(\s*(${STR})`, "g"))].map((m) => text(m[1])).concat([...page.matchAll(/data-i18n(?: [^>]*)?>([^<]+)</g)].map((m) => m[1]));
   expect(used.length).toBeGreaterThan(300); expect([...new Set(used)].filter((k) => k && !zh.includes(k))).toEqual([]);
 });
 test("server texts: none twice, and every text given to tr() has a Chinese entry", () => {
