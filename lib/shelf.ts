@@ -31,13 +31,13 @@ function signature(b: Uint8Array): Kind | "" {
   return at(0, "%PDF-") ? "pdf" : "";
 }
 /** Does a text begin as a web page, a drawing, XML or a script does? (Markdown may hold HTML, so only the beginning counts.) */
-function isCode(s: string): boolean {
-  let x = s.replace(/^\uFEFF/, ""); if (x.startsWith("#!")) return true;
+function isCode(s: string, scripts = false): boolean {
+  let x = s.replace(/^\uFEFF/, ""); if (x.startsWith("#!")) return !scripts;
   for (x = x.trimStart(); x.startsWith("<!--"); ) { const end = x.indexOf("-->"); if (end < 0) return false; x = x.slice(end + 3).trimStart(); }
   return /^<(!doctype|html|head|body|title|meta|link|base|style|script|iframe|object|embed|svg|math|\?)(?![\w-])/i.test(x) || /^<\?/.test(x);
 }
-/** What this is, by name and content together; anything else is refused. */
-export function kindOf(name: string, b: Uint8Array): Kind {
+/** What this is, by name and content together; anything else is refused. `scripts`: what begins with "#!" is text, too (a report's files; the shelf itself refuses it). */
+export function kindOf(name: string, b: Uint8Array, scripts = false): Kind {
   const end = /\.([^.]+)$/.exec(name)?.[1].toLowerCase() || "", want = Object.hasOwn(ENDINGS, end) ? ENDINGS[end] : null, is = signature(b);
   if (!b.length) throw new Refused("The file is empty.");
   if (!want) throw new Refused(`${ONLY} The name of this one ends in ${end ? `.${end.slice(0, 12)}` : "nothing"}.`, 415);
@@ -45,7 +45,7 @@ export function kindOf(name: string, b: Uint8Array): Kind {
   if (is) throw new Refused(`${ONLY} The name of this one says text, its content is ${is.toUpperCase()}.`, 415);
   let s: string; try { s = new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { throw new Refused(`${ONLY} The name of this one says text, but it is not text in UTF-8.`, 415); }
   if (/[\0-\x07\x0b\x0e-\x1a\x1c-\x1f]/.test(s)) throw new Refused(`${ONLY} The name of this one says text, but it holds bytes that no text has.`, 415);
-  if (isCode(s)) throw new Refused(`${ONLY} This one is a web page, a drawing in SVG, XML or a script, whatever its name says.`, 415);
+  if (isCode(s, scripts)) throw new Refused(`${ONLY} This one is a web page, a drawing in SVG, XML or a script, whatever its name says.`, 415);
   return want;
 }
 /** A name as it may be shown and sent: one line, nothing invisible, no folder. */
@@ -66,6 +66,11 @@ const lockedHeaders = (type: string, disposition: string, size: number) => ({ "c
 export function relayedHeaders(h: Headers, size: number): Record<string, string> | null {
   const type = h.get("content-type") || "", d = h.get("content-disposition") || ""; if (!Object.values(TYPES).includes(type)) return null;
   return lockedHeaders(type, /^(inline|attachment); filename="[ !#$&-\[\]-~]*"; filename\*=UTF-8''[\w.~!%-]*$/.test(d) ? d : "attachment", size);
+}
+
+/** Is a file from another machine what its type says? The hub looks for itself: a page that is called a picture there is not handed on. */
+export function isSent(type: string, b: Uint8Array, scripts = false): boolean {
+  const kind = (Object.keys(TYPES) as Kind[]).find((k) => TYPES[k] === type); if (!kind) return false; try { return kindOf(`x.${kind === "markdown" ? "md" : kind === "text" ? "txt" : kind}`, b, scripts) === kind; } catch { return false; }
 }
 
 // ── reading ──

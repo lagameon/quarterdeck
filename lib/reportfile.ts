@@ -1,7 +1,8 @@
 // A file that a thread's report names, for the viewer: read where it lies, as it is now (a report keeps no snapshot). The caller names the report and the
 // file's place in its list; the path comes from our own record (server.ts). What may be opened is what the shelf would take, and nothing more.
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { basename, extname, isAbsolute, join, sep } from "node:path";
+import { PICTURE, isPicture } from "./reports";
 import { ENDINGS, Refused, kindOf, readForShelf, safeName, type Kind } from "./shelf";
 
 /** Why it is not shown, as a word the page makes a sentence of. */
@@ -16,12 +17,14 @@ const named = (rel: string) => { const k = Object.hasOwn(ENDINGS, ending(rel)) ?
 function kindHere(rel: string, b: Uint8Array): Kind {
   if (NEVER.has(ending(rel))) throw new NotShown("kind", 415);
   if (!b.length) throw new NotShown("empty", 415);
-  try { return kindOf(named(rel) ? basename(rel) : "x.txt", b); } catch { throw new NotShown("kind", 415); }
+  try { return kindOf(named(rel) ? basename(rel) : "x.txt", b, true); } catch { throw new NotShown("kind", 415); }
 }
-/** The one place a file can be at: below the first folder that is there, through no link. (Where a thread's working copy still is, the project folder is not asked: it may have another version.) */
-function placeOf(dirs: string[], rel: string): string {
+/** The one place a file of a report can be at, for the list, the viewer and the small pictures alike: below the first folder that is there, through no link.
+ *  Where a thread's working copy still is, the project folder is not asked: it may have another version. The folder has to be the one the report wrote
+ *  down, by its real path: once it, or one above it, is a link, it is another folder. */
+export function placeOf(dirs: string[], rel: string): string {
   if (!rel || isAbsolute(rel) || rel.includes("\0") || rel.split(/[\\/]/).some((p) => p === ".." || p === "." || p === "")) throw new NotShown("kind", 415);
-  const dir = dirs.find((d) => d && existsSync(d)); if (!dir) throw new NotShown("gone", 404); const top = realpathSync(dir), parts = rel.split("/"); let at = top;      // (lstat: a link is neither a folder nor a file)
+  const dir = dirs.find((d) => d && lstatSync(d, { throwIfNoEntry: false })); if (!dir) throw new NotShown("gone", 404); let top = ""; try { top = realpathSync(dir); } catch {} if (top !== dir.replace(/(.)\/+$/, "$1")) throw new NotShown("notfile", 415); const parts = rel.split("/"); let at = top;      // (lstat: a link is neither a folder nor a file)
   parts.forEach((p, i) => {
     at = join(at, p); let s; try { s = lstatSync(at); } catch (e: any) { throw e?.code === "ENOENT" || e?.code === "ENOTDIR" ? new NotShown("gone", 404) : new NotShown("notfile", 415); }
     if (!(i < parts.length - 1 ? s.isDirectory() : s.isFile())) throw new NotShown("notfile", 415);
@@ -42,4 +45,9 @@ export function worthALink(dirs: string[], rel: string): boolean {
     if (n < size) { for (let i = 0; i < 3 && n && (b[n - 1]! & 0xc0) === 0x80; i++) n--; if (n && b[n - 1]! >= 0xc0) n--; }      // not in the middle of a character
     kindHere(rel, b.subarray(0, n)); return true;
   } catch (e) { return e instanceof NotShown && e.why !== "kind"; } finally { if (fd >= 0) closeSync(fd); }
+}
+/** A small picture under the report (GIF and SVG too), or null. */
+export function readPicture(dirs: string[], rel: string, max = 25 * 1024 * 1024): { type: string; data: Uint8Array } | null {
+  if (!isPicture(rel)) return null; let fd = -1;
+  try { fd = openSync(placeOf(dirs, rel), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); const st = fstatSync(fd); return st.isFile() && st.size <= max ? { type: PICTURE[extname(rel).toLowerCase()]!, data: readFileSync(fd) } : null; } catch { return null; } finally { if (fd >= 0) closeSync(fd); }
 }

@@ -70,23 +70,25 @@ export function notesOf(d: any): Note[] {
 
 // What is in the terminal's input box right now (between the two rules above the footer), without the "❯ ".
 // Used after pasting a message: if the text is still there, the Enter that followed it was not taken.
-export function inputBox(lines: string[]): string | null {
+export function inputBox(lines: string[], sign = "❯"): string | null {
   const L = lines.map((l) => l.replace(/\s+$/, ""));
   const rules: number[] = []; for (let i = 0; i < L.length; i++) if (/^[─━]{20,}/.test(L[i])) rules.push(i);
   if (rules.length < 2) return null;
   const body = L.slice(rules[rules.length - 2] + 1, rules[rules.length - 1]);
-  if (!body.length || !/^\s*❯/.test(body[0])) return null;
-  return body.map((l, i) => (i === 0 ? l.replace(/^\s*❯\s?/, "") : l.trim())).join("\n").trim();
+  if (!body.length || !body[0].trimStart().startsWith(sign)) return null;
+  return body.map((l, i) => (i === 0 ? l.trimStart().slice(1) : l).trim()).join("\n").trim();
 }
+/** Codex (seen: 0.180) draws its box the same way with this sign, and its suggestion dim as well. Without the two rules the box is "unknown". */
+export const CODEX_BOX = "›";
 /** One cell of a terminal line. */
 export type Cell = { ch: string; dim: boolean; inverse: boolean };
 /** What stands in the input box and was not sent: "text", nothing ("empty"), or "unknown" when the box is not on the screen as a whole — a draft
  *  of many lines whose top has scrolled away looks like no box at all — and then nobody may type there. Claude Code draws a suggestion of its
  *  own in it, dim, with the cursor (inverse) on its first letter: that is not text. `cells`: the same lines as inputBox reads. */
-export function boxState(cells: Cell[][]): "empty" | "text" | "unknown" {
-  const lines = cells.map((l) => l.map((c) => c.ch || " ").join("")), box = inputBox(lines); if (box === null) return "unknown"; if (!box) return "empty";
+export function boxState(cells: Cell[][], sign = "❯"): "empty" | "text" | "unknown" {
+  const lines = cells.map((l) => l.map((c) => c.ch || " ").join("")), box = inputBox(lines, sign); if (box === null) return "unknown"; if (!box) return "empty";
   const rules: number[] = []; lines.forEach((l, i) => { if (/^[─━]{20,}/.test(l)) rules.push(i); });
-  const body = cells.slice(rules[rules.length - 2] + 1, rules[rules.length - 1]).flat(), text = body.slice(body.findIndex((c) => c.ch === "❯") + 1).filter((c) => c.ch.trim());
+  const body = cells.slice(rules[rules.length - 2] + 1, rules[rules.length - 1]).flat(), text = body.slice(body.findIndex((c) => c.ch === sign) + 1).filter((c) => c.ch.trim());
   if (text.some((c) => !c.dim && !c.inverse)) return "text";
   return text.length > 0 && !text.some((c) => c.dim) ? "text" : "empty";                          // only the letter under the cursor: written, unless it begins a dim suggestion
 }

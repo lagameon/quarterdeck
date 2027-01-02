@@ -20,7 +20,7 @@ const boxed = (box: string, as: string, ...a: string[]) => sh([process.execPath,
 const full = (as: string, project = "pm") => { const k = as && stored(project)?.threads.find((t: any) => t.name === as)?.key; return k ? `${as}.${k}` : as; };
 const stored = (id = "pm") => JSON.parse(read(join(hub.conf, "projects.json"))).projects.find((p: any) => p.id === id), texts = () => stored().memory.list.map((e: any) => e.text);
 const boot = async (m: M) => {
-  const out = Bun.file(join(m.dir, "log")); m.server = Bun.spawn([process.execPath, join(import.meta.dir, "../server.ts")], { env: { PATH: process.env.PATH || "", HOME: join(m.dir, "home"), QUARTERDECK_PORT: String(m.port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: m.conf, QUARTERDECK_DATA_DIR: m.conf, QUARTERDECK_BOX: m.box, QUARTERDECK_TEST_SPEED: "4" }, stdout: out, stderr: out });
+  const out = Bun.file(join(m.dir, "log")); m.server = Bun.spawn([process.execPath, join(import.meta.dir, "../server.ts")], { env: { PATH: process.env.PATH || "", HOME: join(m.dir, "home"), QUARTERDECK_PORT: String(m.port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: m.conf, QUARTERDECK_DATA_DIR: m.conf, QUARTERDECK_TEST_DIR: T, QUARTERDECK_BOX: m.box, QUARTERDECK_TEST_SPEED: "4" }, stdout: out, stderr: out });
   if (!(await until(() => fetch(url(m, "/api/hello")).then((r) => r.ok, () => false)))) throw new Error("the test server did not start:\n" + read(join(m.dir, "log")));
 };
 // a third machine that asks the same thing again and again, as one does whose answer got lost on the way; and once in the name of a thread that does not run there

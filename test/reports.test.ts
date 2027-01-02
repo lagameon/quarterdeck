@@ -3,7 +3,8 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BLIND_MS, Ledger, MAX_TRIES, OPENING, changedSince, claudeSaid, codexSaid, cutMiddle, isReport, paced, deliveryStep, isNews, listOf, msgMark, parseBlock, parseReview, readPicture, reportIn, reportText, settleMs, statusFiles, type Report } from "../lib/reports";
+import { BLIND_MS, Ledger, MAX_TRIES, OPENING, changedSince, claudeSaid, codexSaid, cutMiddle, isReport, paced, deliveryStep, isNews, listOf, msgMark, parseBlock, parseReview, reportIn, reportText, settleMs, statusFiles, type Report } from "../lib/reports";
+import { readPicture } from "../lib/reportfile";
 import { Limiter, backgroundOnly, reviewTask, threadBrief, threadState } from "../lib/projects";
 import { boxState, notesOf, type Cell } from "../lib/notes";
 import { phaseOfLines } from "../lib/phase";
@@ -158,8 +159,8 @@ test("a picture is read only inside the folder it belongs to", () => {
   for (const f of [join(dir, "a.png"), join(dir, "sub/b.SVG"), join(out, "secret.png"), join(dir, "text.txt"), join(T, "work2.png")]) writeFileSync(f, f);
   symlinkSync(join(out, "secret.png"), join(dir, "link.png")); symlinkSync(out, join(dir, "linked")); symlinkSync(join(dir, "text.txt"), join(dir, "text.png")); symlinkSync("a.png", join(dir, "near.png")); mkdirSync(join(dir, "d.png"));
   const read = (f: string) => readPicture([dir], f), text = (x: any) => Buffer.from(x.data).toString();
-  expect(read("a.png")!.type).toBe("image/png"); expect(read("sub/b.SVG")!.type).toBe("image/svg+xml"); expect(text(read("near.png"))).toBe(join(dir, "a.png"));
-  for (const f of ["../out/secret.png", "sub/../../out/secret.png", "sub/../a.png", join(dir, "a.png"), "link.png", "linked/secret.png", "text.png", "text.txt", "d.png", "none.png", "", "../work2.png", "a.png\0"]) expect(read(f)).toBeNull();
+  expect(read("a.png")!.type).toBe("image/png"); expect(read("sub/b.SVG")!.type).toBe("image/svg+xml"); expect(text(read("a.png"))).toBe(join(dir, "a.png"));
+  for (const f of ["../out/secret.png", "sub/../../out/secret.png", "sub/../a.png", join(dir, "a.png"), "link.png", "linked/secret.png", "text.png", "near.png", "text.txt", "d.png", "none.png", "", "../work2.png", "a.png\0"]) expect(read(f)).toBeNull();
   expect(readPicture(["", join(T, "gone"), dir], "a.png")).not.toBeNull(); expect(readPicture([dir], "a.png", 3)).toBeNull();   // the working copy is gone: the project folder · too large
 });
 test("what changed in a folder: git's list compared with the one before; nothing without one", () => {

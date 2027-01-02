@@ -20,7 +20,7 @@ beforeAll(async () => {
   // No real program: codex, asked for its version, would write into the invented home after that has been removed.
   writeFileSync(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: "/usr/bin/false", codex: "/usr/bin/false", tailscale: "/usr/bin/false", nodeId: "desk", nodeLabel: "Desk", nodes: [{ id: "fresh", label: "Fresh", url: fresh }, { id: "old", label: "Old", url: old }] }));
   cache(4, { hours: hours({ 0: 100, 9: 200 }), outs: { reads: 100, writes: 200 } });
-  server = Bun.spawn([process.execPath, join(import.meta.dir, "../server.ts")], { env: { PATH: process.env.PATH || "", HOME: H, TZ, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_BOX: join(conf, "box") }, stdout: "ignore", stderr: "ignore" });
+  server = Bun.spawn([process.execPath, join(import.meta.dir, "../server.ts")], { env: { PATH: process.env.PATH || "", HOME: H, TZ, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_TEST_DIR: T, QUARTERDECK_BOX: join(conf, "box") }, stdout: "ignore", stderr: "ignore" });
   for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(50)) if (await fetch(`http://127.0.0.1:${port}/api/hello`).then((r) => r.ok, () => false)) return; throw new Error("the test server did not start");
 });
 afterAll(async () => { server?.kill(); await server?.exited; for (const n of nodes) n.stop(true); rmSync(T, { recursive: true, force: true }); });

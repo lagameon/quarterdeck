@@ -39,7 +39,7 @@ beforeAll(async () => {
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); port = free.port!; free.stop(true);
   put(join(conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port, bindTailscale: false, claude: join(T, "claude"), nodes: [{ id: "away", label: "Away", url: "http://127.0.0.1:9" }, { id: "slow", label: "Slow", url: `http://127.0.0.1:${slow!.port}` }] }));
   const log = Bun.file(join(T, "log"));
-  server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { ...env, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_BOX: join(conf, "box"), QUARTERDECK_TEST_SPEED: "4" }, stdout: log, stderr: log });
+  server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { ...env, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_TEST_DIR: T, QUARTERDECK_BOX: join(conf, "box"), QUARTERDECK_TEST_SPEED: "4" }, stdout: log, stderr: log });
   if (!(await until(() => fetch(`http://127.0.0.1:${port}/api/hello`).then((r) => r.ok, () => false)))) throw new Error("the test server did not start:\n" + readFileSync(join(T, "log"), "utf8"));
 }, 20_000);
 afterAll(async () => { slow?.stop(true); server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });

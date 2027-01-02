@@ -8,8 +8,8 @@ import { startWatchdog } from "./lib/watchdog";
 import { liveMerge, liveText, liveTool } from "./lib/livetext";
 import { taskNotification } from "./lib/tasknote";
 import { queuedUserTexts, userText } from "./lib/usertext";
-import { boxState, inputBox, notesOf, type Cell } from "./lib/notes";
-import { BLIND_MS, Ledger, REPORT_LIMIT_DEFAULT, changedSince, claudeSaid, codexSaid, deliveryStep, isNews, isPicture, isReport, messageIn, msgMark, paced, parseBlock, parseReview, readPicture, reportText, settleMs, statusFiles, type Report, type Said } from "./lib/reports";
+import { CODEX_BOX, boxState, inputBox, notesOf, type Cell } from "./lib/notes";
+import { BLIND_MS, Ledger, REPORT_LIMIT_DEFAULT, changedSince, claudeSaid, codexSaid, deliveryStep, isNews, isPicture, isReport, messageIn, msgMark, paced, parseBlock, parseReview, reportText, settleMs, statusFiles, type Report, type Said } from "./lib/reports";
 import { pendingQuestion, lastMessageAt, phaseOfLines } from "./lib/phase";
 import { HANDOFF_ASK, ctxLimit, handoffPrompt, lastCompaction, looksLikeNote, usageOfLines } from "./lib/context";
 import { applyMarks, dropLater, replaceMark, takeReplaced, type Marks } from "./lib/marks";
@@ -20,8 +20,9 @@ import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, 
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
 import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, hasTidyLine, tidyLine, tidyShown, type Memory } from "./lib/pjmemory";
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
-import { FILE_MAX, Refused, Shelf, readUpTo, relayedHeaders, shelfHeaders } from "./lib/shelf";
-import { NotShown, readReportFile, worthALink } from "./lib/reportfile";
+import { FILE_MAX, Refused, Shelf, isSent, readUpTo, relayedHeaders, shelfHeaders } from "./lib/shelf";
+import { NotShown, readPicture, readReportFile, worthALink } from "./lib/reportfile";
+import { protectedBy } from "./lib/protected";
 import { shelfBox, takeHanded } from "./lib/shelfbox";
 import { PS, claudeSession, isPeer, nearestAgent, procsOf } from "./lib/shelfcaller";
 import { replaceFile } from "./lib/replacefile";
@@ -114,6 +115,8 @@ const ZH: Record<string, string> = {
   "This has changed since it was shown — look again": "显示之后它又变了，请再看一下",
   "it waits at a question for the user": "它正停在一个等你回答的问题上",
   "its turn is over, but a sub-agent it started still runs and the session shows as waiting: it may have a question open for the user. Try again when the sub-agent has ended": "它这一轮结束了，但它派出的子代理还在运行，会话显示为在等待：可能有一个问题等你回答。等子代理结束后再标记完成",
+  "not sent: something is written in the session's input box and not sent yet — send or remove it in the Terminal view first": "没有发出：这个会话的输入框里有还没发送的文字，请先到终端视图里发送或删掉它",
+  "not sent: the session's input box cannot be read right now, so something unsent may be in it — look in the Terminal view": "没有发出：现在读不到这个会话的输入框，里面可能有没发送的文字，请到终端视图里看一下",
   "not sent: it is waiting at a question — answer that first": "没有发出：它正停在一个问题上，请先回答那个问题",
   "not sent: this page is from another version of Quarterdeck — load it again (and update the other machine if that does not help)": "没有发出：这个页面和那台机器上的 Quarterdeck 版本不同。请重新加载页面（还不行就更新另一台机器）",
   "not sent: the cursor is in the text field there, a number would become part of the text": "没有发出：那边的光标在输入框里，按数字会变成打字",
@@ -844,10 +847,7 @@ const ptys = new Map<string, Pty>();
 // (default ~/Projects, else ~): children that look like projects, plus trusted and recently used folders.
 const PROJECT_MARKERS = ["CLAUDE.md", ".git", "AGENTS.md", "package.json", "pyproject.toml", "setup.py", "requirements.txt", "Cargo.toml", "go.mod", "Makefile"];
 const expandHome = (d: string) => d.replace(/^~(?=\/|$)/, HOME).replace(/\/+$/, "") || "/";
-// macOS privacy-protected folders: touching them from a login service pops an "allow access?" dialog on that
-// machine's screen and the call blocks until someone answers it (seen: the whole server hung). Never touch them.
-const TCC_DIRS = process.platform === "darwin" ? [...["Documents", "Desktop", "Downloads", "Library", "Pictures", "Movies", "Music"].map((x) => join(HOME, x)), ...(HOME.startsWith("/Volumes/") ? [] : ["/Volumes"])] : [];      // (a home folder on another disk: then everything is there, and so are the invented ones of the tests)
-const tccProtected = (dir: string) => TCC_DIRS.some((t) => dir === t || dir.startsWith(t + "/"));
+const tccProtected = protectedBy(HOME, process.platform, process.env.QUARTERDECK_TEST_DIR);      // never touch these (lib/protected.ts)
 function projectDirOk(dir: string): boolean {
   if (!dir.startsWith("/") || dir.includes("\0") || tccProtected(dir)) return false;
   try { const r = realpathSync(dir); return statSync(r).isDirectory() && r.startsWith(HOME + "/"); } catch { return false; }
@@ -1085,9 +1085,13 @@ async function sendInto(p: Pty, key: string, text: string, body: any) {
   // `guard`: only into a session that is clear — no menu open that the keys would answer (below), nothing half-written that they would be added to.
   const no = await elseAsked(key, p, body.shown); if (no) return no;
   // An Enter into a question would answer it. Looked at before the text goes in, and again right before the Enter.
-  const asks = () => { const l = p.lines(); return !!parseMenu(l) && inputBox(l) === null; };
+  // A Codex terminal is asked in Codex's own way: its approvals and its trust question are no menu of Claude Code.
+  const codex = /^tmux:cx-/.test(key) || Object.values(codexTmux).includes(key.replace(/^tmux:/, ""));
+  const asks = () => { const l = p.lines(); return (!!parseMenu(l) && inputBox(l) === null) || (codex && codexAsks(l.join("\n"))); };
   if (asks()) return json({ error: tr("not sent: it is waiting at a question — answer that first"), held: "menu" }, 409);
   if (body.guard) { const box = boxState(p.cells()); if (box !== "empty") return json({ ok: false, held: box }); }
+  // `clear`: a message the user did not type there themselves (the page's "Show me the files"). It must not take along what somebody has written in the terminal and not sent.
+  if (body.clear) { const box = boxState(p.cells(), codex ? CODEX_BOX : undefined); if (box !== "empty") return json({ error: box === "text" ? tr("not sent: something is written in the session's input box and not sent yet — send or remove it in the Terminal view first") : tr("not sent: the session's input box cannot be read right now, so something unsent may be in it — look in the Terminal view"), held: box }, 409); }
   if (!body.guard) wrote(p, body);                                             // a report is no answer: it must not make the user's own, sent at the same moment, look late
   if (text) p.write(`\x1b[200~${text}\x1b[201~`);
   let stuck = false, retries = 0;
@@ -1514,7 +1518,7 @@ async function shelfFrom(req: Request, node: NodeConf, inner: string, search: st
   try {
     const r = await fetch(node.url + inner + search, { redirect: "manual", signal: stop.signal, ...(back ? { method: "POST", headers: { origin: new URL(node.url).origin } } : {}) }); clearTimeout(timer); timer = setTimeout(() => stop.abort(new Error("timeout")), 120_000);
     if (back || inner.endsWith("/info") || r.status !== 200) { const d = JSON.parse(new TextDecoder().decode(await readUpTo(r.body, 4096)) || "{}"); return json(d, [200, 404, 410, 413, 415].includes(r.status) ? r.status : 502); }
-    const b = await readUpTo(r.body, FILE_MAX), said = r.headers.get("content-length"), h = relayedHeaders(r.headers, b.length); if (!h || (said && Number(said) !== b.length)) return json({ error: `${node.label} did not send it whole, or not as a file that is shown` }, 502);
+    const b = await readUpTo(r.body, FILE_MAX), said = r.headers.get("content-length"), h = relayedHeaders(r.headers, b.length); if (!h || !isSent(h["content-type"]!, b, inner === "/api/report-file") || (said && Number(said) !== b.length)) return json({ error: `${node.label} did not send it whole, or not as a file that is shown` }, 502);
     return new Response(b as any, { headers: h });
   } catch (e: any) { if (e instanceof Refused || e instanceof SyntaxError) return json({ error: `${node.label} did not send a file that is shown` }, 502); const raw = String(e?.message || e).slice(0, 200); return json({ error: `${node.label} is unreachable (${raw})`, unreachable: { label: node.label, raw } }, 502); }
   finally { clearTimeout(timer); const next = shelfWaiting.shift(); if (next) next(); else shelfComing--; }
@@ -2002,7 +2006,7 @@ const ledger = new Ledger(join(DATA_DIR, "reports"));
 const reportLimitOf = (p: Project) => Math.max(1000, Math.min(200_000, Math.round(Number(p.reportLimit || CONFIG.projectReportLimit) || REPORT_LIMIT_DEFAULT)));
 const pjReport = (url: URL) => { const p = pj.projects.find((x) => x.id === url.searchParams.get("project")); return p ? ledger.get(p.id, Number(url.searchParams.get("n"))) : undefined; };
 /** Where its files can be: the thread's working copy, else the project folder. */
-const reportDirs = (r: Report) => [r.dir || "", r.root || ""].filter((d) => d && !tccProtected(d));
+const reportDirs = (r: Report) => { const all = [r.dir || "", r.root || ""].filter(Boolean), no = all.findIndex(tccProtected); return no < 0 ? all : all.slice(0, no); };      // (where the first must not be looked at, the second is no answer either)
 /** What a request for such a file may say to another machine: which report, and which of its files. */
 const reportFileQuery = (url: URL) => "?" + ["project", "n", "file"].map((k) => `${k}=${encodeURIComponent((url.searchParams.get(k) || "").slice(0, 40))}`).join("&");
 /** A thread's latest report as the project listing carries it: what the user has to know without the coordinator repeating it. */
@@ -2041,6 +2045,8 @@ async function pjRecord(p: Project, t: Thread, st: "idle" | "asking" | "gone", m
     else { const f = await folderMark(p, t, root); keep = f.keep; more = { dir: root, root, files: f.files }; }
     const use = { ...(j?.use ? { today: j.use.d, week: j.use.w } : {}), ...(j?.ctx?.used ? { context: j.ctx.used } : {}), ...(tokens ? { total: tokens } : {}) }; if (Object.keys(use).length) more.use = use;
   }
+  // Where the files are is written down as the real place: should a folder become a link to another one later, its files are not taken for these.
+  if (!t.node) { const real = (d?: string) => { if (!d || tccProtected(d)) return d; try { return realpathSync(d); } catch { return d; } }; more = { ...more, ...(more.dir ? { dir: real(more.dir) } : {}), ...(more.root ? { root: real(more.root) } : {}) }; }
   const b = st === "idle" ? parseBlock(msg.text) : null, review = st === "idle" && /^review-/.test(t.name) ? parseReview(msg.text) : null;
   let r: Report; try { r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "idle" && j?.saidAt ? { said: j.saidAt } : {}), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(st !== "asking" ? { noted: (t.noted || []).filter((n) => memoryOf(p).list.some((e) => e.n === n)).length } : {}), ...(review ? { review } : {}) }); }
   catch (e: any) {

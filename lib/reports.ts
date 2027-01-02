@@ -2,8 +2,8 @@
 // counts as delivered. No server here, so that every rule can be tested; server.ts ("coordinated projects") does the rest.
 //
 // A report is written to disk in full before anything is sent, one JSON file each: <data dir>/reports/<project>/<number>.json.
-import { constants, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { extname, isAbsolute, join, sep } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { extname, join } from "node:path";
 
 // Tests of the server run its timers faster (QUARTERDECK_TEST_SPEED=4), all by the same factor, so that their order stays what it is.
 const SPEED = Math.min(10, Math.max(1, Number(process.env.QUARTERDECK_TEST_SPEED) || 1));
@@ -222,23 +222,6 @@ export class Ledger {
 // ───────────────────────────── pictures among the files ─────────────────────────────
 export const PICTURE: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml" };
 export const isPicture = (f: string) => extname(f).toLowerCase() in PICTURE;
-/** A picture below one of the folders, by the relative path a report names; null for anything else. What is opened is the real file: a
- *  link that leads out of the folder, "..", an absolute path or another kind of file is refused. */
-export function readPicture(dirs: string[], rel: string, max = 25 * 1024 * 1024): { type: string; data: Uint8Array } | null {
-  if (!rel || isAbsolute(rel) || rel.includes("\0") || rel.split(/[\\/]/).includes("..") || !isPicture(rel)) return null;
-  for (const dir of dirs) {
-    if (!dir || !existsSync(dir)) continue;
-    let fd = -1;
-    try {
-      const top = realpathSync(dir), real = realpathSync(join(top, rel));
-      if (!real.startsWith(top.endsWith(sep) ? top : top + sep) || !isPicture(real)) continue;
-      fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); const st = fstatSync(fd);
-      if (!st.isFile() || st.size > max) continue;
-      return { type: PICTURE[extname(real).toLowerCase()], data: readFileSync(fd) };
-    } catch {} finally { if (fd >= 0) closeSync(fd); }
-  }
-  return null;
-}
 
 // ───────────────────────────── what changed in a folder ─────────────────────────────
 /** `git status --porcelain -z`: path → code; a deleted file is left out, a renamed one is there under its new name. */

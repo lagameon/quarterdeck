@@ -2065,7 +2065,7 @@ async function reportLinks(list, p, at, r) {
   const pics = new Set(r.pictures || []);
   list.querySelectorAll("li").forEach((li, i) => {
     if (show.has(i)) { const a = document.createElement("a"); a.href = `${nb(p.home)}/api/report-file?${at}&file=${i}`; a.rel = "noopener"; a.textContent = a.dataset.name = r.files[i]; a.dataset.note = asItIs(); li.replaceChildren(a); }
-    else { const s = document.createElement("small"); s.textContent = pics.has(i) ? t("picture below") : t("cannot be shown here"); li.append(" ", s); }
+    else { const s = document.createElement("small"); s.textContent = pics.has(i) ? t("picture below") : r.node ? t("on {m}: cannot be shown here yet", { m: hostLabel(r.node) }) : t("cannot be shown here"); li.append(" ", s); }
   });
 }
 
@@ -2414,7 +2414,7 @@ function putBack(key, text, files) {
   d.files.unshift(...files); d.text = [text, d.text].filter((x) => x.trim()).join("\n\n"); if (open) setBox(d.text, d.files); else drafts.set(key, d);
 }
 /** Sends a text to a conversation, the one way for everything the user says there: through the server, which looks at the session's screen first. `text`: may have to be made first. `back`: what becomes of it when it was not sent. */
-async function sendTo(ctx, { shown, text: make, profile, back }) {
+async function sendTo(ctx, { shown, text: make, profile, back, clear }) {
   const key = ctxKey(ctx), here = () => !!cur && ctxKey(cur) === key; let pend = null; sendingTo.add(key); syncSend();
   try {
     const text = await make(here);
@@ -2426,7 +2426,7 @@ async function sendTo(ctx, { shown, text: make, profile, back }) {
       // afterwards found nothing left to be confirmed by and stayed next to the real one.
       const bubble = ctx === cur && (ctx.kind === "job" || ctx.kind === "codex") && !$("#chat").hidden && text.trim();
       if (bubble) { pend = addPending(text); ctx.workSince = ctx.awaitingSince = Date.now(); ctx.sawBusy = false; renderActivity(); }
-      const r = await api(nb(ctx.node) + "/api/send", { target: ctx.target, text, shown });
+      const r = await api(nb(ctx.node) + "/api/send", { target: ctx.target, text, shown, ...(clear ? { clear } : {}) });
       if (r.stuck) { pend?.remove(); pend = null; ctx.awaitingSince = null; toast(`${here() ? "" : ctx.title + ": "}${t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")}`, 8000); }
       else if (!here()) toast(t("Sent to {n}", { n: ctx.title }), 6000, { href: ctx.href, kind: "done" });
       else if (!bubble) toast(t("sent"));
@@ -2486,7 +2486,7 @@ function drawAskFiles() {
 new MutationObserver(drawAskFiles).observe($("#promptCard"), { attributes: true, attributeFilter: ["hidden"] });
 $("#askFiles").onclick = () => {
   if (!canAskFiles() || sendingTo.has(ctxKey(cur))) return drawAskFiles(); const text = askFilesText();
-  sendTo(cur, { shown: shownAs(null, 0, newToken()), text: () => text, back: () => {} });      // what is in the message box stays there
+  sendTo(cur, { shown: shownAs(null, 0, newToken()), text: () => text, back: () => {}, clear: true });      // what is in the message box stays there; `clear`: and what is in the terminal's
 };
 
 // ───────────── voice mode (per device, off by default) ─────────────
