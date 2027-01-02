@@ -88,6 +88,11 @@ test("only the first message of a record counts, read whole and without Codex's 
   const long = "x ".repeat(5000) + "end", line = (role: string, ...texts: string[]) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: texts.map((text) => ({ type: "input_text", text })) } });
   const notes = [line("developer", "rules"), line("user", "# AGENTS.md instructions for /p\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>", "<environment_context>\n  <cwd>/p</cwd>\n</environment_context>"), line("user", "<recommended_plugins>\na list\n</recommended_plugins>")];
   expect(codexFirst([...notes, line("user", long), line("assistant", "ok"), line("user", "second")].join("\n"))).toBe(long);
+  // the user's global ~/.codex/AGENTS.md comes without " for <folder>" in its heading: it is Codex's note all the same (without this a terminal
+  // started here was never matched to its record, and a Codex thread did not report)
+  const global = line("user", "# AGENTS.md instructions\n\n<INSTRUCTIONS>\n# Global rules\nBe brief.\n</INSTRUCTIONS>", "<environment_context>\n  <cwd>/p</cwd>\n</environment_context>");
+  expect(codexFirst([line("developer", "rules"), global, line("user", "do it"), line("assistant", "ok")].join("\n"))).toBe("do it");
+  expect(codexFirst([line("developer", "rules"), line("user", "# AGENTS.md instructions\n\nnot a block of Codex"), line("user", "do it")].join("\n"))).toBe("# AGENTS.md instructions\n\nnot a block of Codex");
   // what a person writes is a message whatever it looks like: a tag as a whole, words that begin like one of Codex's notes
   for (const own of ["<b>bold</b>", "<stdin>\ntext\n</stdin>", "<environment_context> what is that?", "# AGENTS.md instructions are ignored, why?"]) expect(codexFirst([...notes, line("user", own), line("user", "do it")].join("\n"))).toBe(own);
   expect(codexFirst([...notes, '{"cut":"role":"user"'].join("\n"))).toBe("");

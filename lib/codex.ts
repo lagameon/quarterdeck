@@ -33,7 +33,7 @@ export type CodexRecord = { id: string; cwd: string; at: number; first: string }
 const words = (s: string) => s.replace(/\s+/g, " ").trim();
 // What Codex itself puts before the first message, in a user's name (codex-cli 0.145 – 0.180; every record on one machine was looked at):
 // two blocks, each a text of its own, and the instructions of an AGENTS.md. Nothing else is skipped: what a person writes may begin with a tag.
-const INJECTED = [/^<environment_context>[\s\S]*<\/environment_context>\s*$/, /^<recommended_plugins>[\s\S]*<\/recommended_plugins>\s*$/, /^# AGENTS\.md instructions for [^\n]+\n\n<INSTRUCTIONS>[\s\S]*<\/INSTRUCTIONS>\s*$/];
+const INJECTED = [/^<environment_context>[\s\S]*<\/environment_context>\s*$/, /^<recommended_plugins>[\s\S]*<\/recommended_plugins>\s*$/, /^# AGENTS\.md instructions(?: for [^\n]+)?\n\n<INSTRUCTIONS>[\s\S]*<\/INSTRUCTIONS>\s*$/];   // " for <folder>" is missing when the instructions are the user's global ~/.codex/AGENTS.md
 /** The first message a person gave in a record, unshortened; "" while there is none. */
 export function codexFirst(head: string): string {
   for (const l of head.split("\n")) {
