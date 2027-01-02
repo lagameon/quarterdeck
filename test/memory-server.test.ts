@@ -28,6 +28,8 @@ const ASKS: { id: string; project: string; as: string; argv: string[] }[] = [{ i
 const old = canListen ? Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (r) => { if (new URL(r.url).pathname !== "/api/pj-answer") return Response.json({ jobs: [], pjAsks: ASKS }); answers.push(await r.json()); return new Response("lost", { status: 500 }); } }) : (null as any);
 /** Shell: the command that the thread has just been given with its text. */
 const OWN = `Q=$(sed -n "s/^  \\(.*\\) note 'text'$/\\1/p" "${hub.dir}/claude-text")`;
+/** Threads that have added nothing yet: one can add three entries before its report. */
+const FRESH = Array.from({ length: 30 }, (_, i) => `w${i}`); let used = 0; const another = () => FRESH[used++];
 const thread = (name: string, id: string, node = "") => ({ name, key: "k" + name, agent: "claude", node, at: 1, id, state: "idle", done: 1 });
 beforeAll(async () => {
   if (!canListen) return;
@@ -44,7 +46,7 @@ beforeAll(async () => {
 beforeAll(async () => {
   if (!canListen) return; const conf = JSON.parse(read(join(hub.conf, "config.json"))); conf.nodes[0].url = `http://127.0.0.1:${far.port}`; writeFileSync(join(hub.conf, "config.json"), JSON.stringify(conf));
   mkdirSync(join(hub.proj, "sub")); const one = (id: string, more: object) => ({ id, name: id, instructions: "", roots: [{ node: "", cwd: hub.proj }, { node: "far", cwd: far.proj }], maxThreads: 9, mode: "auto", coordinator: null, notes: [], created: 1, threads: [], ...more });
-  writeFileSync(join(hub.conf, "projects.json"), JSON.stringify({ projects: [one("pm", { notes: ["an old note, “word for word”"], threads: [thread("a", "aaaa0001"), thread("b", "aaaa0002"), thread("away", "aaaa0003", "far"), thread("lost", "aaaa0004", "old")] }), one("other", { roots: [{ node: "", cwd: join(hub.proj, "sub") }], threads: [thread("a", "aaaa0009")] })] }));
+  writeFileSync(join(hub.conf, "projects.json"), JSON.stringify({ projects: [one("pm", { notes: ["an old note, “word for word”"], threads: [thread("a", "aaaa0001"), thread("b", "aaaa0002"), thread("away", "aaaa0003", "far"), thread("lost", "aaaa0004", "old"), ...FRESH.map((n, i) => thread(n, `aaab00${10 + i}`))] }), one("other", { roots: [{ node: "", cwd: join(hub.proj, "sub") }], threads: [thread("a", "aaaa0009")] })] }));
   await Promise.all([boot(far), boot(hub)]); await until(async () => (await get("/api/fleet")).nodes?.[0]?.online);
 }, 20_000);
 afterAll(async () => { old?.stop(true); for (const m of [hub, far]) { m.server?.kill(); await m.server?.exited; } rmSync(T, { recursive: true, force: true }); });
@@ -56,17 +58,17 @@ portTest("notes of an older version are entries now; a new thread, Claude or Cod
   expect(await qd("", "start", "--name", "quick", "count words")).toStartWith("started quick"); writeFileSync(join(hub.dir, "early"), ""); expect(read(join(hub.dir, "early-said"))).toContain("said while it was starting"); expect(stored().threads.find((t: any) => t.name === "quick").noted).toEqual([stored().memory.list.find((e: any) => e.by === "quick").n]);
   expect(await qd("", "start", "--agent", "codex", "--name", "cx", "count words")).toStartWith("started cx"); expect(await qd("", "start", "--name", "remote", "--on", "far", "count words")).toStartWith("started remote");
   for (const [m, f, name] of [[hub, "claude-text", "quick"], [hub, "codex-text", "cx"], [far, "claude-text", "remote"]] as const) {
-    const s = read(join(m.dir, f)); expect(s).toContain("an old note, “word for word”"); expect(s.trimEnd().split("\n").at(-1)).toContain("Before your final message: add to the project memory");
+    const s = read(join(m.dir, f)); expect(s).toContain("an old note, “word for word”"); expect(s.trimEnd().split("\n").at(-1)).toMatch(/^\[from Quarterdeck\] Before your final report: .* note 'text'/);
     const cmd = /^ {2}(".*) note 'text'$/m.exec(s)![1]; expect(cmd).toEndWith(`-p pm --as ${full(name)}`); expect(full(name)).toMatch(/\.[0-9a-f]{16}$/); expect(cmd).toContain(`--port ${m.port} `);
     expect(await sh(["sh", "-c", `${cmd} note 'it'"'"'s from ${name}: $HOME'`])).toContain(`: it's from ${name}: $HOME`); expect(stored().memory.list.at(-1)).toMatchObject({ text: `it's from ${name}: $HOME`, by: name });      // the command as it stands in the text
   }
   expect(read(join(hub.dir, "codex-text"))).toContain("said while it was starting");
 }, 40_000);
 portTest("two threads that write at the same moment: no entry is lost and no number is given twice", async () => {
-  const before = texts().length, say = (as: string, i: number) => post("/api/pj", { project: "pm", as: full(as), argv: ["note", `${as} ${i}`] });
-  const out = await Promise.all([...Array.from({ length: 60 }, (_, i) => say(i % 2 ? "a" : "b", i)).map((r) => r.then((x) => x.d.text)), ...["a", "b", "a", "b", "a", "b"].map((as, i) => (i < 3 ? qd(as, "note", `${as} process ${i}`) : boxed(hub.box, as, "note", `${as} box ${i}`)))]);
+  const before = texts().length, them = [...Array(22)].map(another), by = (i: number) => them[i % 22], say = (as: string, i: number) => post("/api/pj", { project: "pm", as: full(as), argv: ["note", `${as} ${i}`] });
+  const out = await Promise.all([...Array.from({ length: 60 }, (_, i) => say(by(i), i)).map((r) => r.then((x) => x.d.text)), ...[60, 61, 62, 63, 64, 65].map(by).map((as, i) => (i < 3 ? qd(as, "note", `${as} process ${i}`) : boxed(hub.box, as, "note", `${as} box ${i}`)))]);
   expect(out.every((s) => s.startsWith("noted as #"))).toBe(true); const l = stored().memory.list; expect(l.length).toBe(before + 66); expect(new Set(l.map((e: any) => e.n)).size).toBe(l.length);
-  for (let i = 0; i < 60; i++) expect(l.find((e: any) => e.text === `${i % 2 ? "a" : "b"} ${i}`)?.by).toBe(i % 2 ? "a" : "b"); expect((await project()).notes).toBe(l.length);
+  for (let i = 0; i < 60; i++) expect(l.find((e: any) => e.text === `${by(i)} ${i}`)?.by).toBe(by(i)); expect((await project()).notes).toBe(l.length);
 }, 40_000);
 portTest("a thread can use the memory and nothing else, also through the letter box, which carries nothing for the coordinator", async () => {
   const before = read(join(hub.conf, "projects.json")), start = ["start", "--name", "escaped", "do harm"];
@@ -105,15 +107,15 @@ portTest("a request of another machine is carried out once, also when the hub is
   const gone = await ask("r1", "note", "deleted later"), kept = await ask("r2", "note", "v1"), n = (s: string) => /#(\d+)/.exec(s)![1]; expect(await ask("r3", "replace", n(kept), "v2")).toStartWith("replaced"); drop("r2"); expect(await ask("r4", "replace", n(kept), "v3")).toStartWith("replaced"); drop("r4"); expect(await ask("r5", "forget", n(gone))).toStartWith("removed");
   hub.server!.kill(); await hub.server!.exited; const seen = answers.length; await boot(hub); const since = (id: string) => answers.slice(seen).filter((x) => x.id === id).map((x) => x.text); expect(await until(() => since("r1").length && since("r3").length && since("r5").length)).toBe(true);
   expect(texts()).not.toContain("deleted later"); expect(texts()).toContain("v3"); expect(texts()).not.toContain("v2"); expect(since("r1")[0]).toBe(gone); expect(since("r3")[0]).toBe(of("r3")[0]); expect(since("r5")[0]).toBe(of("r5")[0]);       // …and the answer is the one of then
-  drop("r1"); drop("r3"); drop("r5"); await until(async () => { await at("pm", "a", "note", "x" + Math.random()); return !Object.keys(JSON.parse(read(join(hub.conf, "projects.json"))).heard).some((k) => /r[1-5]$/.test(k)); }); expect(Object.keys(JSON.parse(read(join(hub.conf, "projects.json"))).heard).filter((k) => /r[1-5]$/.test(k))).toEqual([]);   // no longer asked: forgotten
+  drop("r1"); drop("r3"); drop("r5"); await until(async () => { await at("pm", "", "note", "x" + Math.random()); return !Object.keys(JSON.parse(read(join(hub.conf, "projects.json"))).heard).some((k) => /r[1-5]$/.test(k)); }); expect(Object.keys(JSON.parse(read(join(hub.conf, "projects.json"))).heard).filter((k) => /r[1-5]$/.test(k))).toEqual([]);   // no longer asked: forgotten
 }, 60_000);
 portTest("the page removes an entry only as it was shown: pinned meanwhile, or with another text at the same time, it stays", async () => {
-  const n = Number(/#(\d+)/.exec(await at("pm", "a", "note", "shown like this"))![1]), now = async () => (await get("/api/project-memory?project=pm")).list.find((e: any) => e.n === n), forget = async (e: any) => (await post("/api/project", { op: "forget", id: "pm", n, at: e.at, by: e.by, text: e.text, pinned: !!e.pinned })).status;
+  const n = Number(/#(\d+)/.exec(await at("pm", another(), "note", "shown like this"))![1]), now = async () => (await get("/api/project-memory?project=pm")).list.find((e: any) => e.n === n), forget = async (e: any) => (await post("/api/project", { op: "forget", id: "pm", n, at: e.at, by: e.by, text: e.text, pinned: !!e.pinned })).status;
   const shown = await now(); await at("pm", "", "pin", String(n)); expect(await forget(shown)).toBe(409); const pinned = await now(); expect(await forget({ ...pinned, text: "said in the same millisecond" })).toBe(409); expect(await forget({ ...pinned, by: "b" })).toBe(409);
   await at("pm", "", "unpin", String(n)); expect(await forget(pinned)).toBe(409); expect(await now()).toBeTruthy(); expect(await forget(await now())).toBe(200); expect(await now()).toBeUndefined();
 }, 20_000);
 portTest("saving leaves other files beside projects.json alone, and none of its own", async () => {
-  const mine = join(hub.conf, "projects.json.new"); writeFileSync(mine, "somebody's"); expect(await at("pm", "a", "note", "saved beside it")).toStartWith("noted"); expect(read(mine)).toBe("somebody's"); unlinkSync(mine); expect(readdirSync(hub.conf).filter((f) => f.startsWith("projects.json"))).toEqual(["projects.json"]);
+  const mine = join(hub.conf, "projects.json.new"); writeFileSync(mine, "somebody's"); expect(await at("pm", another(), "note", "saved beside it")).toStartWith("noted"); expect(read(mine)).toBe("somebody's"); unlinkSync(mine); expect(readdirSync(hub.conf).filter((f) => f.startsWith("projects.json"))).toEqual(["projects.json"]);
 });
 portTest("qd writes nothing into a letter box that the server would refuse", async () => {
   const real = join(T, "real"), link = join(T, "link"), open = join(T, "open"); mkdirSync(real, { mode: 0o700 }); symlinkSync(real, link); mkdirSync(open); chmodSync(open, 0o777);
@@ -161,18 +163,25 @@ portTest("a refused request of another machine stays refused when it comes again
   expect(await until(() => of().length > n)).toBe(true); expect(of()[n]).toBe(of()[0]); expect(texts()).not.toContain("from a ghost"); ASKS.pop();
 }, 40_000);
 portTest("projects.json that is a link stays one: what it leads to is written, made when it is missing, and when that cannot be, it is said", async () => {
-  const f = join(hub.conf, "projects.json"), says = full("a"), say = (text: string) => post("/api/pj", { project: "pm", as: says, argv: ["note", text] }).then((r) => r.d.text as string), dir = join(T, "settings"), target = join(dir, "mine.json"), has = (t: string) => read(target).includes(t); mkdirSync(dir); renameSync(f, target); symlinkSync("../../settings/mine.json", f);
+  const f = join(hub.conf, "projects.json"), says = full(another()), say = (text: string) => post("/api/pj", { project: "pm", as: says, argv: ["note", text] }).then((r) => r.d.text as string), dir = join(T, "settings"), target = join(dir, "mine.json"), has = (t: string) => read(target).includes(t); mkdirSync(dir); renameSync(f, target); symlinkSync("../../settings/mine.json", f);
   expect(await say("through the link")).toStartWith("noted"); expect(lstatSync(f).isSymbolicLink()).toBe(true); expect(has("through the link")).toBe(true);
   unlinkSync(target); expect(await say("target was gone")).toStartWith("noted"); expect(lstatSync(f).isSymbolicLink()).toBe(true); expect(has("target was gone")).toBe(true);
   renameSync(dir, dir + "-away"); expect(await say("nowhere to go")).toStartWith("NOT saved"); expect(lstatSync(f).isSymbolicLink()).toBe(true); expect(await at("pm", "", "notes")).not.toContain("nowhere to go"); renameSync(dir + "-away", dir); unlinkSync(f); renameSync(target, f);
 }, 20_000);
 portTest("the page: newest first; an entry is removed only in the form that was shown, and only that one", async () => {
-  await qd("a", "note", "wrong <b>one</b>"); const l = await get("/api/project-memory?project=pm"), e = l.list[0], n = l.list.length; expect(e).toMatchObject({ text: "wrong <b>one</b>", by: "a" }); expect(l.rev).toBe((await project()).notesRev);
-  const forget = (b: object) => post("/api/project", { op: "forget", id: "pm", n: e.n, at: e.at, by: e.by, text: e.text, pinned: false, ...b }); expect(await qd("a", "replace", String(e.n), "right now")).toContain("replaced"); expect((await forget({})).status).toBe(409); expect(texts()).toContain("right now");
+  const w = another(); await qd(w, "note", "wrong <b>one</b>"); const l = await get("/api/project-memory?project=pm"), e = l.list[0], n = l.list.length; expect(e).toMatchObject({ text: "wrong <b>one</b>", by: w }); expect(l.rev).toBe((await project()).notesRev);
+  const forget = (b: object) => post("/api/project", { op: "forget", id: "pm", n: e.n, at: e.at, by: e.by, text: e.text, pinned: false, ...b }); expect(await qd(w, "replace", String(e.n), "right now")).toContain("replaced"); expect((await forget({})).status).toBe(409); expect(texts()).toContain("right now");
   const last = (await get("/api/project-memory?project=pm")).list[0], now = { at: last.at, text: last.text }; expect((await forget({ ...now, n: 9999 })).status).toBe(409); expect((await forget(now)).status).toBe(200); expect(texts().length).toBe(n - 1); expect(texts()).not.toContain("right now"); expect((await forget(now)).status).toBe(409); expect((await fetch(url(hub, "/api/project-memory?project=nope"))).status).toBe(404);
 }, 20_000);
 portTest("what cannot be written to disk is reported as not saved, and is not there", async () => {
-  const before = texts(); chmodSync(hub.conf, 0o500); let out = ""; try { out = await qd("a", "note", "for a full disk"); } finally { chmodSync(hub.conf, 0o700); }
-  expect(out).toStartWith("NOT saved"); expect(texts()).toEqual(before); expect(await qd("", "notes")).not.toContain("for a full disk"); expect((await get("/api/project-memory?project=pm")).list.length).toBe(before.length);
+  const before = texts(), w = another(); chmodSync(hub.conf, 0o500); let out = ""; try { for (let i = 0; i < 4; i++) out = await qd(w, "note", "for a full disk"); } finally { chmodSync(hub.conf, 0o700); }
+  expect(out).toStartWith("NOT saved: the project memory could not be written to disk"); /* what was not saved does not count towards the three */ expect(texts()).toEqual(before); expect(await qd("", "notes")).not.toContain("for a full disk"); expect((await get("/api/project-memory?project=pm")).list.length).toBe(before.length);
   hub.server!.kill(); await hub.server!.exited; await boot(hub); expect((await get("/api/project-memory?project=pm")).list.length).toBe(before.length); expect(texts()).toEqual(before);        // and a restart changes nothing
 }, 30_000);
+portTest("the fourth entry of a thread since its last report is refused by whatever way it comes, also after a restart; its own can still be replaced, and another thread and the coordinator can add", async () => {
+  const w = another(), no = "NOT saved: you have added 3 entries since your last report"; expect(await qd(w, "note", "w one")).toStartWith("noted"); expect(await boxed(hub.box, w, "note", "w two")).toStartWith("noted"); expect(await at("pm", w, "note", "w three")).toStartWith("noted"); const n = stored().memory.top;
+  expect(await qd(w, "note", "w four")).toStartWith(no); expect(await boxed(hub.box, w, "note", "w four")).toStartWith(no); expect(await at("pm", w, "forget", String(n))).toStartWith("removed"); expect(await at("pm", w, "note", "w four")).toStartWith(no);      // added is added, also when it is gone again
+  hub.server!.kill(); await hub.server!.exited; await boot(hub); expect(await at("pm", w, "note", "w four")).toStartWith(no); expect(texts()).not.toContain("w four"); expect(await at("pm", w, "replace", String(n - 1), "w two and three")).toStartWith("replaced");
+  expect(await at("pm", another(), "note", "of another")).toStartWith("noted"); for (let i = 0; i < 5; i++) expect(await at("pm", "", "note", `of the coordinator ${i}`)).toStartWith("noted");
+  const say = (id: string, text: string) => { ASKS.push({ id, project: "pm", as: "lost.klost", argv: ["note", text] }); return until(() => answers.some((x) => x.id === id)); }; const has = () => stored().threads.find((t: any) => t.name === "lost").noted?.length || 0; for (let i = has(); i < 3; i++) expect(await say(`fill-${i}`, `filling ${i}`)).toBe(true); expect(has()).toBe(3); expect(await say("fourth", "from far away")).toBe(true); expect(answers.find((x) => x.id === "fourth").text).toStartWith(no); expect(texts()).not.toContain("from far away"); while (!["ask-1", "ask-2"].includes(ASKS.at(-1)!.id)) ASKS.pop();
+}, 60_000);

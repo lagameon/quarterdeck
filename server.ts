@@ -18,7 +18,7 @@ import { activity, isSig, listState, waitsInWords } from "./public/home.js";
 import { addHours, dayHours, hasHours } from "./lib/hours";
 import { CHECK_MINUTES_DEFAULT, stillWorkingText, Limiter, MAX_THREADS_DEFAULT, adoptPrompt, coordinatorPrompt, backgroundOnly, needsUser, parseQd, threadBrief, reviewTask, threadName, threadOpen, threadState, type Project, type Thread, type ThreadState } from "./lib/projects";
 import { Terminals, claimCodex, codexAsks, codexEvents, codexMeta, codexFirst, codexMark, codexState, type CodexMeta, type CodexStart, tmuxAnswer } from "./lib/codex";
-import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, hasTidyLine, tidyLine, tidyShown, type Memory } from "./lib/pjmemory";
+import { MEMORY_COMMANDS, THREAD_COMMANDS, memoryCommand, memoryOf, memoryReminder, newestFirst, hasTidyLine, overBy, tidyLine, tidyShown, type Memory } from "./lib/pjmemory";
 import { boxPath, boxReady, parseAsk, putAnswer, takeAsks } from "./lib/qdbox";
 import { FILE_MAX, Refused, Shelf, readUpTo, relayedHeaders, shelfHeaders } from "./lib/shelf";
 import { shelfBox, takeHanded } from "./lib/shelfbox";
@@ -2028,6 +2028,8 @@ async function folderMark(p: Project, t: Thread, dir: string): Promise<{ files: 
   return { files: before ? [...new Set([...(now.committed || []), ...changedSince(before.files, now.files)])] : [], keep };
 }
 async function pjRecord(p: Project, t: Thread, st: "idle" | "asking" | "gone", msg: Said, snap: { jobs: any[]; codex: any[] }, tokens?: number): Promise<boolean> {
+  // being handed over, here or on its machine ("done": the session that takes over is not its session here yet): the note is no report of its work, so what it has added counts on
+  const moving = t.agent === "claude" && ["asking", "starting", "done"].includes((t.node ? nodeState.get(t.node)?.data?.handoffs : Object.fromEntries(handoffs))?.[t.id || ""]?.state);
   let keep = () => {}; const j = jobOfThread(t, snap), root = (p.roots.find((r) => r.node === t.node) || p.roots[0]).cwd; let more: Partial<Report> = { files: [] };
   if (st === "idle") {
     const land: any = t.agent === "claude" && j?.wt ? await machine(t.node, `/api/land?id=${t.id}`).catch(() => null) : null;
@@ -2036,13 +2038,13 @@ async function pjRecord(p: Project, t: Thread, st: "idle" | "asking" | "gone", m
     const use = { ...(j?.use ? { today: j.use.d, week: j.use.w } : {}), ...(j?.ctx?.used ? { context: j.ctx.used } : {}), ...(tokens ? { total: tokens } : {}) }; if (Object.keys(use).length) more.use = use;
   }
   const b = st === "idle" ? parseBlock(msg.text) : null, review = st === "idle" && /^review-/.test(t.name) ? parseReview(msg.text) : null;
-  let r: Report; try { r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "idle" && j?.saidAt ? { said: j.saidAt } : {}), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(st !== "asking" ? { noted: (t.noted || []).filter((n) => memoryOf(p).list.some((e) => e.n === n)).length } : {}), ...(review ? { review } : {}) }); }
+  let r: Report; try { r = ledger.add({ project: p.id, thread: t.name, agent: t.agent, node: t.node, at: Date.now(), state: st, text: msg.text, msg: msgMark(msg), ...(st === "idle" && j?.saidAt ? { said: j.saidAt } : {}), ...(st === "asking" && j ? { needs: textOf(j.needs) } : {}), files: [], ...more, ...(t.user?.length ? { user: t.user } : {}), block: b ? { result: b.result, needs: b.needs, unverified: b.unverified } : null, ...(st !== "asking" && !moving ? { noted: (t.noted || []).filter((n) => memoryOf(p).list.some((e) => e.n === n)).length } : {}), ...(review ? { review } : {}) }); }
   catch (e: any) {
     const why = String(e?.message || e).slice(0, 200), key = `${p.id}/${t.name}`; if (!pjUnwritten.has(key)) sendAll({ title: `⚠ ${p.name}`, body: tr("The report of {name} could not be saved ({why}). It is tried again.", { name: t.name, why }), url: "/", tag: `pjwrite:${p.id}` });
     pjUnwritten.set(key, why); console.warn(`[project] ${p.name}: the report of ${t.name} could not be written down: ${why}`); return false;
   }
   pjUnwritten.delete(`${p.id}/${t.name}`); try { keep(); } catch (e: any) { console.warn(`[project] ${p.name}: ${e?.message || e}`); }
-  delete t.user; if (st !== "asking") delete t.noted; console.log(`[project] ${p.name}: report #${r.n} of ${t.name} (${st}) written down`); return true;
+  delete t.user; if (st !== "asking" && !moving) delete t.noted; console.log(`[project] ${p.name}: report #${r.n} of ${t.name} (${st}) written down`); return true;
 }
 /** Reports that could not be written to disk, and why: tried again every round, and shown meanwhile. "<project>/<thread>" */
 const pjUnwritten = new Map<string, string>();
@@ -2092,7 +2094,10 @@ type Notice = { text: string; tries: number; blind?: number };
 const pjNotices = new Map<string, Notice[]>();
 const tellCoordinator = (p: Project, text: string) => { pjNotices.set(p.id, [...(pjNotices.get(p.id) || []), { text, tries: 0 }]); };
 /** The reminder to tidy the project memory: a last line of what is sent anyway, never a message of its own. "" = not due, or on its way with another message that has not been seen yet. */
-const tidyWith = (p: Project, by: Report | Notice) => { const n = pjTidySent.get(p.id), s = (n && n.by !== by) || ledger.open(p.id).some((x) => x !== by && x.delivery.tidy) ? "" : tidyLine(memoryOf(p), qdPrefix(p.id)); return s && `\n\n${s}`; };
+const tidyWith = (p: Project, by: Report | Notice) => {
+  const m = memoryOf(p), n = pjTidySent.get(p.id), report = "delivery" in by, every = report && overBy(m) > 0;      // every: while not all entries fit into a starting text, whatever else is on its way
+  const s = !every && ((n && n.by !== by) || ledger.open(p.id).some((x) => x !== by && x.delivery.tidy)) ? "" : tidyLine(m, qdPrefix(p.id), Date.now(), report); return s && `\n\n${s}`;
+};
 const tidyTold = (p: Project) => { memoryOf(p).told = Date.now(); try { pjSave(); console.log(`[project] ${p.name}: the coordinator has been reminded to tidy the project memory`); } catch (e: any) { console.warn(`[project] ${p.name}: ${e?.message || e}`); } };
 /** The notice that was sent with the reminder, until that is seen in the coordinator's conversation (in the session `sid`, after `from`) or has had a minute to appear. */
 const pjTidySent = new Map<string, { by: Notice; sid: string; from: number; until: number }>();
@@ -2166,7 +2171,7 @@ const pjStarting = new Map<string, Thread>();                  // "<project>/<na
 /** Change the memory and save it. All in one go, nothing is awaited: two that write at the same moment come one after the other. `t`: the thread that
  *  speaks, null = the coordinator or, with `user`, the user. `heard`: the key of a request from another machine, saved in the same moment as what it did. */
 function pjMemory(p: Project, t: Thread | null, argv: string[], heard = "", user = false): string {
-  const before = structuredClone(memoryOf(p)), noted = t?.noted, r = memoryCommand(p.memory!, t && { name: t.name, id: t.key! }, argv, Date.now(), user); if (!r.changed) return r.text;
+  const before = structuredClone(memoryOf(p)), noted = t?.noted, r = memoryCommand(p.memory!, t && { name: t.name, id: t.key!, added: t.noted?.length }, argv, Date.now(), user); if (!r.changed) return r.text;
   if (t && r.added) t.noted = [...(t.noted || []), r.added]; if (heard) (pj.heard ||= {})[heard] = r.text;
   try { pjSave(); } catch (e: any) { p.memory = before; if (t) t.noted = noted; if (heard) delete pj.heard![heard]; console.warn(`[project] ${p.name}: the project memory could not be saved: ${e?.message || e}`); return `NOT saved: the project memory could not be written to disk (${e?.message || e}). Nothing was changed.`; }
   console.log(`[project] ${p.name}: memory: ${t?.name || "coordinator"}: ${argv[0]} #${r.added ?? argv[1]}`); return r.text;
@@ -2292,9 +2297,7 @@ async function pjCommand(pid: string, argv: string[]): Promise<string> {
     const back = !!t.done;                                    // asked before: pjTick may see it at work, and open, before the message is confirmed
     const asks = `NOT sent: ${t.name} is waiting at a question that only the user can answer, in the thread's own view. Tell the user, and send this again when they have answered.`;
     if (st === "asking") return asks;
-    // it reports after this, too; a line for the program itself (a command, a shell line) must stay what it is
-    const more = /^[/!#]/.test(text) ? "" : `\n\n${memoryReminder(qdOfThread(p, t))}`;
-    let r: any; try { r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text: text + more }); }
+    let r: any; try { r = await machine(t.node, "/api/send", { target: t.agent === "claude" ? `job:${t.id}` : `tmux:${t.tmux}`, text }); }
     catch (e: any) { if (e.status === 409 && e.held) return e.pasted ? `${asks} (The question came up while this was being sent: the text may still be in its input box.)` : asks; throw e; }
     if (r.stuck) return `NOT delivered to ${t.name}: the text stayed in its input box`;
     delete t.done; t.state = "working"; pjSave(); return `sent to ${t.name}${back ? " (it was marked finished and is open again)" : ""}`;

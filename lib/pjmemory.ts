@@ -5,15 +5,17 @@
 // Nothing is cut or dropped without a word: an entry that is too long and one too many are refused, and a starting text that cannot
 // hold all of it says how many are missing and how to read them.
 export type Entry = { n: number; text: string; by: string; who?: string; at: number; pinned?: true };   // by: the thread's name, "" = the coordinator, only to be shown · who: the thread itself (Author.id) · at: written or replaced, 0 = not known
-/** The thread that speaks; null = the coordinator. A name can be given again when a project is created anew, the id is this one thread's. */
-export type Author = { name: string; id: string } | null;
+/** The thread that speaks; null = the coordinator. A name can be given again when a project is created anew, the id is this one thread's. `added`: how many entries it has added since its last report. */
+export type Author = { name: string; id: string; added?: number } | null;
 export type Memory = { top: number; rev: number; list: Entry[];                             // top: the last number given out, none is used twice · rev: goes up with every change
   tidied?: number; told?: number };                                                          // top when the coordinator last tidied (absent = never) · when it was last reminded to
 
 export const ENTRY_MAX = 2000, ENTRIES_MAX = 300;
 /** Characters of entries in a starting text. Pinned ones are always there, so they may take half of it at most. */
 export const START_MAX = 12_000, PINNED_MAX = START_MAX / 2;
-/** The coordinator is reminded to tidy after so many new entries, or when not all fit into a starting text; once in this time at most. */
+/** So many entries can a thread add between two of its reports. Replacing and removing are not limited, and neither is the coordinator. */
+export const THREAD_ADDS = 3;
+/** The coordinator is reminded to tidy after so many new entries, once in this time at most; and, when not all fit into a starting text, with every report until they do. */
 export const TIDY_AFTER = 10, TIDY_EVERY = 24 * 3600_000;
 /** What a thread may do with the memory. Pinning is the coordinator's. */
 export const THREAD_COMMANDS = ["note", "notes", "replace", "forget"], MEMORY_COMMANDS = [...THREAD_COMMANDS, "pin", "unpin"];
@@ -59,6 +61,7 @@ function carryOut(m: Memory, who: Author, argv: string[], now: number): Done {
       const next: Entry = { n: e.n, text, ...mine, at: now, ...(e.pinned ? { pinned: true } : {}) }; if (e.pinned && pinnedWith(next) > PINNED_MAX) return full();
       m.list[m.list.indexOf(e)] = next; m.rev++; return { text: `replaced #${e.n}. It now says: ${text}`, changed: true };
     }
+    if (who && (who.added || 0) >= THREAD_ADDS) return no(`NOT saved: you have added ${THREAD_ADDS} entries since your last report, and more are not possible before your next one. Replace one of your own instead, or merge two of them into one: replace <number> 'text' — see: notes`);
     if (m.list.length >= ENTRIES_MAX) return no(`NOT saved: the project memory is full (${ENTRIES_MAX} entries). The coordinator can make room: forget <number>.`);
     m.list.push({ n: ++m.top, text, ...mine, at: now }); m.rev++; return { text: `noted as #${m.top}: ${text}`, changed: true, added: m.top };
   }
@@ -79,14 +82,21 @@ const leftOut = new WeakMap<Memory, { rev: number; left: number }>();
 export function untidy(m: Memory): { fresh: number; left: number } | null {
   const fresh = m.list.filter((e) => e.n > (m.tidied || 0)).length; let c = leftOut.get(m); if (c?.rev !== m.rev) leftOut.set(m, (c = { rev: m.rev, left: fitting(m).left })); const { left } = c; return fresh >= TIDY_AFTER || left ? { fresh, left } : null;
 }
+/** By how many characters the memory is larger than what fits into a starting text; 0 or less = all of it fits, and then no entry is left out. */
+export const overBy = (m: Memory) => size(m.list) - START_MAX;
 /** What the project page says of it: only what is a reason to tidy, so never "0 new". */
 export function tidyShown(m: Memory): { notesNew?: number; notesLeft?: number } {
   const u = untidy(m); return { ...(u && u.fresh >= TIDY_AFTER ? { notesNew: u.fresh } : {}), ...(u?.left ? { notesLeft: u.left } : {}) };
 }
-/** The line that goes with a report or notice to the coordinator when it is time, else "". It has to be enough for one that has never heard of these commands. `qd`: its command. */
-export function tidyLine(m: Memory, qd: string, now = Date.now()): string {
-  const u = untidy(m), all = m.list.length; if (!u || now - (m.told || 0) < TIDY_EVERY) return "";
-  return `[from Quarterdeck] The project memory, which every new thread is given when it starts, wants tidying: it has ${all} ${all === 1 ? "entry" : "entries"}, ${u.fresh} of them new since ${m.tidied === undefined ? "the project began (no tidying is on record)" : "you last tidied it"}; ${u.left ? `${u.left} ${u.left === 1 ? "does" : "do"} not fit into the starting text of a new thread any more and ${u.left === 1 ? "is" : "are"} left out there` : "all of them still fit into the starting text of a new thread"}. Do it when what you are at allows, with Bash, exactly as written:  ${qd} notes  shows all entries with their numbers;  ${qd} replace <number> 'text'  corrects one;  ${qd} forget <number>  removes one;  ${qd} pin <number>  makes sure every new thread is given it. ${TIDY_HOW}`;
+/** The line that goes with a report or notice to the coordinator when it is time, else "". It has to be enough for one that has never heard of these commands. `qd`: its command.
+ *  `report`: it would go with a report. While the memory is too large for a starting text, every one of them has it; a notice, and any message once it fits, only when the last reminder is TIDY_EVERY ago. */
+export function tidyLine(m: Memory, qd: string, now = Date.now(), report = false): string {
+  const u = untidy(m), all = m.list.length, over = overBy(m); if (!u || (now - (m.told || 0) < TIDY_EVERY && !(report && over > 0))) return "";
+  const head = `[from Quarterdeck] The project memory, which every new thread is given when it starts, wants tidying: it has ${all} ${all === 1 ? "entry" : "entries"}, ${u.fresh} of them new since ${m.tidied === undefined ? "the project began (no tidying is on record)" : "you last tidied it"}; `;
+  const cmds = `Do it when what you are at allows, with Bash, exactly as written:  ${qd} notes  shows all entries with their numbers;  ${qd} replace <number> 'text'  corrects one;  ${qd} forget <number>  removes one;  `;
+  if (over <= 0) return `${head}all of them still fit into the starting text of a new thread. ${cmds}${qd} pin <number>  makes sure every new thread is given it. ${TIDY_HOW}`;
+  const pinned = size(m.list.filter((e) => e.pinned)), heavy = pinned > START_MAX / 2;
+  return `${head}it is ${over} ${over === 1 ? "character" : "characters"} over the ${START_MAX} that fit into the starting text of a new thread, and ${u.left} ${u.left === 1 ? "entry is" : "entries are"} NOT seen by a new thread. ${heavy ? `The pinned entries alone take ${pinned} of the ${START_MAX} characters, more than half. ` : ""}The way back is merging and removing, not pinning: that only changes which entries are left out. Until all of them fit, this line comes with every report. ${cmds}${heavy ? `${qd} unpin <number>  takes back that every new thread is given one;  ` : ""}${MERGE}. ${CARE}`;
 }
 /** Does a message, as it stands in the coordinator's conversation, end with that line? One that quotes it further up does not have it. */
 export const hasTidyLine = (text: string) => /(?:^|\n)\[from Quarterdeck\] The project memory, which every new thread is given when it starts, wants tidying: [^\n]*$/.test(text.replace(/\r\n?/g, "\n").replace(/\s*<\/(?:cross-session-message|pasted_content)\b[\s\S]*$/, "").trim());
@@ -98,9 +108,11 @@ export function memoryStart(m: Memory, qd: string): string {
 ${shown.map(line).join("\n")}${more ? `\n[${more} older ${more === 1 ? "entry is" : "entries are"} not shown here. ${qd ? `To read all of them, run:  ${qd} notes` : "The coordinator can read them to you."}]` : ""}`;
 }
 
-const WHAT = "what a later thread needs to know and cannot see at a glance: a decision and its reason, a trap, where something is, how to verify";
+/** What an entry is. Said to threads and to the coordinator in the same words. */
+export const ENTRY_IS = "only what a later thread would get wrong or lose hours over without it: a decision of the user with its reason, a trap that was actually hit, a place or a command that cannot be found by looking. Not what was done, not what the code or the docs say, not the state of the work (that is the report)";
+const MERGE = "Merge entries that say the same (replace one, forget the other), forget what no longer holds", CARE = "Never change what an entry means unless you know it is so, and never remove what the user decided on a thread's word alone.";
 /** How the coordinator keeps the memory: in its instructions, and in the line that reminds it. */
-export const TIDY_HOW = `Merge entries that say the same (replace one, forget the other), forget what no longer holds, pin the few that every thread must read. Never change what an entry means unless you know it is so, and never remove what the user decided on a thread's word alone.`;
+export const TIDY_HOW = `${MERGE}, pin the few that every thread must read. ${CARE}`;
 /** How a thread writes into the memory: part of its starting text. */
 export const memoryHow = (qd: string) => (qd ? `To leave something in the project memory (run it exactly as written, the text in single quotes):
 
@@ -109,8 +121,7 @@ export const memoryHow = (qd: string) => (qd ? `To leave something in the projec
   ${qd} replace <number> 'text'    correct an entry of your own
   ${qd} forget <number>            remove an entry of your own
 
-An entry is ${WHAT}. Not what you did and not how far you are: that belongs into your report. One entry for one thing, understandable without this conversation, no passwords or keys.`
-  : `You cannot write into the project memory from this machine. Put into your final message, under the heading PROJECT MEMORY, ${WHAT}. The coordinator adds it.`);
-/** …and what it is told again, last thing in its starting text and with every message from the coordinator: it reports after each. */
-export const memoryReminder = (qd: string) => (qd ? `[from Quarterdeck] Before your final message: add to the project memory ${WHAT}. One command for each entry:  ${qd} note 'text'   Nothing to pass on? Then add nothing.`
-  : `[from Quarterdeck] Put into your final message, under the heading PROJECT MEMORY, ${WHAT}. The coordinator adds it.`);
+An entry is ${ENTRY_IS}. Nothing to add is the normal case. One entry for one thing, understandable without this conversation, no passwords or keys. Between two of your reports you can add ${THREAD_ADDS} at most; replacing and removing your own is not limited.`
+  : `You cannot write into the project memory from this machine; the coordinator does it for you, from your final message. An entry is ${ENTRY_IS}. Nothing to add is the normal case.`);
+/** …and what it is reminded of, once: the last thing in its starting text. Messages from the coordinator do not repeat it. */
+export const memoryReminder = (qd: string) => `[from Quarterdeck] Before your final report: is there something a later thread would get wrong or lose hours over without it, and that belongs into the project memory as described above? ${qd ? `Then add it:  ${qd} note 'text'` : "Then put it into your final message, under the heading PROJECT MEMORY."}   Nothing to add is the normal case.`;

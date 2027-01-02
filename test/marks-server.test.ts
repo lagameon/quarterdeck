@@ -47,16 +47,17 @@ const { appendFileSync, existsSync, mkdirSync, writeFileSync } = require("node:f
 if (a[0] === "attach") { process.stdin.setRawMode(true); let buf = ""; const rule = "\\u2500".repeat(60); process.stdout.write("\\x1b[H\\x1b[2J" + rule + "\\r\\n\\u276f \\r\\n" + rule + "\\r\\n");
   const say = (type, message) => appendFileSync(H + "/.claude/projects/p/" + a[1] + "-0000-4000-8000-000000000000.jsonl", JSON.stringify({ type, timestamp: now(), message }) + "\\n");
   process.stdin.on("data", (d) => { buf += d; if (buf.endsWith("\\r") && buf.length > 1) { buf = ""; say("user", { role: "user", content: "the request" }); say("assistant", { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Goal: ship the shop. ".repeat(30) }] }); } });
-} else if (a[0] === "--bg") { let n = 1; while (existsSync(H + "/.claude/jobs/dddd000" + n)) n++; const id = "dddd000" + n; mkdirSync(H + "/.claude/jobs/" + id, { recursive: true }); writeFileSync(H + "/.claude/jobs/" + id + "/state.json", JSON.stringify({ sessionId: "", name: a[a.indexOf("-n") + 1], state: "done", tempo: "idle", cwd: H + "/proj", createdAt: now(), updatedAt: now() })); console.log("started " + id); }
+} else if (a[0] === "--bg") { let n = 1; while (existsSync(H + "/.claude/jobs/dddd000" + n)) n++; const id = "dddd000" + n; mkdirSync(H + "/.claude/jobs/" + id, { recursive: true }); if (a[a.indexOf("-n") + 1] === "slow") Bun.sleepSync(12_000); writeFileSync(H + "/.claude/jobs/" + id + "/state.json", JSON.stringify({ sessionId: "", name: a[a.indexOf("-n") + 1], state: "done", tempo: "idle", cwd: H + "/proj", createdAt: now(), updatedAt: now() })); console.log("started " + id); }
 else console.log("[]");
 `); chmodSync(join(T, m.id, "claude"), 0o755);
     put(join(m.conf, "config.json"), JSON.stringify({ owner: "alex@example.com", port: m.port, bindTailscale: false, claude: join(T, m.id, "claude"), nodeId: m.id, nodeLabel: m.id, ...(m === hub ? { nodes: [{ id: "box", label: "Box", url: `http://127.0.0.1:${box.port}` }] } : {}) }));
     put(join(m.home, ".claude.json"), JSON.stringify({ projects: { [join(m.home, "proj")]: { hasTrustDialogAccepted: true } } }));
-    state(m, "bbbb0001"); put(talk(m, "cccc0001"), ""); said(m, "cccc0001", "NEEDS YOU: keep 72 hours?"); waiting(m, "cccc0001"); put(talk(m, "eeee0001"), ""); said(m, "eeee0001", "ready"); state(m, "eeee0001");
+    state(m, "bbbb0001"); put(talk(m, "cccc0001"), ""); said(m, "cccc0001", "NEEDS YOU: keep 72 hours?"); waiting(m, "cccc0001"); put(talk(m, "eeee0001"), ""); said(m, "eeee0001", "ready"); state(m, "eeee0001"); put(talk(m, "ffff0001"), ""); said(m, "ffff0001", "ready"); state(m, "ffff0001", { name: "slow" });
   }
   put(join(hub.conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: { id: "cccc0001", at: 1 }, notes: [], created: 1, threads: [] },
     // two threads whose sessions have the same id, one on each machine
-    { id: "eee111", name: "Garden", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") + "/garden" }, { node: "box", cwd: join(box.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: null, notes: [], created: 1, threads: [{ name: "far", agent: "claude", node: "box", at: 1, id: "eeee0001", state: "idle", refused: { time: 1, why: "x", head: "abc1234" } }, { name: "near", agent: "claude", node: "", at: 1, id: "eeee0001", state: "idle" }] }] }));
+    { id: "eee111", name: "Garden", instructions: "", roots: [{ node: "", cwd: join(hub.home, "proj") + "/garden" }, { node: "box", cwd: join(box.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: null, notes: [], created: 1, threads: [{ name: "far", agent: "claude", node: "box", at: 1, id: "eeee0001", state: "idle", refused: { time: 1, why: "x", head: "abc1234" } }, { name: "near", agent: "claude", node: "", at: 1, id: "eeee0001", state: "idle" },
+      ...["box", ""].map((node) => ({ name: node ? "full-far" : "full-near", key: "k", agent: "claude", node, at: 1, id: "ffff0001", state: "idle", noted: [1, 2, 3] }))] }] }));
   // on the other machine it is a thread, whose last merge was refused
   put(join(box.conf, "projects.json"), JSON.stringify({ projects: [{ id: "def456", name: "Shop", instructions: "", roots: [{ node: "", cwd: join(box.home, "proj") }], maxThreads: 4, mode: "auto", coordinator: null, notes: [], created: 1, threads: [{ name: "wires", agent: "claude", node: "", at: 1, id: "cccc0001", state: "idle", refused: { time: 1, why: "x", head: "abc1234" } }] }] }));
   await Promise.all([boot(hub), boot(box)]);
@@ -105,6 +106,14 @@ portTest("a project's threads follow a handover, wherever they run: the one that
   expect((await post(hub, "/api/pj", { project: "eee111", argv: ["send", "far", "go on"] })).text).toContain("sent to far"); expect(sends().slice(before)).toEqual([`/api/send job:${there}`]);
   expect((await get(hub, "/api/sessions")).marks.replaced["box:eeee0001"].by).toBe(there); expect(JSON.parse(readFileSync(join(hub.conf, "projects.json"), "utf8")).projects[1].threads[0].id).toBe(there); expect([(await far()).id, (await far()).refused, (await near()).id]).toEqual([there, null, next]);
 }, 60_000);
+portTest("a thread that is handed over carries on what it has added to the project memory, here and on the other machine: its handoff note is not the report that makes room", async () => {
+  const row = (name: string) => JSON.parse(readFileSync(join(hub.conf, "projects.json"), "utf8")).projects[1].threads.find((t: any) => t.name === name), names = ["full-near", "full-far"], listed = async (name: string) => (await get(hub, "/api/sessions")).projects.find((p: any) => p.id === "eee111").threads.find((t: any) => t.name === name);
+  expect(await until(() => names.every((n) => row(n).said))).toBe(true);      // what they said before is known: the note is news
+  expect(await Promise.all([post(hub, "/api/handoff", { id: "ffff0001" }), post(hub, "/n/box/api/handoff", { id: "ffff0001" })])).toEqual([{ ok: true }, { ok: true }]);
+  expect(await until(async () => (await Promise.all(names.map(listed))).every((t) => t.report), 30_000)).toBe(true); expect(names.map((n) => row(n).id)).toEqual(["ffff0001", "ffff0001"]);      // the note was written down as a report while the new session was still starting
+  expect(await until(() => names.every((n) => row(n).id !== "ffff0001"), 30_000)).toBe(true); expect(names.map((n) => row(n).noted)).toEqual([[1, 2, 3], [1, 2, 3]]);
+  expect((await post(hub, "/api/pj", { project: "eee111", as: "full-near.k", argv: ["note", "a fourth"] })).text).toStartWith("NOT saved: you have added 3 entries");
+}, 90_000);
 portTest("a machine that does not answer: the hub says which one and why, for the page to put in words", async () => {
   await stop(box); const r = await fetch(`http://127.0.0.1:${hub.port}/n/box/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), d: any = await r.json();
   expect(r.status).toBe(502); expect(d.unreachable.label).toBe("Box"); expect(d.unreachable.raw).toMatch(/connect/i);
