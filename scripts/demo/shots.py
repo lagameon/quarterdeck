@@ -58,6 +58,7 @@ def wire(page, state):
 def page_for(browser, w, h, scale, state, **kw):
     ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, service_workers="block", **kw)
     ctx.add_init_script("try { if (!localStorage.getItem('home')) localStorage.setItem('home', 'new') } catch (e) {}")   # the pictures and checks are of the new page, which is opt-in
+    if F.SHIFT: ctx.add_init_script(f"{{ const D = Date; window.Date = class extends D {{ constructor(...a) {{ a.length ? super(...a) : super(D.now() + {F.SHIFT}) }} static now() {{ return D.now() + {F.SHIFT} }} }} }}")
     pg = ctx.new_page(); wire(pg, state); return ctx, pg
 
 def home_state(quiet=False):

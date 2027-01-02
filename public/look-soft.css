@@ -1,8 +1,8 @@
 /* The "Soft" look: the classic colours in rounder shapes with more air, and a state as the ground of the card (it wants
-   something of the user) or as a dot (all others) — switched on per device (localStorage
-   "look", <html data-look="soft">). Every selector starts from [data-look="soft"] (test/look.test.ts), so the classic look cannot be touched from
+   something of the user) or as a dot (all others) — the default; a device that chose Classic (localStorage
+   "look") has no <html data-look="soft">. Every selector starts from [data-look="soft"] (test/look.test.ts), so the classic look cannot be touched from
    here. Its colours are those of style.css, but for the red ground of a problem and one hover fill.
-   To remove it: delete this file, its <link> and the line before it in index.html, its name in sw.js, and look() / lookLinks() / lineIcon() / the day in app.js. */
+   To remove it: delete this file, its <link>, the line after it and data-look in index.html, its name in sw.js, and look() / lookLinks() / lineIcon() / the day in app.js. */
 
 /* ── capsules: tags and buttons ── */
 [data-look="soft"] :is(.chip, .count, .gcount, .pjn) { border-radius: 999px; padding: 1px 8px; }

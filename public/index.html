@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-look="soft">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="/vendor/xterm.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/look-soft.css">
-<script>try { if (localStorage.getItem("look") === "soft") document.documentElement.dataset.look = "soft"; } catch {}</script>
+<script>try { if (localStorage.getItem("look") === "classic") delete document.documentElement.dataset.look; } catch {}</script>
 </head>
 <body>
 <header id="top">

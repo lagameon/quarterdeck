@@ -5,7 +5,7 @@
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
-about 40 seconds. QD_DEMO_PORT changes the first port.
+about 40 seconds. QD_DEMO_PORT changes the first port; QD_DEMO_NOW=2027-01-02T09:30 sets the clock (tried with look and dash).
 """
 import copy, datetime, json, os, subprocess, sys, time
 from urllib.parse import parse_qs, urlparse
@@ -46,11 +46,12 @@ def types(pg, target, submits=None, rest=()):
         elif k == "\r": m = submits
         pg.st["prompts"][target] = m
     pg.after = after
+CLASSIC = "try { if (!localStorage.getItem('look')) localStorage.setItem('look', 'classic') } catch (e) {}"   # Soft is the default: a page to be checked in the classic look asks for it
 server_marks = lambda: {"pinned": {}, "handled": {}, "later": {}}
 def open_page(b, w, h, marks=None, lang="en"):
-    """A page with a small stand-in for the server: marks are kept (share `marks` between two pages = two devices)."""
+    """A page with a small stand-in for the server: marks are kept (share `marks` between two pages = two devices). In the classic look, unless the part chooses another."""
     st = S.home_state(); d = st["api"]["/api/sessions"] = copy.deepcopy(F.HOME); d["marks"] = m = marks or server_marks(); st["api"]["/api/land"] = {"diff": "--- a/x\n+++ b/x\n+hello"}; st["api"]["/api/ui"] = {"lang": lang}
-    ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); pg.st, pg.errs, pg.posts, pg.asked = st, [], [], []
+    ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script(CLASSIC); pg.st, pg.errs, pg.posts, pg.asked = st, [], [], []
     def on_marks(route):
         pg.posts.append(("/api/marks", route.request.post_data_json))
         for it in route.request.post_data_json["items"]:
@@ -294,7 +295,7 @@ def dash(b):
     """The default home page (not the one list): project cards and the folded statistics beside the sidebar, the old page without it."""
     def old(w, h, lang="en", ready=True):
         st = S.home_state(); st["api"].update({"/api/sessions": copy.deepcopy(F.DASH), "/api/stats": F.DASH_STATS if ready else {"ready": False}, "/api/ui": {"lang": lang}})
-        ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script("localStorage.setItem('home', 'old')"); pg.st, pg.errs = st, []; pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.goto(S.BASE); return pg
+        ctx, pg = S.page_for(b, w, h, 1, st, has_touch=True); ctx.add_init_script("localStorage.setItem('home', 'old')"); ctx.add_init_script(CLASSIC); pg.st, pg.errs = st, []; pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.goto(S.BASE); return pg
     W, T, N, Z, U = old(1440, 900), old(1180, 820), old(390, 844), old(1440, 900, "zh"), old(1180, 820, ready=False); pause(U, 1800)
     card = lambda pg, i: pg.locator("#dash .pjcard").nth(i); groups = lambda pg, i: pg.evaluate("i => [...document.querySelectorAll('#dash .pjcard')[i].querySelectorAll('.pjcard-th')].map(e => [e.querySelector('span').textContent, e.classList[1]])", i)
     print("project cards beside the sidebar")
@@ -378,8 +379,9 @@ def threads(b):
 LOOK_FILE = Path(__file__).parent / "classic-look.json"
 LOOK_PROPS = "color backgroundColor backgroundImage backdropFilter borderTopWidth borderTopColor borderTopStyle borderLeftWidth borderLeftColor borderLeftStyle borderTopLeftRadius borderBottomRightRadius boxShadow opacity paddingTop paddingLeft marginTop marginBottom fontSize fontWeight letterSpacing textTransform lineHeight display position animationName transitionProperty content".split()
 # What the classic look is held to, view by view: each entry the first element of that kind (visible or not), "::before" = what is drawn in front of it.
+# A day of the activity map is a weekday: weekends are fainter, and the first row is one on some dates.
 LOOK_KEYS = {
-    "home": "html;body;#top;.brand;#findBtn;#newBtn;#side;#sideFilter;.sg;.sg .sgc;.si;.si::before;.si::after;.si.blocked;.si.working;.si .n;.si .n::before;.si .n b;.si .n i;.si .d;.si .hn;.si .hn.ag.codex;.si .hn.ag.claude;.sgrp;.sgrp > summary;.sgrp > summary::before;.sgrp .si;.sgrp.spj;.sgrp > summary .hn;#dash;.pjcard;.pjcard-top::before;.pjcard.blocked;.pjcard-name;.pjcard-said;.pjcard-said.need;.pjcard-top .chip.blocked;.pjcard-th;.pjcard-th i;.pjcard-foot;.actm;.actm h3;.actm-day;.actm .s0;.actm .s1;.actm .s3;.actm .s5;.actm-big;.actm-meter span;.actm-meter i;.actm-meter i.high;.actm-bar i;.actm .chip.host;#ovToggle;.hint;.hint.warn;.machines;.mrow;.mrow b;.langrow;.langrow a;#shellBtn",
+    "home": "html;body;#top;.brand;#findBtn;#newBtn;#side;#sideFilter;.sg;.sg .sgc;.si;.si::before;.si::after;.si.blocked;.si.working;.si .n;.si .n::before;.si .n b;.si .n i;.si .d;.si .hn;.si .hn.ag.codex;.si .hn.ag.claude;.sgrp;.sgrp > summary;.sgrp > summary::before;.sgrp .si;.sgrp.spj;.sgrp > summary .hn;#dash;.pjcard;.pjcard-top::before;.pjcard.blocked;.pjcard-name;.pjcard-said;.pjcard-said.need;.pjcard-top .chip.blocked;.pjcard-th;.pjcard-th i;.pjcard-foot;.actm;.actm h3;.actm-row:not(.we) .actm-day;.actm .s0;.actm .s1;.actm .s3;.actm .s5;.actm-big;.actm-meter span;.actm-meter i;.actm-meter i.high;.actm-bar i;.actm .chip.host;#ovToggle;.hint;.hint.warn;.machines;.mrow;.mrow b;.langrow;.langrow a;#shellBtn",
     "phone": "#top;#dash;#dash h2;#dash h2 .count;.pjc;.pjc1::before;.pjc2;.card;.card.blocked;.card.working;.card .l1;.card .l1::before;.card .name;.card .age;.card .l2;.card .needs;.card .x;.chip.agent.claude;.chip.agent.codex;.chip.host;.ov-line;.grp > summary;.grp .gcount;.langrow",
     "project": ".projhead h1;.pback;#projNew;.coord;.coord .chead .chip;.coord .btnlink.primary;.coord button.mini;.clast2;.tgh;.trow;.trow .tname;.trow .tstate;.trow .chip.agent;#dash .card;#dash .cols;.pstop button",
     "conversation": "#session;#meta;#meta .chip;#meta button;.tab;.tab.on;#threadBar;#threadBar .tb;#threadBar .tb.on;#threadBar .tb i;#chat;.ev.user;.ev.assistant;.ev.report;#composer;#input;#send;#attach;#keys;#keys button;#term;#peer;#peerHead",
@@ -404,13 +406,14 @@ def troubled(d):
     for i, (name, th) in enumerate((("Reports", F._th("weekly", "", "working", "adding up", 3)), ("Icons", F._th("icon-set", "", "idle", "24 icons", 30, land=F._wt("icon-set", "icons", 1, "1 file changed", "abc1234", []))))): x = copy.deepcopy(q); x.update({"id": f"ffff1{i}", "name": name, "undelivered": 0, "threads": [th]}); x["roots"][0]["cwd"] += str(i); x["coordinator"]["id"] = f"c0de001{i}"; p.append(x)
     return d
 def look(b):
-    """The two looks. Classic (the default) is held to recorded values (--record writes them anew: only after a wanted change of the classic look)."""
-    def at(w, h, hash_="", look_=None, home="old", touch=True):
+    """The two looks. Soft is the default; classic is held to recorded values (--record writes them anew: only after a wanted change of the classic look)."""
+    def at(w, h, hash_="", look_="classic", home="old", touch=True):      # look_=None: a device that has never chosen
         st = S.home_state(); st["api"].update({"/api/sessions": copy.deepcopy(F.DASH), "/api/stats": F.DASH_STATS})
         if hash_.startswith("#/job"): st.pop("chats")
         ctx, pg = S.page_for(b, w, h, 1, st, has_touch=touch); ctx.add_init_script(f"localStorage.setItem('home', '{home}')" + (f"; if (!localStorage.getItem('look')) localStorage.setItem('look', '{look_}')" if look_ else "")); pg.st, pg.errs = st, []; pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.goto(S.BASE + "/" + hash_); return pg
     PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
-    views = lambda lk=None: {"home": at(1440, 900, look_=lk), "phone": at(390, 844, look_=lk), "project": at(1440, 900, PROJ, lk), "conversation": at(1440, 900, "#/job/c0de0001", lk), "session": at(1440, 900, "#/job/a41c07e2", lk), "dialog": at(1440, 900, look_=lk), "list": at(1180, 820, look_=lk, home="new")}
+    views = lambda lk="classic": {"home": at(1440, 900, look_=lk), "phone": at(390, 844, look_=lk), "project": at(1440, 900, PROJ, lk), "conversation": at(1440, 900, "#/job/c0de0001", lk), "session": at(1440, 900, "#/job/a41c07e2", lk), "dialog": at(1440, 900, look_=lk), "list": at(1180, 820, look_=lk, home="new")}
+    empty = [f"{d:%a %H}" for d in (datetime.datetime(2027, 1, 4) + datetime.timedelta(hours=h) for h in range(168)) if not sum(v or 0 for v in F._hours(d)[-1])]; ok(f"the made-up today has something at every hour of the week {empty}", not empty)
     print("the classic look"); V = views(); pause(V["list"], 2500); V["dialog"].click("#newBtn"); pause(V["dialog"], 500)
     got = {v: pg.evaluate(LOOK_READ, [LOOK_KEYS[v].split(";"), LOOK_PROPS]) for v, pg in V.items()}
     if "--record" in sys.argv: LOOK_FILE.write_text(json.dumps(got, indent=1, ensure_ascii=False) + "\n"); print("recorded; not there:", [(v, k) for v in got for k, x in got[v].items() if x is None]); return list(V.values())
@@ -420,6 +423,12 @@ def look(b):
         ok(f"{v}: {len(was[v])} elements as recorded {diff[:4] or ''}", was[v].keys() == got[v].keys() and was[v] == got[v])
     off = V["home"].evaluate(LOOK_ALL); V["home"].evaluate("[...document.styleSheets].find(x => (x.href || '').includes('look-soft')).disabled = true"); same = V["home"].evaluate(LOOK_ALL)
     ok(f"no element of the classic page is touched by the second stylesheet ({len(off)} elements)", len(off) > 1000 and off == same); ok("…and the page says nothing about a look", all(pg.evaluate("!document.documentElement.hasAttribute('data-look')") for pg in V.values()))
+    print("a device that has never chosen"); SEEN = """window.looks = []; new MutationObserver((rs) => { const l = document.documentElement?.dataset.look ?? 'classic'; if (document.body && looks.at(-1) !== l) looks.push(l) }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-look'] })"""      # every look the page has had since there was a body to paint
+    def fresh(stored=None, ln="en"): x = at(1440, 900, look_=stored); x.context.add_init_script(SEEN); x.st["api"]["/api/ui"] = {"lang": ln}; x.evaluate(f"localStorage.setItem('lang', '{ln}')"); x.reload(); pause(x, 1500); return x
+    FR, FZ, FC = fresh(), fresh(ln="zh"), fresh("classic"); looks = lambda pg: pg.evaluate("window.looks"); chosen = lambda pg: (pg.evaluate("[...document.querySelectorAll('.langrow b')].map(e => e.textContent)")[-1], pg.evaluate("[...document.querySelectorAll('[data-setlook]')].map(e => e.dataset.setlook)"))
+    ok(f"Soft, from before the first paint on {looks(FR)}", looks(FR) == ["soft"] and FR.evaluate("localStorage.getItem('look')") is None and FR.evaluate("getComputedStyle(document.querySelector('#sideList .si')).borderLeftWidth") != FC.evaluate("getComputedStyle(document.querySelector('#sideList .si')).borderLeftWidth")); ok(f"Classic chosen: never Soft, not for a moment {looks(FC)}", looks(FC) == ["classic"])
+    ok(f"the switch says so, in both languages {chosen(FR), chosen(FZ), chosen(FC)}", chosen(FR) == ("Soft", ["classic"]) and chosen(FZ) == ("柔和", ["classic"]) and chosen(FC) == ("Classic", ["soft"]))
+    FR.evaluate("document.querySelector('[data-setlook=classic]').click()"); FR.wait_for_load_state(); pause(FR, 1200); first = looks(FR); FR.reload(); pause(FR, 1200); ok("Classic from the switch: at once, and remembered", first == looks(FR) == ["classic"] and chosen(FR) == ("Classic", ["soft"]))
     print("switching"); W = V["home"]; W.evaluate("document.querySelector('[data-setlook=soft]').click()"); W.wait_for_load_state(); pause(W, 1500); at_ = "document.documentElement.dataset.look"; cs = lambda pg, s, k, p=None: pg.evaluate("([s, k, p]) => getComputedStyle(document.querySelector(s), p)[k]", [s, k, p])
     ok("Soft: at once, and after a reload", W.evaluate(at_) == "soft" and (W.reload(), pause(W, 1200), W.evaluate(at_))[2] == "soft"); ok("the row names both, the chosen one is not a link", "Look: Classic · Soft" in W.inner_text("#dashBody") and W.locator("[data-setlook]").count() == 1)
     links = "(said) => [...document.querySelectorAll('#body a, #body button')].map(e => { const c = e.cloneNode(true); c.querySelectorAll('.look-mark, .look-word, .look-dot, .look-chip').forEach(x => x.remove()); const f = said.includes(e.getAttribute('href')); return [e.getAttribute('href'), e.id, f && e.matches('.si') ? e.querySelector('b').textContent : c.textContent.replace(/\\s+/g, '').toLowerCase()] }).filter(x => !/look|classic|soft/.test(x[2]))"
@@ -491,7 +500,7 @@ def look(b):
     row_(C0, 9).locator(".actm-cells").tap(); pause(C0, 100); ok("in the classic look a tap changes nothing", C0.locator(".actm-row.sel, [data-day], .actm-back").count() == 0 and "Top today" in sec(C0, 2))
     Zp = at(1440, 900, look_="soft"); Zp.st["api"]["/api/ui"] = {"lang": "zh"}; Zp.evaluate("localStorage.setItem('lang', 'zh')"); Zp.reload(); pause(Zp, 1200); row_(Zp, 9).locator(".actm-cells").tap(); pause(Zp, 100); ok("Chinese", "外观: 经典 · 柔和" in Zp.inner_text("#dashBody") and "回到今天" in sec(Zp, 0) and "当天最多" in sec(Zp, 2))
     W.evaluate("document.querySelector('[data-setlook=classic]').click()"); W.wait_for_load_state(); pause(W, 1500); ok("back to classic: as recorded again", W.evaluate(LOOK_READ, [LOOK_KEYS["home"].split(";"), LOOK_PROPS]) == was["home"])
-    return [*V.values(), *A.values(), T, Zp, C0, M1, M2, SW, SN, SZ, TS, TC, PS, PN, PC, BL]
+    return [*V.values(), *A.values(), FR, FZ, FC, T, Zp, C0, M1, M2, SW, SN, SZ, TS, TC, PS, PN, PC, BL]
 
 def traces(b):
     """What stays visible: a session that was continued in a new one, a refused merge, a machine that does not answer. Both looks, both languages, both home pages."""

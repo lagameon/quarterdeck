@@ -1,8 +1,10 @@
 import json
 """Fictional data for the README screenshots. Nothing here comes from a real machine or session."""
-import time, datetime
+import time, datetime, os
 
-NOW = int(time.time() * 1000)
+# QD_DEMO_NOW=2027-01-02T09:30 (local time) moves the clock of the made-up data and of the page (page_for in shots.py) to that moment
+SHIFT = int((datetime.datetime.fromisoformat(os.environ["QD_DEMO_NOW"]).timestamp() - time.time()) * 1000) if os.environ.get("QD_DEMO_NOW") else 0
+NOW = int(time.time() * 1000) + SHIFT; CLOCK = datetime.datetime.fromtimestamp(NOW / 1000)
 def iso(mins_ago): return datetime.datetime.utcfromtimestamp((NOW - mins_ago * 60_000) / 1000).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 H = "/Users/alex"
 
@@ -64,7 +66,7 @@ FLEET = {"self": {"id": "desk", "label": "Desk"}, "nodes": [
 def _days():
     out = []; vals = [310, 120, 540, 60, 480, 910, 150, 270, 90, 330, 420, 760, 280, 390]
     for i, v in enumerate(vals):
-        d = datetime.date.today() - datetime.timedelta(days=13 - i)
+        d = CLOCK.date() - datetime.timedelta(days=13 - i)
         out.append({"date": d.isoformat(), "out": v * 1000, "inp": v * 40_000, "cr": v * 180_000, "turns": v // 2, "prompts": v // 14, "tools": v, "sessions": 3 + (v % 9), "models": {"opus": v * 800, "haiku": v * 200}})
     return out
 STATS = {"ready": True, "updatedAt": NOW - 120_000, "days": _days(), "quota": None,
@@ -218,15 +220,15 @@ DASH = copy.deepcopy(HOME)
 DASH["projects"][3]["coordinator"]["last"] = (__import__("pathlib").Path(__file__).resolve().parents[2] / "test/fixtures/coordinator-table.md").read_text()
 DASH["projects"][2]["threads"] = [_th(f"page-{n}", f"ee{n:06d}", "idle", "", 200) for n in range(1, 13)] + [_th("starting-one", "ee000090", "starting", "", 0), _th("gone-one", "ee000091", "gone", "", 90)] + DASH["projects"][2]["threads"] + [_th("asks-last", "ee000099", "asking", "Which size first?", 2)]
 DASH["projects"][2]["threads"][0]["title"] = "Product list & filters"
-def _hours():
+def _hours(now=CLOCK):
     """14 days by the hour: working days with a dip at lunch, a weekend with an hour or two, one long run through a night, today so far."""
-    day = [0, 0, 0, 0, 0, 0, 0, 3, 14, 31, 42, 36, 9, 24, 45, 52, 38, 21, 8, 2, 11, 17, 6, 0]; hour, out = datetime.datetime.now().hour, []
+    day = [0, 0, 0, 0, 0, 0, 0, 3, 14, 31, 42, 36, 9, 24, 45, 52, 38, 21, 8, 2, 11, 17, 6, 0]; hour, out = now.hour, []
     for i in range(14):
-        d = datetime.date.today() - datetime.timedelta(days=13 - i); f = 0.6 + ((i * 37) % 11) / 10; rough = lambda h: ((i * 31 + h * 17) % 13) / 8
+        d = now.date() - datetime.timedelta(days=13 - i); f = 0.6 + ((i * 37) % 11) / 10; rough = lambda h: ((i * 31 + h * 17) % 13) / 8
         hs = [int(v * f * rough(h) * 1000) for h, v in enumerate(day)] if d.weekday() < 5 else [int(9000 * rough(h)) if h in (10, 11, 20) else 0 for h in range(24)]
         if i == 9: hs[21:] = [88_000, 131_000, 140_000]
         if i == 10: hs[:6] = [152_000, 149_000, 160_000, 138_000, 91_000, 22_000]
-        if i == 13 and hour < 9: hs[0] = 24_000                  # so that today has something at any hour the demo runs
+        if i == 13 and (hour < 9 or not any(hs[:hour + 1])): hs[0] = 24_000                  # so that today has something at any hour the demo runs
         out.append([None if i == 13 and h > hour else v for h, v in enumerate(hs)])
     return out
 DASH_STATS = copy.deepcopy(HOME_STATS)
