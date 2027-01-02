@@ -1,6 +1,6 @@
 // Coordinated projects: the parts that need no server (lib/projects.ts).
 import { expect, test } from "bun:test";
-import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reviewTask, stillWorkingText, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
+import { Limiter, adoptPrompt, coordinatorPrompt, needsUser, parseQd, reviewTask, stillWorkingText, showHow, threadBrief, threadName, threadOpen, threadState, type Project, type Thread } from "../lib/projects";
 
 const p: Project = { id: "ab12cd", name: "Word counter", instructions: "Python 3.11, no dependencies.", roots: [{ node: "", cwd: "/home/me/wc" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: ["tests use unittest"], created: 0 };
 const label = (n: string) => (n ? n.toUpperCase() : "Desk");
@@ -101,4 +101,10 @@ test("the note about a thread that is long at work names the thread and how to l
   expect(text).toContain("20 minutes old");
   expect(text).toContain('read loco');
   expect(stillWorkingText("a", 45, null, "")).not.toContain("old");
+});
+
+test("every starting text says once how a file is shown to the user, with the session's own command, and not where there is no command", () => {
+  const p = { id: "ab12cd", name: "Word count", instructions: "", roots: [{ node: "", cwd: "/x" }], maxThreads: 4, mode: "auto", coordinator: null, threads: [], notes: [], created: 1 } as unknown as Project, times = (s: string, x: string) => s.split(x).length - 1, here = () => "here";
+  const QD = '"/opt/bun" "/opt/qd" --port 7690 --box "/tmp/b" -p ab12cd --as tests.k1'; for (const s of [threadBrief(p, "tests", "Count.", QD), threadBrief(p, "tests", "Count.", QD).split("\nYour task:")[0]!, coordinatorPrompt(p, QD, here), adoptPrompt(p, QD, here)]) { expect(times(s, `  ${QD} show 'file'\n`)).toBe(1); for (const x of ["a picture, a PDF, a text or Markdown file", "name it in your message", "Never ask them to open a path on a machine", "one file each time", "(web page, Office file, archive, video): name the file with its path and say that it cannot be shown here"]) expect([x, times(s, x)]).toEqual([x, 1]); }      // the second is what a handed-over thread gets
+  expect(showHow("")).toBe(""); expect(threadBrief(p, "tests", "Count.")).not.toContain("show 'file'"); expect(showHow(QD).split("\n").length).toBeLessThan(7);
 });

@@ -462,6 +462,7 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 /* attachments */
 #attach { flex: none; align-self: flex-end; height: 40px; width: 40px; padding: 0; font-size: 18px; }
 #send { flex: none; white-space: nowrap; }
+#askFiles { flex: none; align-self: flex-end; height: 40px; width: 40px; padding: 0; font-size: 18px; } #askFiles:disabled { opacity: .4; } @media (max-width: 699px) { #composer:has(#input:not(:placeholder-shown)) #askFiles { display: none; } }      /* a phone needs the width while something is written */
 #attachRow { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 0; background: var(--panel); }
 #attachRow[hidden] { display: none; }
 .achip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel2); font-size: 12px; }
@@ -575,6 +576,13 @@ h2 .h2btn { margin-left: 10px; font-size: 12px; font-weight: 400; padding: 1px 8
 .ev.report.asking { border-left-color: var(--warn); } .ev.report.closed { border-left-color: var(--dim); opacity: .8; }
 .ev.shelf { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 52px; padding: 6px 10px; border: 1px solid var(--line); border-left: 3px solid var(--accent2); border-radius: 8px; background: var(--panel); font-size: 13.5px; }
 .ev.shelf b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; } .ev.shelf span { color: var(--dim); flex: 1 1 auto; } .ev.shelf .btn { min-height: 38px; flex: none; } .ev.shelf .quiet { background: none; border-color: transparent; color: var(--dim); } .ev.shelf.over { border-left-color: var(--dim); } .ev.shelf.over b { font-weight: 400; color: var(--dim); } @media (pointer: coarse) { .ev.shelf .btn { min-height: 44px; } }
+/* what it shows, in one line above the message box; opened it gives way to a question, never the other way round */
+#shelfStrip { flex: 0 1 auto; min-height: 33px; display: flex; flex-direction: column; overflow: hidden; border-top: 1px solid var(--line); background: var(--panel); } #shelfStrip[hidden] { display: none; }
+#shelfStrip .sh-head { flex: none; display: block; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; background: none; text-align: left; font-size: 12.5px; color: var(--dim); } #shelfStrip .sh-head:hover { color: var(--text); } @media (pointer: coarse) { #shelfStrip { min-height: 41px; } #shelfStrip .sh-head { min-height: 40px; } }
+#shelfStrip .sh-list { flex: 0 1 auto; min-height: 0; max-height: 34vh; overflow-y: auto; padding: 0 8px 4px; } #shelfStrip .ev.shelf { margin: 0 0 6px; max-width: none; background: var(--bg); }
+@media (max-width: 699px) { #shelfStrip .ev.shelf { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 4px; } #shelfStrip .ev.shelf b { grid-area: 1 / 1; align-self: end; } #shelfStrip .ev.shelf span { grid-area: 2 / 1; align-self: start; font-size: 12.5px; } #shelfStrip .ev.shelf .btn { grid-row: 1 / 3; } }
+.fm { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; line-height: 1; font-weight: 500; color: var(--accent2); font-variant-numeric: tabular-nums; } .fm svg { flex: none; } .lr em .fm { margin-right: 8px; } .pjc2 .fm { margin-right: 6px; vertical-align: -1px; }
+.ev.report .rfiles li a { color: var(--accent2); } .ev.report .rfiles li small { opacity: .75; margin-left: 4px; } @media (pointer: coarse) { .ev.report .rfiles li { padding: 7px 0; } .ev.report .rfiles summary { min-height: 40px; line-height: 40px; } }
 .ev.report .rh { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .ev.report .rarrow { color: var(--accent2); } .ev.report .rname { font-weight: 600; color: var(--text); text-decoration: none; } .ev.report a.rname:hover { color: var(--accent2); }
 .ev.report .rstate { color: var(--dim); } .ev.report .spacer { flex: 1; }
@@ -704,7 +712,7 @@ a.btnlink { display: inline-block; padding: 4px 12px; border-radius: 8px; font-s
 .ta-opt.sending, .ta-opt:disabled { opacity: .5; }
 #threadBar .tb.asking { border-color: var(--warn); }
 #threadBar .tb.sel.folded { border-style: dashed; }
-#session.pjmode :is(#threadAsks, #voiceBar) { width: var(--coordw, 100%); }
+#session.pjmode :is(#threadAsks, #voiceBar, #shelfStrip) { width: var(--coordw, 100%); }
 
 .pjmodehint { font-size: 12px; margin: -4px 0 8px; }
 
@@ -801,7 +809,7 @@ details.tgrp.done > summary { cursor: pointer; list-style: none; } details.tgrp.
 #viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); border: 0; border-radius: 0; background: var(--bg); overflow: hidden; }
 #viewer[open] { display: flex; flex-direction: column; } #viewer textarea { position: absolute; opacity: 0; }
 #vwBar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 1; } #vwBar :is(button, a) { padding: 4px 12px; font-size: 14px; min-height: 44px; min-width: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; } #vwBar a { color: var(--text); background: var(--panel2); border: 1px solid var(--line); }
-#vwName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } #vwCount { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; } #vwActs { display: flex; gap: 8px; }
+#vwName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } #vwCount { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; } #vwActs { display: flex; gap: 8px; } #vwAs { flex: 0 1 auto; min-width: 0; color: var(--dim); font-size: 12.5px; line-height: 1.3; max-width: 34em; }
 #vwStage { flex: 1; min-height: 0; position: relative; overflow: auto; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); } #vwBody { min-height: 100%; }
 #vwStage[data-as="picture"] { overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: zoom-in; padding: 0; } #vwStage.zoomed { cursor: grab; }
 #vwStage[data-as="picture"] #vwBody { min-height: 0; position: absolute; inset: 0 0 env(safe-area-inset-bottom); display: flex; align-items: center; justify-content: center; } #vwBody img { max-width: 100%; flex: none; max-height: 100%; background: #fff; -webkit-user-drag: none; will-change: transform; }
@@ -809,4 +817,5 @@ details.tgrp.done > summary { cursor: pointer; list-style: none; } details.tgrp.
 .vwSay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 20px 64px; text-align: center; overflow-wrap: anywhere; } .vwSay span, .vwSay p { margin: 0; color: var(--dim); } .vwSay button { min-height: 44px; margin-top: 8px; }
 #vwPrev, #vwNext { position: absolute; top: calc(50% - 24px); width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 24px; line-height: 1; background: rgba(23,26,33,.78); } #vwPrev { left: 8px; } #vwNext { right: 8px; } #viewer :is(#vwPrev, #vwNext):disabled { opacity: .3; }
 img.pic { cursor: zoom-in; max-width: 100%; height: auto; }
+@media (max-width: 1023px) { #vwBar:has(#vwAs:not([hidden])) { flex-wrap: wrap; } #vwAs { order: 10; flex: 1 0 100%; max-width: none; } }
 @media (max-width: 699px) { #vwBar { flex-wrap: wrap; padding: 6px 8px; } #vwActs { order: 9; flex: 1 0 100%; } #vwActs > * { flex: 1 !important; } }

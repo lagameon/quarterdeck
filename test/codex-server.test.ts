@@ -44,7 +44,7 @@ capture-pane) cat "${T}/screen-$4" 2>/dev/null;; esac\n`);
   writeFileSync(join(conf, "projects.json"), JSON.stringify({ projects: [{ id: "abc123", name: "demo", instructions: "", roots: [{ node: "", cwd: P }], maxThreads: 4, mode: "auto", coordinator: null, threads: [{ name: "y", agent: "claude", node: "", at: 1, id: "bbbb0002", state: "idle", done: 1 }], notes: [], created: 1 }] }));
   job("bbbb0002", "demo · y", "done");
   const out = Bun.file(log);
-  server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { PATH: process.env.PATH || "", HOME: H, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_BOX: join(T, "box") }, stdout: out, stderr: out });
+  server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], { env: { PATH: process.env.PATH || "", HOME: H, QUARTERDECK_PORT: String(port), QUARTERDECK_BIND_TS: "0", QUARTERDECK_CONFIG_DIR: conf, QUARTERDECK_DATA_DIR: conf, QUARTERDECK_TEST_DIR: T, QUARTERDECK_BOX: join(T, "box") }, stdout: out, stderr: out });
   if (!(await until(() => fetch(`http://127.0.0.1:${port}/api/hello`).then((r) => r.ok, () => false)))) throw new Error("the test server did not start:\n" + readFileSync(log, "utf8"));
 }, 20_000);
 afterAll(async () => { server?.kill(); await server?.exited; rmSync(T, { recursive: true, force: true }); });

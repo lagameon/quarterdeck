@@ -30,6 +30,8 @@ export function withEnding(name, type) {
 /** How far a picture may be moved: never past its own edge. */
 export const within = (at, size, room) => { const far = Math.max(0, (size - room) / 2); return Math.max(-far, Math.min(far, at)); };
 
+/** Why a file that a report names is not shown (lib/reportfile.ts). */
+export const REFUSED = { gone: "This file is not there, or not there any more.", notfile: "This is not a file any more, or only a link to one.", empty: "This file is empty.", large: "This file is too large to be shown here: more than 10 MB.", kind: "This cannot be shown here: what is in the file now is not plain text, or not what its name says." };
 const TEXT_MAX = 1_000_000;      // characters of a text that are drawn
 export function makeViewer({ t, openDlg, unreachable = (x) => x.label }) {
   const $ = (s) => document.querySelector(s), dlg = $("#viewer"), stage = $("#vwStage"), body = $("#vwBody");
@@ -68,6 +70,7 @@ export function makeViewer({ t, openDlg, unreachable = (x) => x.label }) {
   async function show() {
     const it = v.items[v.at], stop = (v.stop = new AbortController()), n = v.items.length, data = /^data:/.test(it.url), gone = () => !v || v.stop !== stop;
     v.name = it.label || (it.name || nameOf(it.url)).split("/").pop() || t("Picture"); v.size = NaN; v.type = ""; s = 1; x = y = 0;
+    $("#vwAs").textContent = it.note || ""; $("#vwAs").hidden = !it.note;
     const save = $("#vwSave"), head = () => { $("#vwName").textContent = v.name; $("#vwName").title = it.name || v.name; save.download = withEnding(v.name, v.type); }; head();
     $("#vwCount").textContent = n > 1 ? `${v.at + 1} / ${n}` : ""; $("#vwPrev").hidden = $("#vwNext").hidden = n < 2; $("#vwPrev").disabled = !v.at; $("#vwNext").disabled = v.at === n - 1;
     $("#vwPrev").ariaLabel = $("#vwPrev").title = t("Previous picture"); $("#vwNext").ariaLabel = $("#vwNext").title = t("Next picture"); $("#vwX").ariaLabel = $("#vwX").title = t("Close (Esc)");
@@ -77,7 +80,7 @@ export function makeViewer({ t, openDlg, unreachable = (x) => x.label }) {
     let r, blob, as = "";
     try {
       r = await fetch(it.url, { signal: stop.signal }); if (gone()) return;
-      if (!r.ok) { const why = await r.json().catch(() => ({})); if (gone()) return; save.hidden = share.hidden = true; if (r.status === 410) return say(why.gone === "expired" ? t("This file has expired.") : t("This file was taken back.")); return say(why.unreachable ? unreachable(why.unreachable) : r.status === 404 ? t("This file is not there, or not there any more.") : t("It could not be loaded: {why}", { why: why.error || `HTTP ${r.status}` }), true); }
+      if (!r.ok) { const why = await r.json().catch(() => ({})); if (gone()) return; save.hidden = share.hidden = true; if (Object.hasOwn(REFUSED, why.refused)) { away.hidden = copy.hidden = true; return say(t(REFUSED[why.refused])); } if (r.status === 410) return say(why.gone === "expired" ? t("This file has expired.") : t("This file was taken back.")); return say(why.unreachable ? unreachable(why.unreachable) : r.status === 404 ? t("This file is not there, or not there any more.") : t("It could not be loaded: {why}", { why: why.error || `HTTP ${r.status}` }), true); }
       if (!it.name && !it.label) { v.name = nameOf(it.url, r.headers.get("content-disposition") || "") || v.name; }
       const type = r.headers.get("content-type") || "", len = r.headers.get("content-length"); as = showAs(type); v.type = type; head(); v.size = len && !r.headers.get("content-encoding") ? Number(len) : NaN;
       // An address this server does not know is answered with the app's own page.
@@ -151,14 +154,14 @@ export function makeViewer({ t, openDlg, unreachable = (x) => x.label }) {
 
   // ── what goes through it ──
   /** Takes a link if it leads to a file of this server. */
-  const openLink = (href, name) => { if (v || linkKind(href, location.href) !== "file") return false; open([{ url: href, name }]); return true; };
+  const openLink = (href, name, note = "") => { if (v || linkKind(href, location.href) !== "file") return false; open([{ url: href, name, note }]); return true; };
   function openPicture(img) {
     const all = [...(img.closest(".ev, .mc, .dtext, .dsaid, .rbody") || img.parentElement).querySelectorAll("img.pic")];
     open(all.map((i) => ({ url: i.src, label: i.alt })), Math.max(0, all.indexOf(img)));
   }
   document.addEventListener("click", (e) => {
     if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !e.target.closest || dlg.contains(e.target)) return; const a = e.target.closest("a[href]"), img = e.target.closest("img.pic");
-    const set = a?.closest("[data-pics]")?.pics, took = set ? (open(set, Math.max(0, set.findIndex((p) => p.url === a.getAttribute("href")))), true) : a ? openLink(a.href, a.getAttribute("download") || "") : img ? (openPicture(img), true) : false;
+    const set = a?.closest("[data-pics]")?.pics, took = set ? (open(set, Math.max(0, set.findIndex((p) => p.url === a.getAttribute("href")))), true) : a ? openLink(a.href, a.getAttribute("download") || a.dataset.name || "", a.dataset.note) : img ? (openPicture(img), true) : false;
     if (took) { e.preventDefault(); e.stopPropagation(); }
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches?.("img.pic")) { e.preventDefault(); e.stopPropagation(); openPicture(e.target); } }, true);

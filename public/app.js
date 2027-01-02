@@ -9,7 +9,7 @@ import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHou
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
 import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, seenStamp, stampOf, stillHandled, listState, dealtWith, wordsSeen, waitsInWords, markKeyOf, successorOf, threadTone } from "/home.js";
 import { makeViewer, sizeText } from "/viewer.js";
-import { isShelfLink, makeShelf } from "/shelf.js";
+import { isShelfLink, makeShelf, shownBy } from "/shelf.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -189,7 +189,7 @@ let data = { jobs: [], transcripts: [], tmux: [], cwds: [], ptys: [] };
 let fleet = { self: null, nodes: [] };
 const multiHost = () => (fleet.nodes || []).length > 0;
 const nb = (node) => (node ? `/n/${encodeURIComponent(node)}` : ""); // URL prefix for a machine's API / WebSockets
-const shelf = makeShelf({ t, viewer, nb, unreachable, sizeText, toast });      // files a session shows for some hours: their cards
+const shelf = makeShelf({ t, viewer, nb, unreachable, sizeText, toast, changed: () => drawShelf() });      // files a session shows for some hours: their cards
 const nodeOf = (node) => (fleet.nodes || []).find((n) => n.id === node);
 const hostLabel = (node) => (node ? nodeOf(node)?.label || node : fleet.self?.label || "this machine");
 const hostChip = (node) => (multiHost() ? `<span class="chip host${node && !nodeOf(node)?.online ? " off" : ""}" title="${node && !nodeOf(node)?.online ? "offline" : "machine"}">${esc(hostLabel(node))}</span>` : "");
@@ -198,7 +198,7 @@ const findJob = (id, node) => data.jobs.find((x) => x.id === id && (x.node || ""
 function mergeFleet(loc, fl) {
   fleet = fl || { self: null, nodes: [] };
   const tag = (arr, node, offline) => (arr || []).map((x) => ({ ...x, node, offline }));
-  const out = { ...loc, jobs: tag(loc.jobs, "", false), transcripts: tag(loc.transcripts, "", false), tmux: tag(loc.tmux, "", false), codex: tag(loc.codex, "", false), projects: (loc.projects || []).map((p) => ({ ...p, home: "" })) };
+  const out = { ...loc, jobs: tag(loc.jobs, "", false), transcripts: tag(loc.transcripts, "", false), tmux: tag(loc.tmux, "", false), codex: tag(loc.codex, "", false), projects: (loc.projects || []).map((p) => ({ ...p, home: "" })), shelves: { "": loc.shelf, ...Object.fromEntries(fleet.nodes.filter((n) => n.online).map((n) => [n.id, n.data?.shelf])) } };
   for (const n of fleet.nodes) if (n.data) {
     out.jobs.push(...tag(n.data.jobs, n.id, !n.online)); out.transcripts.push(...tag(n.data.transcripts, n.id, !n.online)); out.tmux.push(...tag(n.data.tmux, n.id, !n.online)); out.codex.push(...tag(n.data.codex, n.id, !n.online));
     // a project lives on the machine its coordinator runs on; seen from here, "this machine" in its record means that one
@@ -228,7 +228,7 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 function loadSnapshot() {
   try {
     const s = JSON.parse(store.get("snap") || "null"); if (!s?.loc || Date.now() - s.at > 7 * 86400_000) return false;
-    data = mergeFleet(s.loc, s.fl); document.body.classList.add("stale"); $("#home").title = t("updating…"); return true;
+    data = mergeFleet(s.loc, s.fl); data.shelves = {}; document.body.classList.add("stale"); $("#home").title = t("updating…"); return true;
   } catch { return false; }
 }
 
@@ -405,9 +405,9 @@ function allItems() {
   const order = { blocked: 0, working: 1 };
   const jobs = [...listedJobs()].sort((a, b) => (order[jobState(a)] ?? 2) - (order[jobState(b)] ?? 2));
   const flat = [
-    ...jobs.map((j) => ({ sign: sessionSign(j), tag: replacedTag(j), agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, x: j, st: jobState(j), group: groupOf(j, jobState(j)), cls: stCls(jobState(j)), name: j.name, sub: isBlocked(j) || jobState(j) === "earlier" ? needsText(j.needs) || j.detail : j.detail, age: ageOf(j, jobState(j)), key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
-    ...(data.codex || []).map((c) => { const st = cxState(c); return { sign: sessionSign(c, true), agent: "codex", href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, x: c, st, group: groupOf(c, st), cls: st === "done" ? "" : stCls(st), name: c.title, sub: ((st === "blocked" || st === "earlier") && cxTmux(c)?.agent?.message) || short(c.cwd), age: cxStamp(c), key: `codex ${c.title} ${c.cwd} ${hostLabel(c.node)}` }; }),
-    ...data.transcripts.map((t) => ({ href: hrefOf("t", t.sessionId, t.node), node: t.node, group: "Interactive", cls: "", name: t.title, sub: t.lastPrompt, age: t.mtime, key: `${t.title} ${t.lastPrompt} ${t.cwd} ${hostLabel(t.node)}` })),
+    ...jobs.map((j) => ({ files: filesOf(j), sign: sessionSign(j), tag: replacedTag(j), agent: "claude", href: hrefOf("job", j.id, j.node), node: j.node, cwd: j.cwd, x: j, st: jobState(j), group: groupOf(j, jobState(j)), cls: stCls(jobState(j)), name: j.name, sub: isBlocked(j) || jobState(j) === "earlier" ? needsText(j.needs) || j.detail : j.detail, age: ageOf(j, jobState(j)), key: `${j.name} ${j.id} ${j.detail} ${j.cwd} ${hostLabel(j.node)}` })),
+    ...(data.codex || []).map((c) => { const st = cxState(c); return { files: filesOf(c), sign: sessionSign(c, true), agent: "codex", href: hrefOf("cx", c.id, c.node), node: c.node, cwd: c.cwd, x: c, st, group: groupOf(c, st), cls: st === "done" ? "" : stCls(st), name: c.title, sub: ((st === "blocked" || st === "earlier") && cxTmux(c)?.agent?.message) || short(c.cwd), age: cxStamp(c), key: `codex ${c.title} ${c.cwd} ${hostLabel(c.node)}` }; }),
+    ...data.transcripts.map((t) => ({ files: filesOf(t), href: hrefOf("t", t.sessionId, t.node), node: t.node, group: "Interactive", cls: "", name: t.title, sub: t.lastPrompt, age: t.mtime, key: `${t.title} ${t.lastPrompt} ${t.cwd} ${hostLabel(t.node)}` })),
     ...data.tmux.filter((s) => !cxLinked(s)).map((s) => ({ sign: soft() && tmuxNeeds(s) ? sessionTone("blocked") : null, href: hrefOf("tmux", s.name, s.node), node: s.node, x: s, group: tmuxNeeds(s) ? "Needs you" : "tmux", cls: tmuxNeeds(s) ? "blocked" : "", name: `${s.agent ? s.agent.name + " · " : "tmux: "}${s.name}`, sub: s.agent?.message || `${s.command} · ${short(s.path)}`, age: s.agent?.at || s.activity, key: `tmux ${s.name} ${s.path} ${s.agent?.name || ""}` })),
     { href: "#/shell", group: "tmux", cls: "", name: "shell (tmux quarterdeck)", sub: t("persistent shell"), age: "", key: "shell Quarterdeck" },
     ...(fleet.nodes || []).filter((n) => n.online).map((n) => ({ href: `#/shell/main/${n.id}`, node: n.id, group: "tmux", cls: "", name: t("shell on {m}", { m: n.label }), sub: t("persistent shell (tmux)"), age: "", key: `shell ${n.label}` })),
@@ -415,10 +415,16 @@ function allItems() {
   const rank = { Pinned: -1, "Needs you": 0, Earlier: 0.5, Running: 1, Handled: 9 };   // keeps every group together: pinned, then what needs you … handled last
   return flat.map((x, i) => [x, i]).sort((a, b) => (rank[a[0].group] ?? 2) - (rank[b[0].group] ?? 2) || a[1] - b[1]).map((x) => x[0]);
 }
+// The files a session shows that can be opened now: a small sheet with their number, wherever the session is listed. It changes no row's height.
+const filesOf = (x) => (x ? shownBy(data.shelves, x.node, x.kind === "codex" ? x.id : x.sessionId).length : 0);
+const threadFiles = (x) => (x.agent === "codex" ? shownBy(data.shelves, x.node, x.codexId).length : filesOf(sessionOf(x)));
+/** …of a whole project, on its card: its coordinator's and its open threads' (a mark at each thread could break the card's lines anew). */
+const projectFiles = (r, live) => (r.coordinator ? filesOf(findJob(r.coordinator.id, r.home)) : 0) + live.reduce((n, x) => n + threadFiles(x), 0);
+const filesMark = (n) => (n ? `<small class="fm" title="${t("Files to look at · {n}", { n })}"><svg viewBox="0 0 10 12" width="9" height="11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M1 1h5l3 3v7H1zM6 1v3h3"/></svg>${n}</small>` : "");
 // `asks`: a row of the sidebar's "Needs you". It has the ✓ of the cards; one with a dialog open has none, and says why.
 function itemHtml(it, extra = "", asks = false) {
   const mk = asks && it.x.kind !== "tmux" ? markBtn(it.x, it.st) : "", why = asks && !mk && !waitsInWords(speaker(it.x)) ? ` title="${t("It can only be answered: a question is, or may be, open on its screen")}"` : "";
-  return `<a class="si ${it.cls} ${extra}${mk ? " can" : ""}"${why}${toneAttr(it.sign)} href="${it.href}"><div class="n">${toneDot(it.sign)}<b>${esc(it.name)}</b>${it.tag || ""}${toneMark(it.sign)}${it.agent && multiAgent() ? `<span class="hn ag ${it.agent}">${it.agent === "codex" ? "Codex" : "Claude"}</span>` : ""}${multiHost() && it.node !== undefined ? `<span class="hn">${esc(hostLabel(it.node))}</span>` : ""}<i>${ago(it.age)}</i></div><div class="d">${toneWord(it.sign)}${esc(it.sign?.more || it.sub)}</div>${mk}</a>`;
+  return `<a class="si ${it.cls} ${extra}${mk ? " can" : ""}"${why}${toneAttr(it.sign)} href="${it.href}"><div class="n">${toneDot(it.sign)}<b>${esc(it.name)}</b>${it.tag || ""}${toneMark(it.sign)}${filesMark(it.files)}${it.agent && multiAgent() ? `<span class="hn ag ${it.agent}">${it.agent === "codex" ? "Codex" : "Claude"}</span>` : ""}${multiHost() && it.node !== undefined ? `<span class="hn">${esc(hostLabel(it.node))}</span>` : ""}<i>${ago(it.age)}</i></div><div class="d">${toneWord(it.sign)}${esc(it.sign?.more || it.sub)}</div>${mk}</a>`;
 }
 function match(it, q) { return !q || q.toLowerCase().split(/\s+/).every((w) => it.key.toLowerCase().includes(w) || it.name.toLowerCase().includes(w)); }
 
@@ -721,7 +727,7 @@ function renderPjStrip(show) {
     const marks = `${r.paused ? `<span class="chip blocked">⏸</span>` : ""}${asks || ask ? `<span class="chip blocked">${t("needs you")}</span>` : ""}`;
     const sign = soft() ? projectTone(r, (x) => (sessionOf(x) ? jobState(sessionOf(x)) : "")) : null, trouble = sign?.tone === "problem" ? toneChip(sign) : "";
     if (big) return bigCard(r, { live, cls, href, said, marks: marks + trouble, need: !!need, sign });
-    return `<a class="pjc ${cls}"${toneAttr(sign)} href="${href}"><div class="pjc1">${toneDot(sign)}<b>${esc(r.name)}</b>${sign && !run && !merge ? toneMark(sign) : ""}${marks}${trouble}${run ? `<span class="chip working">${run} ▶</span>` : ""}${merge ? `<span class="chip tomerge">${merge} ↑</span>` : ""}<span class="pjn">${live.length}</span></div><div class="pjc2 ${need ? "need" : ""}">${said}</div></a>`;
+    return `<a class="pjc ${cls}"${toneAttr(sign)} href="${href}"><div class="pjc1">${toneDot(sign)}<b>${esc(r.name)}</b>${sign && !run && !merge ? toneMark(sign) : ""}${marks}${trouble}${run ? `<span class="chip working">${run} ▶</span>` : ""}${merge ? `<span class="chip tomerge">${merge} ↑</span>` : ""}<span class="pjn">${live.length}</span></div><div class="pjc2 ${need ? "need" : ""}">${filesMark(projectFiles(r, live))}${said}</div></a>`;
   }).join("");
   el.classList.toggle("pjcards", big);
   if (el._html !== html) { el._html = html; el.innerHTML = html; el._fit = 0; }
@@ -744,7 +750,7 @@ function bigCard(r, { live, cls, href, said, marks, need, sign }) {
   const dot = (x) => { const g = threadGroup(x), m = threadSign(r, x), state = m?.tone === "problem" ? m.word : g === "merge" ? "Ready to merge" : TSTATE[x.state] || x.state;
     return `<a class="pjcard-th ${g}"${toneAttr(m)} href="${threadHref(x)}" title="${esc([x.title ? x.name : "", t(state), refusedText(x), x.note].filter(Boolean).join(" · "))}"><i></i><span>${esc(x.title || x.name)}</span>${m ? `<span class="look-mark">${m.mark}</span>` : ""}${x.agent === "codex" ? agentTag(true) : ""}${(x.node || "") !== home ? hostChip(x.node) : ""}</a>`; };
   const foot = [r.use ? t("today {d}", { d: fmtTok(r.use.d || 0) }) : "", done ? t("{n} finished", { n: done }) : ""].filter(Boolean).join(" · ") || "&nbsp;";
-  return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"${toneAttr(sign)}><div class="pjcard-top">${toneDot(sign)}<a class="pjcard-name" href="${href}">${esc(r.name)}</a>${toneMark(sign)}${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}<a class="pjcard-more" href="${href}" hidden></a></div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
+  return `<div class="pjcard ${cls} ${rest ? "rest" : ""}"${toneAttr(sign)}><div class="pjcard-top">${toneDot(sign)}<a class="pjcard-name" href="${href}">${esc(r.name)}</a>${toneMark(sign)}${filesMark(projectFiles(r, live))}${marks}</div><div class="pjcard-said ${need ? "need" : ""}">${said}</div>${live.length ? `<div class="pjcard-ths">${live.map(dot).join("")}<a class="pjcard-more" href="${href}" hidden></a></div>` : ""}<div class="pjcard-foot">${foot}</div></div>`;
 }
 // What a thread has to merge and the buttons for it — on the project page and in the home page's list.
 const landText = (land) => `${t("to merge")}: ${esc(land.stat || t("{n} commits", { n: land.ahead }))}${land.uncommitted ? ` · ${t("{n} uncommitted changes stay behind", { n: land.uncommitted })}` : ""}`;
@@ -881,13 +887,13 @@ function renderSide() {
   const pjs = (data.projects || []).map(pjSeen);
   const pjHtml = () => pjs.map((r) => {
     const c = r.coordinator, asks = /(^|\n)\s*\**NEEDS YOU:/.test(c?.last || ""), live = r.threads.filter((x) => x.state !== "gone" && x.state !== "done"), run = live.filter((x) => x.state === "working").length, merge = live.filter((x) => x.land?.ahead > 0).length;
-    const rows = [c ? { sign: soft() ? coordinatorTone(r) : null, href: hrefOf("job", c.id, r.home), name: "◆ " + (findJob(c.id, r.home)?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
-      ...live.map((x) => ({ sign: threadSign(r, x), href: threadHref(x), name: x.title || x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: refusedText(x) || x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
+    const rows = [c ? { files: filesOf(findJob(c.id, r.home)), sign: soft() ? coordinatorTone(r) : null, href: hrefOf("job", c.id, r.home), name: "◆ " + (findJob(c.id, r.home)?.name || t("Coordinator")), cls: asks || c.state === "blocked" ? "blocked" : c.state === "working" ? "working" : "", sub: (c.last || "").replace(/[*`#]/g, "").slice(0, 90) } : null,
+      ...live.map((x) => ({ files: threadFiles(x), sign: threadSign(r, x), href: threadHref(x), name: x.title || x.name, cls: x.state === "working" ? "working" : x.state === "asking" ? "blocked" : "", sub: refusedText(x) || x.note || "", agent: x.agent, mark: x.land?.ahead > 0 ? " ↑" : "" }))].filter(Boolean)
       .filter((x) => !q || `${r.name} ${x.name} ${x.sub}`.toLowerCase().includes(q.toLowerCase()));
     if (!rows.length) return "";
     const k = `pj:${r.id}`, open = q || store.get(`grp:${k}`) !== "0" || rows.some((x) => x.href === here);
     return `<details class="sgrp spj" data-g="${esc(k)}" ${open ? "open" : ""}><summary><span class="sgn">${esc(r.name)}</span><a class="gopen" href="${projHref(r.roots[0].cwd, r.roots[0].node)}" title="${t("Open this project")}">↗</a>${r.paused ? `<span class="hn">⏸</span>` : ""}${run ? `<span class="hn ag claude">${run} ▶</span>` : ""}${merge ? `<span class="hn ag codex">${merge} ↑</span>` : ""}<span class="sgc">${live.length}</span></summary>` +
-      rows.map((x) => `<a class="si ${x.cls} ${x.href === here ? "on" : ""}"${toneAttr(x.sign)} href="${x.href}"><div class="n">${toneDot(x.sign)}<b>${esc(x.name)}${x.mark || ""}</b>${x.sign?.mark === "↑" ? "" : toneMark(x.sign)}${x.agent === "codex" ? `<span class="hn ag codex">Codex</span>` : ""}</div><div class="d">${toneWord(x.sign)}${esc(x.sign?.more || x.sub)}</div></a>`).join("") + `</details>`;
+      rows.map((x) => `<a class="si ${x.cls} ${x.href === here ? "on" : ""}"${toneAttr(x.sign)} href="${x.href}"><div class="n">${toneDot(x.sign)}<b>${esc(x.name)}${x.mark || ""}</b>${x.sign?.mark === "↑" ? "" : toneMark(x.sign)}${filesMark(x.files)}${x.agent === "codex" ? `<span class="hn ag codex">Codex</span>` : ""}</div><div class="d">${toneWord(x.sign)}${esc(x.sign?.more || x.sub)}</div></a>`).join("") + `</details>`;
   }).join("");
   let pjDone = !pjs.length;
   for (const it of items) {
@@ -937,7 +943,7 @@ function jobCard(j, opt = {}) {
   const chip = opt.stateChip && st !== "done" && !old ? `<span class="chip ${st}">${esc(stLabel(st))}</span>` : "";
   const sign = sessionSign(j);
   return `<a class="card ${stCls(st)}"${toneAttr(sign)} href="${hrefOf("job", j.id, j.node)}">
-    <div class="l1">${toneDot(sign)}<span class="name">${isPinned(j) ? "📌 " : ""}${esc(j.name)}</span>${replacedTag(j)}${toneMark(sign)}<span class="age">${ago(ageOf(j, st))}</span>${markBtn(j, st, opt)}<button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
+    <div class="l1">${toneDot(sign)}<span class="name">${isPinned(j) ? "📌 " : ""}${esc(j.name)}</span>${replacedTag(j)}${toneMark(sign)}${filesMark(filesOf(j))}<span class="age">${ago(ageOf(j, st))}</span>${markBtn(j, st, opt)}<button class="x" data-rm="${j.id}" data-node="${esc(j.node || "")}" title="${t("Close and remove from the list (transcript is kept)")}" aria-label="${t("Close session")}">×</button></div>
     ${detail}${needs}${res}${refusedHtml(threadOf(j))}<div class="l2 lm">${opt.inGroup ? "" : hostChip(j.node)}${agentTag(false)}${ctxChip(j, false)}${acctBadge(j.profile, j.node)}${(nt && sign?.word === "needs you" ? "" : toneChip(sign)) || chip}${notifyChip(j)}${opt.inGroup ? "" : esc(short(j.cwd)) + " · "}${esc(j.id)}</div></a>`;
 }
 // Which agent a session belongs to — shown like the machine chip, and only when there is more than one kind to tell apart.
@@ -950,7 +956,7 @@ const cxState = (c, rows) => { const s = cxTmux(c); const w = s ? tmuxWaits(s, r
 const cxStamp = (c) => new Date(c.mtime || 0).toISOString();
 const cxLinked = (s) => (data.codex || []).some((c) => c.tmux === s.name && (c.node || "") === (s.node || ""));   // that terminal is shown as its Codex session
 const codexCard = (c, opt = {}) => { const st = cxState(c), s = cxTmux(c), sign = sessionSign(c, true);
-  return `<a class="card ${st === "done" ? "" : stCls(st)}"${toneAttr(sign)} href="${hrefOf("cx", c.id, c.node)}"><div class="l1">${toneDot(sign)}<span class="name">${isPinned(c) ? "📌 " : ""}${esc(c.title)}</span>${toneMark(sign)}<span class="age">${ago(c.mtime)}</span>${markBtn(c, st, opt)}</div>
+  return `<a class="card ${st === "done" ? "" : stCls(st)}"${toneAttr(sign)} href="${hrefOf("cx", c.id, c.node)}"><div class="l1">${toneDot(sign)}<span class="name">${isPinned(c) ? "📌 " : ""}${esc(c.title)}</span>${toneMark(sign)}${filesMark(filesOf(c))}<span class="age">${ago(c.mtime)}</span>${markBtn(c, st, opt)}</div>
     ${st === "blocked" && s?.agent?.message ? `<div class="needs">⚑ ${esc(s.agent.message)}</div>` : ""}<div class="l2 lm">${opt.inGroup ? "" : hostChip(c.node)}${agentTag(true)}${st === "blocked" && s?.agent?.message ? "" : toneChip(sign)}${c.tmux ? `<span class="chip live">${t("open in a terminal")}</span>` : ""}${opt.inGroup ? "" : esc(short(c.cwd))}</div></a>`; };
 const anyCard = (x, opt) => (x.kind === "codex" ? codexCard(x, opt) : jobCard(x, opt));
 // ✓ on a finished session: handled, out of the pile to look at. ↩ in the handled list brings it back.
@@ -964,7 +970,7 @@ function markBtn(x, st, opt = {}) {
 /** What a tap on ✓ or ↩ stores. A mark says what was SEEN, as it was drawn with the button: these words (`said`), or the session as far as it was then (`upto`).
  *  What has come since, and the page does not show yet, stays to be looked at. ↩ takes back either kind. */
 const markOf = ({ mark: key, h, said, upto }) => (h !== "1" ? { key, handled: false, ...(data.marks?.later?.[key]?.done ? { later: null } : {}) } : said ? { key, later: { until: Date.now() + YEAR, about: `${said}|`, done: true, said: +said } } : { key, handled: true, upTo: +upto });
-const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}"><div class="l1"><span class="name">${esc(t.title)}</span><span class="age">${ago(t.mtime)}</span></div><div class="l2">${esc(t.lastPrompt)}</div><div class="l2 lm">${hostChip(t.node)}${esc(short(t.cwd))}</div></a>`;
+const trCard = (t) => `<a class="card" href="${hrefOf("t", t.sessionId, t.node)}"><div class="l1"><span class="name">${esc(t.title)}</span>${filesMark(filesOf(t))}<span class="age">${ago(t.mtime)}</span></div><div class="l2">${esc(t.lastPrompt)}</div><div class="l2 lm">${hostChip(t.node)}${esc(short(t.cwd))}</div></a>`;
 // A tmux session whose agent reported through its hook (scripts/qd-notify): "needs you" / "finished".
 // An agent's hook said so, or a Codex terminal shows a question — unless that is dealt with (listState).
 const tmuxNeeds = (s, rows) => tmuxWaits(s, rows) === "blocked";
@@ -1335,7 +1341,7 @@ const waited = (r) => (Date.now() - r.at < 60_000 ? t("asked just now") : t("wai
 const clock = (x) => (x ? new Date(x).toLocaleString([], new Date(x).toDateString() === new Date().toDateString() ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "");
 function rowHtml(r, o = {}) {
   const on = o.here ? convHref(r) === o.here : r.key === hn.sel, k = r.kids?.length, open = hn.open.has(r.key);
-  return `<div class="lr ${lookOf(r)} ${on ? "sel" : ""} ${o.kid ? "kid" : ""}" data-k="${esc(r.key)}"><i class="ld"></i><b>${esc(rowTitle(r, o.inPj))}</b>${r.job ? replacedTag(r.job) : ""}<span>${esc(plain(rowText(r)).slice(0, 220))}</span>${k ? `<button class="lk" data-kids title="${t("Its threads")}">${open ? "−" : "+"}${t(k === 1 ? "1 thread" : "{n} threads", { n: k })}</button>` : ""}<em>${r.kind === "ask" && r.at ? waited(r) : r.kind === "paused" ? "" : r.at ? ago(r.at) : ""}</em></div>` +
+  return `<div class="lr ${lookOf(r)} ${on ? "sel" : ""} ${o.kid ? "kid" : ""}" data-k="${esc(r.key)}"><i class="ld"></i><b>${esc(rowTitle(r, o.inPj))}</b>${r.job ? replacedTag(r.job) : ""}<span>${esc(plain(rowText(r)).slice(0, 220))}</span>${k ? `<button class="lk" data-kids title="${t("Its threads")}">${open ? "−" : "+"}${t(k === 1 ? "1 thread" : "{n} threads", { n: k })}</button>` : ""}<em>${filesMark(filesOf(r.job || r.cx))}${r.kind === "ask" && r.at ? waited(r) : r.kind === "paused" ? "" : r.at ? ago(r.at) : ""}</em></div>` +
     (k && open ? r.kids.map((x) => rowHtml(x, { ...o, kid: true })).join("") : "");
 }
 function renderList() {
@@ -1360,7 +1366,7 @@ function renderList() {
   $("#listHelp").hidden = !wide() || store.get("listHelp") === "0";
 }
 // Conversations to resume and terminals are not work in progress: they turn up when searched for.
-const searchMore = (q) => { const xs = allItems().filter((i) => (i.group === "Interactive" || i.group === "tmux" || i.group === "Handled") && match(i, q)).slice(0, 30); return xs.length ? `<div class="lg">${t("Earlier sessions, terminals")}</div>${xs.map((i) => `<a class="lr quiet" href="${i.href}"><i class="ld"></i><b>${esc(i.name)}</b>${i.tag || ""}<span>${esc(i.sub)}</span><em>${ago(i.age)}</em></a>`).join("")}` : ""; };
+const searchMore = (q) => { const xs = allItems().filter((i) => (i.group === "Interactive" || i.group === "tmux" || i.group === "Handled") && match(i, q)).slice(0, 30); return xs.length ? `<div class="lg">${t("Earlier sessions, terminals")}</div>${xs.map((i) => `<a class="lr quiet" href="${i.href}"><i class="ld"></i><b>${esc(i.name)}</b>${i.tag || ""}<span>${esc(i.sub)}</span><em>${filesMark(i.files)}${ago(i.age)}</em></a>`).join("")}` : ""; };
 // Replaces a block only when it changed, and keeps a half-typed reply and the cursor in it.
 function setBlock(el, html, wire) {
   if (el._html === html) return; el._html = html;
@@ -1387,7 +1393,7 @@ let undoFrame = 0;
 function placeUndo() {
   cancelAnimationFrame(undoFrame);
   const el = $("#undoBar"); if (el.hidden || !el.classList.contains("quiet")) return;
-  const tops = ["#taskStrip", "#bgStrip", "#threadAsks", "#promptCard", "#keys", "#attachRow", "#voiceBar", "#composer"].map((q) => $(q).getBoundingClientRect()).filter((r) => r.height).map((r) => r.top);
+  const tops = ["#taskStrip", "#bgStrip", "#threadAsks", "#promptCard", "#keys", "#attachRow", "#voiceBar", "#shelfStrip", "#composer"].map((q) => $(q).getBoundingClientRect()).filter((r) => r.height).map((r) => r.top);
   el.style.bottom = tops.length ? `${Math.min(innerHeight - Math.min(...tops) + 8, innerHeight - el.offsetHeight - 8)}px` : ""; undoFrame = requestAnimationFrame(placeUndo);
 }
 const hideUndo = () => { clearTimeout(hn.undoTimer); hn.undo = null; $("#undoBar").hidden = true; };
@@ -1688,7 +1694,7 @@ addEventListener("resize", () => {
 });
 
 function refreshMeta() {
-  renderThreadBar();
+  renderThreadBar(); drawShelf(); drawAskFiles();
   if (!cur) return;
   const m = $("#meta");
   if (cur.kind === "job") {
@@ -1753,7 +1759,7 @@ function setTab(tab, byUser) {
   $("#chat").hidden = !showChat; $("#term").hidden = !showTerm; $("#changes").hidden = tab !== "changes";
   $("#keys").hidden = !cur.target || tab === "changes" || tab === "chat" || tab === "pj";
   if (cur.kind === "job") $("#input").placeholder = tab === "pj" ? t("Message to {n}…", { n: cur.title }) : t(wide() ? "Message…  (Enter send · Shift+Enter newline)" : "Message…");
-  $("#composer").hidden = tab === "changes";
+  $("#composer").hidden = tab === "changes"; drawShelf(); drawAskFiles();
   if (!showChat) say.stop(); drawVoice();
   if (showChat && !cur.tailWs) openChat();
   setTimeout(navBuild, 0);
@@ -1783,7 +1789,7 @@ function openChat(opt = {}) {
       if (det) { const st = det.querySelector(".st"); if (st?.classList.contains("pending")) st.textContent = `${t("running")} · ${d.run.secs}${d.run.lines != null ? " · " + t("{n} lines of output", { n: d.run.lines }) : ""}`; }
       return;
     }
-    if (d.t === "shelf") { const end = following(); shelf.listed(ctx, d.items, ev, ctx.cut); if (end) $("#chat").scrollTop = $("#chat").scrollHeight; return; }
+    if (d.t === "shelf") { if (ctx.shelfHeard) poll(); ctx.shelfHeard = true; const end = following(); shelf.listed(ctx, d.items, ev, ctx.cut); if (end) $("#chat").scrollTop = $("#chat").scrollHeight; return; }
     if (d.t !== "events") return;
     const chat = $("#chat"); const stick = !d.initial && following();
     if (d.initial) {
@@ -2052,6 +2058,17 @@ $("#bgStrip").addEventListener("click", (e) => {
   x.det.classList.add("flash"); setTimeout(() => x.det.classList.remove("flash"), 1600);
 });
 
+const asItIs = () => t("The file as it is now, not as it was when the report was written");
+/** When the list is opened: which of the files the viewer can show. Without an answer the list stays plain text, and the next opening asks again. */
+async function reportLinks(list, p, at, r) {
+  if (list._asked) return; list._asked = true; let show; try { show = new Set((await api(`${nb(p.home)}/api/report-files?${at}`)).show); } catch { list._asked = false; return; }
+  const pics = new Set(r.pictures || []);
+  list.querySelectorAll("li").forEach((li, i) => {
+    if (show.has(i)) { const a = document.createElement("a"); a.href = `${nb(p.home)}/api/report-file?${at}&file=${i}`; a.rel = "noopener"; a.textContent = a.dataset.name = r.files[i]; a.dataset.note = asItIs(); li.replaceChildren(a); }
+    else { const s = document.createElement("small"); s.textContent = pics.has(i) ? t("picture below") : r.node ? t("on {m}: cannot be shown here yet", { m: hostLabel(r.node) }) : t("cannot be shown here"); li.append(" ", s); }
+  });
+}
+
 // A report's card, from the project's record of it (GET /api/report): the three opening lines set apart, the whole text, the files, the pictures.
 // What the conversation holds may be cut in the middle. Without an answer the card stays as the conversation has it.
 async function fillReport(div, p, n) {
@@ -2068,7 +2085,8 @@ async function fillReport(div, p, n) {
   if (r.files?.length) {
     const el = document.createElement("div"); el.className = "rfiles";
     el.innerHTML = `<details><summary>${t("Files ({n})", { n: r.files.length })}</summary><ul>${r.files.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></details>`;
-    const pics = r.pictures || []; if (pics.length) { const box = document.createElement("div"); box.className = "rpics"; box.dataset.pics = pics.length; box.pics = pics.map((i) => ({ url: `${nb(p.home)}/api/report-picture?${at}&file=${i}`, name: r.files[i] })); el.append(box);
+    const list = el.querySelector("details"); list.ontoggle = () => { if (list.open) reportLinks(list, p, at, r); };
+    const pics = r.pictures || []; if (pics.length) { const box = document.createElement("div"); box.className = "rpics"; box.dataset.pics = pics.length; box.pics = pics.map((i) => ({ url: `${nb(p.home)}/api/report-picture?${at}&file=${i}`, name: r.files[i], note: asItIs() })); el.append(box);
       for (const i of pics.slice(0, 12)) { const a = document.createElement("a"), img = document.createElement("img"); a.href = img.src = `${nb(p.home)}/api/report-picture?${at}&file=${i}`; a.target = "_blank"; a.rel = "noopener"; img.loading = "lazy"; img.alt = a.title = r.files[i]; img.onerror = () => a.remove(); a.append(img); box.append(a); } }
     more.after(el);
   }
@@ -2324,7 +2342,7 @@ function renderKeys() {
 // ───────────── composer ─────────────
 const input = $("#input");
 const sendingTo = new Set();                                       // conversations (ctxKey) with a message on its way
-const syncSend = () => { $("#send").disabled = (!input.value.trim() && !attach.files.length) || (!!cur && sendingTo.has(ctxKey(cur))); if (!input.value) pauser.reset(false); say.pump(); };
+const syncSend = () => { $("#send").disabled = (!input.value.trim() && !attach.files.length) || (!!cur && sendingTo.has(ctxKey(cur))); if (!input.value) pauser.reset(false); say.pump(); drawAskFiles(); };
 
 // ───────────── attachments: pictures and files sent with a message ─────────────
 // The file is uploaded to the session's machine (into its project folder, see the server) and the message names the
@@ -2395,18 +2413,11 @@ function putBack(key, text, files) {
   const open = !!cur && ctxKey(cur) === key, d = open ? { text: input.value, files: attach.files } : drafts.get(key) || { text: "", files: [] };
   d.files.unshift(...files); d.text = [text, d.text].filter((x) => x.trim()).join("\n\n"); if (open) setBox(d.text, d.files); else drafts.set(key, d);
 }
-$("#composer").onsubmit = async (e) => {
-  e.preventDefault(); const ctx = cur, typed = input.value;
-  if (!ctx || (!typed.trim() && !attach.files.length)) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
-  const key = ctxKey(ctx), here = () => !!cur && ctxKey(cur) === key; if (sendingTo.has(key)) return;
-  if (ctx.kind === "transcript" && !confirm(RESUME_ASK())) return;
-  const profile = $("#resumeProfile")?.value || "default", card = $("#promptCard").hidden ? null : ctx.promptQ, shown = shownAs(card?.menu, 0, newToken());      // the question on the screen, or that there was none
-  const files = attach.files.splice(0); let text = typed, pend = null; input.value = ""; input.style.height = "auto"; renderAttach(); sendingTo.add(key); syncSend();
+/** Sends a text to a conversation, the one way for everything the user says there: through the server, which looks at the session's screen first. `text`: may have to be made first. `back`: what becomes of it when it was not sent. */
+async function sendTo(ctx, { shown, text: make, profile, back, clear }) {
+  const key = ctxKey(ctx), here = () => !!cur && ctxKey(cur) === key; let pend = null; sendingTo.add(key); syncSend();
   try {
-    if (files.length) {
-      const paths = await uploadAttachments(ctx, files, here);
-      text = `${text.trim()}${text.trim() ? "\n\n" : ""}${paths.length > 1 ? "Attached files:" : "Attached file:"}\n${paths.join("\n")}`;
-    }
+    const text = await make(here);
     if (ctx.kind === "transcript") await resume(ctx, text, profile);
     else if (ctx.kind === "codex" && !ctx.target) await codexResume(ctx, text);
     else {   // always through the server: it checks that the Enter after the paste was taken, and repeats it if not
@@ -2415,7 +2426,7 @@ $("#composer").onsubmit = async (e) => {
       // afterwards found nothing left to be confirmed by and stayed next to the real one.
       const bubble = ctx === cur && (ctx.kind === "job" || ctx.kind === "codex") && !$("#chat").hidden && text.trim();
       if (bubble) { pend = addPending(text); ctx.workSince = ctx.awaitingSince = Date.now(); ctx.sawBusy = false; renderActivity(); }
-      const r = await api(nb(ctx.node) + "/api/send", { target: ctx.target, text, shown });
+      const r = await api(nb(ctx.node) + "/api/send", { target: ctx.target, text, shown, ...(clear ? { clear } : {}) });
       if (r.stuck) { pend?.remove(); pend = null; ctx.awaitingSince = null; toast(`${here() ? "" : ctx.title + ": "}${t("Pasted into the terminal but not submitted — open the Terminal view and press ⏎")}`, 8000); }
       else if (!here()) toast(t("Sent to {n}", { n: ctx.title }), 6000, { href: ctx.href, kind: "done" });
       else if (!bubble) toast(t("sent"));
@@ -2423,9 +2434,59 @@ $("#composer").onsubmit = async (e) => {
     }
   } catch (err) {
     if (pend) { pend.remove(); ctx.awaitingSince = null; if (ctx === cur) renderActivity(); }
-    putBack(key, typed, files); const why = err.changed ? t("not sent: it has started to ask something") : err.message;
+    back(); const why = err.changed ? t("not sent: it has started to ask something") : err.message;
     toast(here() ? why : `${ctx.title}: ${t("your message was not sent")} (${why})`, here() ? 8000 : 15_000, here() ? {} : { href: ctx.href });
   } finally { sendingTo.delete(key); if (here()) $("#send").textContent = t("Send"); syncSend(); }
+}
+$("#composer").onsubmit = async (e) => {
+  e.preventDefault(); const ctx = cur, typed = input.value;
+  if (!ctx || (!typed.trim() && !attach.files.length)) return; // empty Send must not press Enter in the session — ⏎ on the key bar does that
+  const key = ctxKey(ctx); if (sendingTo.has(key)) return;
+  if (ctx.kind === "transcript" && !confirm(RESUME_ASK())) return;
+  const profile = $("#resumeProfile")?.value || "default", card = $("#promptCard").hidden ? null : ctx.promptQ, shown = shownAs(card?.menu, 0, newToken());      // the question on the screen, or that there was none
+  const files = attach.files.splice(0); input.value = ""; input.style.height = "auto"; renderAttach();
+  await sendTo(ctx, { shown, profile, back: () => putBack(key, typed, files), text: async (here) => {
+    if (!files.length) return typed; const paths = await uploadAttachments(ctx, files, here);
+    return `${typed.trim()}${typed.trim() ? "\n\n" : ""}${paths.length > 1 ? "Attached files:" : "Attached file:"}\n${paths.join("\n")}`;
+  } });
+};
+
+// ───────────── files to look at ─────────────
+// What the session shows (`qd show`) and can still be opened, in one line above the message box; a tap opens the same cards that stand in the conversation. The
+// number comes from the listing, as everywhere else, so it is there in the Terminal view too, and not for a machine that is offline.
+function drawShelf() {
+  const el = $("#shelfStrip"), ids = cur && cur.tab !== "changes" ? shownBy(data.shelves, cur.node, cur.sessionId).filter((id) => !shelf.over(cur, id)) : [], was = el.offsetHeight;
+  if (el._for !== cur) { el._for = cur; el.replaceChildren(); el._cards = new Map(); }
+  el.hidden = !ids.length; if (ids.length) {
+    if (!el.firstChild) { el.innerHTML = `<button type="button" class="sh-head"></button><div class="sh-list"></div>`; el.querySelector(".sh-head").onclick = () => { el._for.shelfOpen = !el._for.shelfOpen; drawShelf(); }; }
+    const head = el.querySelector(".sh-head"), list = el.querySelector(".sh-list"), open = !!cur.shelfOpen, text = `${open ? "▾" : "▸"} ${t("Files to look at · {n}", { n: ids.length })}`;
+    if (head.textContent !== text) head.textContent = text; head.setAttribute("aria-expanded", open); list.hidden = !open;
+    for (const [id, c] of el._cards) if (!open || !ids.includes(id)) { shelf.drop(cur, id, c); el._cards.delete(id); }
+    if (open) for (const id of ids) if (!el._cards.has(id)) { const c = shelf.card(cur, id); el._cards.set(id, c); list.append(c); }
+  } else { for (const [id, c] of el._cards) shelf.drop(cur, id, c); el._cards.clear(); }
+  if (el.offsetHeight !== was && following()) $("#chat").scrollTop = $("#chat").scrollHeight;
+}
+setInterval(drawShelf, 10_000);      // one runs out
+
+// "Show me the files": a session that has never heard of `qd show` is told how, with the command of its own machine, and asked to do it.
+const askFilesText = () => {
+  const d = !cur ? null : cur.node ? (nodeOf(cur.node)?.online ? nodeOf(cur.node).data : null) : data, qd = d?.shelf && d.machine?.qd; if (!qd) return "";
+  return t("Show me the files you want me to look at. Choose them yourself: what you have made or found in this conversation that I should see. For each one, run this command exactly as written, with the path of the file between the single quotes:\n\n{qd} show 'FILE'\n\nEach file then appears in this conversation with a button to open it. It takes pictures (PNG, JPEG, WebP), PDF, plain text (.txt, .log) and Markdown (.md), up to 10 MB. If it refuses a file, name it with its path and say that it cannot be shown here. Say in your message what you have shown. If there is nothing for me to look at, just say so.", { qd });
+};
+/** Is a dialog open in this conversation, as far as the page knows? The server looks again before it types anything. */
+function dialogHere() {
+  if (cur.promptWant || !$("#promptCard").hidden || codexAsks()) return true;
+  const j = cur.kind === "job" && findJob(cur.id, cur.node); return !!j && jobState(j) === "blocked" && !waitsInWords(j);
+}
+const canAskFiles = () => !!cur && (cur.kind === "job" ? !!findJob(cur.id, cur.node) : cur.kind === "codex" && (data.codex || []).some((c) => c.id === cur.id && (c.node || "") === (cur.node || ""))) && !dialogHere() && !!askFilesText();
+function drawAskFiles() {
+  const b = $("#askFiles"), on = canAskFiles(); b.hidden = !on; if (!on) return; b.disabled = sendingTo.has(ctxKey(cur));
+  const title = `${t("Show me the files")}\n\n${t("Sends this to the session:")}\n${askFilesText()}`; if (b.title !== title) b.title = title; b.ariaLabel = t("Show me the files");
+}
+new MutationObserver(drawAskFiles).observe($("#promptCard"), { attributes: true, attributeFilter: ["hidden"] });
+$("#askFiles").onclick = () => {
+  if (!canAskFiles() || sendingTo.has(ctxKey(cur))) return drawAskFiles(); const text = askFilesText();
+  sendTo(cur, { shown: shownAs(null, 0, newToken()), text: () => text, back: () => {}, clear: true });      // what is in the message box stays there; `clear`: and what is in the terminal's
 };
 
 // ───────────── voice mode (per device, off by default) ─────────────

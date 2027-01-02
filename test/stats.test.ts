@@ -1,7 +1,7 @@
 // Usage statistics: every message counted once — also when Claude Code moves a session's transcript to another
 // project folder (it does, whenever the session changes directory), and across several accounts.
-import { expect, test, beforeEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, renameSync, readFileSync } from "node:fs";
+import { afterEach, expect, test, beforeEach } from "bun:test";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, renameSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +23,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "qd-stats-")); a = join(dir, "accA"); b = join(dir, "accB");
   for (const p of [join(a, "projects", "projA"), join(a, "projects", "projB"), join(b, "projects", "projC")]) mkdirSync(p, { recursive: true });
 });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 test("a transcript that moves between project folders is not counted again", () => {
   const f1 = join(a, "projects", "projA", `${SID}.jsonl`), f2 = join(a, "projects", "projB", `${SID}.jsonl`);

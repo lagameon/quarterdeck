@@ -25,6 +25,7 @@ bullet blinks, a table drawn as a box. Each of those is now a test built on what
 | `land-server.test.ts` | The same through a server of its own, with an invented home folder and a stand-in for `claude`: when a thread is marked as merged and the coordinator is told. |
 
 | `codex-server.test.ts`, `keys-server.test.ts` | Which Codex record belongs to which terminal, how the text it is started with gets there, notifications, `projectThreadModel`; the first keys to a terminal nobody had opened. Through a server of its own, with stand-ins for `claude`, `codex` and `tmux`. |
+| `reportfile.test.ts`, `reportfile-server.test.ts` | Opening a file that a report names: kinds, links, places outside the list, other sites, another machine; and which sessions have files to look at |
 | `reports.test.ts`, `reports-server.test.ts` | Reports of a project's threads: what is cut and how it says so, the three opening lines, when a thread counts as finished, holding, sending again, restart, pictures. The second through a server of its own, with a stand-in for `claude` that shows menus and takes messages. |
 | `pjmemory.test.ts`, `memory-server.test.ts` | The project memory: who may change what, what a new thread is given of it, two that write at once, a full disk, a sandbox without network, a thread on another machine. The second through two servers of its own. |
 | `home.test.ts` | The one list: what surfaces where, in which order, nothing twice, and how reports and reviews change it. |
