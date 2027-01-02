@@ -518,6 +518,22 @@ details.tool.flash { outline: 2px solid var(--accent2); outline-offset: 2px; bor
 #turnNav i.on::after { background: var(--text); opacity: 1; }
 #turnNav i.pick::after { background: var(--accent2); opacity: 1; transform: scale(1.7); }
 #turnTip { position: fixed; z-index: 16; max-width: min(320px, 70vw); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 13px; color: var(--text); box-shadow: 0 4px 14px rgba(0,0,0,.45); pointer-events: none; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* the same dots for a finger: 44 px wide, at the right edge; app.js says where each dot stands (--y) and how large (--s) it is */
+#turnNav.touch { right: max(env(safe-area-inset-right), var(--r, 0px)); width: 44px; padding: 0; display: block; transform: none; overflow: visible; -webkit-touch-callout: none; }
+#turnNav.touch i { position: absolute; left: 0; right: 0; top: 0; height: 0; min-height: 0; transform: translate(var(--x, 0), var(--y, 0)); pointer-events: none; }
+#turnNav.touch i::after { transform: scale(var(--s, 1)); }
+#turnNav.touch.down { background: linear-gradient(to left, var(--bg) 40%, transparent); } #turnNav.touch.down i { transition: transform .08s; } #turnNav.touch.down i::after { opacity: .9; } #turnNav.touch.down i.pick::after { opacity: 1; }
+#turnNav.touch.away { opacity: .45; }
+#turnTip.touch { display: block; width: max-content; max-width: min(340px, 72vw); padding: 9px 14px 11px; border-radius: 12px; font-size: 17px; line-height: 1.35; } #turnTip.touch b { display: block; font-size: 13px; font-weight: 600; color: var(--accent2); margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#turnTip.touch span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } #turnTip.touch.away { border-color: var(--warn); } #turnTip.touch.away b { color: var(--warn); }
+.ev.gone-to { outline: 2px solid var(--accent2); outline-offset: 2px; }
+#turnList { width: min(640px, 100vw); max-width: none; max-height: min(76dvh, 720px); margin: auto auto 0; padding: 0; border-width: 1px 0 0; border-radius: 16px 16px 0 0; overflow: hidden; outline: none; } #turnList[open] { display: flex; flex-direction: column; animation: sheetup .18s ease-out; }
+@media (max-height: 500px) { #turnList { max-height: 90dvh; } } @media (prefers-reduced-motion: reduce) { #turnList[open] { animation: none; } }
+#tlHead { flex: none; position: relative; display: flex; align-items: center; gap: 8px; padding: 12px 6px 4px 16px; border-bottom: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none; } #tlHead > i { position: absolute; top: 6px; left: calc(50% - 19px); width: 38px; height: 4px; border-radius: 2px; background: #4d5566; } #tlName { flex: 1; } #tlX { width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--dim); font-size: 18px; }
+#tlBody { position: relative; flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); } #tlBody .empty { padding: 12px 16px; }
+#tlMore { display: block; width: 100%; min-height: 48px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; color: var(--accent2); }
+.tlRow { display: block; width: 100%; min-height: 56px; padding: 9px 16px 10px 13px; text-align: left; border: 0; border-left: 3px solid transparent; border-bottom: 1px solid var(--line); border-radius: 0; background: none; } .tlRow small { display: block; font-size: 12.5px; color: var(--dim); } .tlRow.report small { color: var(--accent2); }
+.tlRow span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 15.5px; line-height: 1.4; } .tlRow.on { border-left-color: var(--accent2); background: var(--panel2); }
 .ev.user.flash, .ev.note.flash { outline: 2px solid var(--accent2); outline-offset: 2px; }
 
 /* marks: handled / pinned · project page */

@@ -8,7 +8,7 @@ import { cardRows, openThreads, parseNotice, parseQdOps, parseReport, plainWords
 import { STEPS, activityRows, compareDay, quotaBar, ranked, shownDay, withoutHours } from "/activity.js";
 import { CODE, TABLE, askText, dictationOf, isZh, newSince, pauseSend, pieces, reader, spoken } from "/voice.js";
 import { beforeNeed, byProject, coordinatorTone, counts, flat, lastReview, laterTimes, listRows, machineTrouble, answerOf, goesOn, menuSig, pickOf, signed, activity, needsYou, offlineWhy, plain, projectTone, reportOf, reportTone, sessionTone, seenStamp, stampOf, stillHandled, listState, dealtWith, wordsSeen, waitsInWords, markKeyOf, successorOf, threadTone } from "/home.js";
-import { makeViewer, sizeText } from "/viewer.js";
+import { makeViewer, ownEntry, sizeText } from "/viewer.js";
 import { isShelfLink, makeShelf, shownBy } from "/shelf.js";
 
 const $ = (s) => document.querySelector(s);
@@ -1794,7 +1794,7 @@ function openChat(opt = {}) {
     const chat = $("#chat"); const stick = !d.initial && following();
     if (d.initial) {
       ctx.cut = !!d.truncated; ev.innerHTML = !d.truncated ? "" : ctx.tailLimit >= 6000 ? `<div class="empty">${t("(older messages omitted)")}</div>` : `<div class="earlier"><button id="earlierBtn">${t("Load earlier messages")}</button></div>`;
-      if ($("#earlierBtn")) $("#earlierBtn").onclick = loadEarlier;
+      if ($("#earlierBtn")) $("#earlierBtn").onclick = () => loadEarlier();
       ctx.initialLoad = true;
     }
     for (const e of d.evs) addEvent(e);
@@ -1803,10 +1803,11 @@ function openChat(opt = {}) {
     if (d.initial) {
       const anchor = opt.anchor && ev.querySelector(`[data-id="${CSS.escape(opt.anchor)}"]`);
       const to = (el) => { chat.scrollTop += el.getBoundingClientRect().top - chat.getBoundingClientRect().top - 8; };
-      if (anchor) to(anchor);
+      if (anchor) { to(anchor); if (opt.off !== undefined) chat.scrollTop += 8 - opt.off; }
       else if (ctx.newDiv?.nextElementSibling) { to(ctx.newDiv); $("#jump").hidden = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60; }
       else { chat.scrollTop = chat.scrollHeight; markSeen(); }
       follow.on = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60; follow.top = chat.scrollTop;
+      if (anchor && opt.off !== undefined) holdPlace(anchor, opt.off);
     } else if (stick) { chat.scrollTop = chat.scrollHeight; markSeen(); }
     else if (d.evs.length) $("#jump").hidden = false;
     if (!d.initial && d.evs.some((e) => e.k === "tool" && /Edit|Write/.test(e.name)) && cur.tab === "changes") loadChanges();
@@ -1885,13 +1886,13 @@ function renderLive(d) {
   live.target = text;
   if (!live.raf) live.raf = requestAnimationFrame(liveFrame);
 }
-function loadEarlier() {
+function loadEarlier(place) {      // place (placeNow): what is being read stays where it is; without it the view goes to what was the first message
   if (!cur?.tailWs) return;
-  const first = $("#events").querySelector(".ev[data-id]");
+  const first = place?.el || $("#events").querySelector(".ev[data-id]");
   const btn = $("#earlierBtn"); if (btn) { btn.disabled = true; btn.textContent = t("loading…"); }
   cur.tailLimit = Math.min(6000, cur.tailLimit * 4);
   const ws = cur.tailWs; ws.onclose = null; ws.close(); cur.tailWs = null;
-  openChat({ anchor: first?.dataset.id, keep: true });
+  openChat({ anchor: first?.dataset.id, keep: true, off: place?.off });
 }
 function markSeen() { if (cur?.sessionId && cur.lastTs) store.set(`seen:${cur.sessionId}`, String(cur.lastTs)); }
 // Following the bottom is a state, not a distance check. New text used to pull the view down whenever it was within
@@ -2752,6 +2753,7 @@ function renderPrompt(m, sure) {
 // A thin column beside the conversation — left on wide screens, right on a phone (the left edge belongs to the
 // system's back gesture). Hover or slide along it for the first words of each message; click or lift to jump there.
 // Only the most recent turns get a dot; the top one loads / reveals earlier ones. Compaction marks have their own dot.
+// That is for a mouse. Where the finger is the pointer, the strip is another one: see "turn dots for a finger" below.
 const NAV_STEP = 20;
 const nav = { el: null, tip: null, items: [], sig: "", max: NAV_STEP, pick: -1, down: false, raf: 0, timer: 0 };
 function navInit() {
@@ -2762,22 +2764,23 @@ function navInit() {
   const show = (i) => {
     nav.pick = i; nav.el.querySelectorAll("i").forEach((dot, k) => dot.classList.toggle("pick", k === i));
     const it = nav.items[i], dot = nav.el.children[i]; if (!it || !dot) { nav.tip.hidden = true; return; }
-    nav.tip.textContent = it.label; nav.tip.hidden = false;
+    nav.tip.className = ""; nav.tip.textContent = it.label; nav.tip.style.cssText = ""; nav.tip.hidden = false;
     const r = dot.getBoundingClientRect(), right = nav.el.classList.contains("right");
     nav.tip.style.top = Math.max(60, Math.min(innerHeight - 60, r.top - 8)) + "px";
     nav.tip.style.left = right ? "" : r.right + 8 + "px"; nav.tip.style.right = right ? innerWidth - r.left + 8 + "px" : "";
   };
   const hide = () => { nav.pick = -1; nav.down = false; nav.tip.hidden = true; nav.el.querySelectorAll("i.pick").forEach((d) => d.classList.remove("pick")); };
-  nav.el.addEventListener("pointerdown", (e) => { nav.down = true; try { nav.el.setPointerCapture(e.pointerId); } catch {} show(at(e)); e.preventDefault(); });
-  nav.el.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || nav.down) show(at(e)); });
-  nav.el.addEventListener("pointerup", (e) => { const i = nav.down ? at(e) : -1; hide(); if (i >= 0) navGo(i); });
-  nav.el.addEventListener("pointercancel", hide); nav.el.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });
+  navTouch();
+  nav.el.addEventListener("pointerdown", (e) => { if (byFinger(e)) return; nav.down = true; try { nav.el.setPointerCapture(e.pointerId); } catch {} show(at(e)); e.preventDefault(); });
+  nav.el.addEventListener("pointermove", (e) => { if (byFinger(e)) return; if (e.pointerType === "mouse" || nav.down) show(at(e)); });
+  nav.el.addEventListener("pointerup", (e) => { if (byFinger(e)) return; const i = nav.down ? at(e) : -1; hide(); if (i >= 0) navGo(i); });
+  nav.el.addEventListener("pointercancel", (e) => { if (!byFinger(e)) hide(); }); nav.el.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });
   new MutationObserver(() => { clearTimeout(nav.timer); nav.timer = setTimeout(navBuild, 250); }).observe($("#events"), { childList: true });
   $("#chat").addEventListener("scroll", () => { if (!nav.raf) nav.raf = requestAnimationFrame(() => { nav.raf = 0; navMark(); }); }, { passive: true });
   addEventListener("resize", navPlace);
 }
 function navBuild() {
-  if (!nav.el) return;
+  if (!nav.el || nav.g) return;      // not under a finger: the dots would change places
   // In a coordinator's conversation the landmarks are also the threads' reports: since reports arrive as messages from Quarterdeck and the
   // user often answers by a choice rather than in words, such a conversation can have very few messages "of yours" — and then had no dots at all.
   const all = [...$("#events").querySelectorAll(":scope > .ev.user:not(.pending), :scope > .ev.report, :scope > .ev.note.compact")];
@@ -2787,13 +2790,16 @@ function navBuild() {
   const sig = (cur?.sessionId || "") + "|" + items.map((x) => x.kind[0] + (x.el?.dataset.id || "")).join(",");
   nav.items = items;
   if (sig !== nav.sig) { nav.sig = sig; nav.el.innerHTML = items.map((x) => `<i class="${x.kind}"></i>`).join(""); }
-  navPlace(); navMark();
+  navPlace(); navMark(); turnList.draw();
 }
 function navPlace() {
   if (!nav.el) return;
+  if (nav.g) navEnd(true);
   const chat = $("#chat"), on = !!cur && !$("#session").hidden && !chat.hidden && nav.items.length >= 3;   // counting the "earlier" mark: a session full of tool calls may have only two of your messages loaded
   nav.el.hidden = !on; if (!on) { nav.tip.hidden = true; return; }
-  const r = chat.getBoundingClientRect(), right = innerWidth < 700;
+  const r = chat.getBoundingClientRect(), right = innerWidth < 700, touch = coarse.matches;
+  if (touch !== nav.el.classList.contains("touch")) { nav.el.classList.toggle("touch", touch); nav.el.style.cssText = ""; for (const d of nav.el.children) d.style.cssText = ""; }
+  if (touch) return navPlaceTouch(r);
   nav.el.classList.toggle("right", right);
   nav.el.style.left = right ? "" : r.left + "px"; nav.el.style.right = right ? "0" : "";
   nav.el.style.top = r.top + r.height / 2 + "px"; nav.el.style.maxHeight = Math.max(80, r.height - 40) + "px";
@@ -2801,6 +2807,7 @@ function navPlace() {
 // The dot of the turn that is on screen: the last one whose message starts above the middle of the view.
 function navMark() {
   if (!nav.el || nav.el.hidden) return;
+  if (coarse.matches) { const at = markHere(nav.items.filter((x) => x.el && x.kind !== "compact").map((x) => x.el)); [...nav.el.children].forEach((d, i) => d.classList.toggle("on", !!at && nav.items[i]?.el === at)); return; }
   const c = $("#chat").getBoundingClientRect(), line = c.top + c.height * 0.5; let on = -1;
   nav.items.forEach((x, i) => { if (x.el && x.kind === "user" && x.el.getBoundingClientRect().top <= line) on = i; });
   [...nav.el.children].forEach((d, i) => d.classList.toggle("on", i === on));
@@ -2815,9 +2822,164 @@ function navGo(i) {
   const chat = $("#chat"); chat.scrollTop += it.el.getBoundingClientRect().top - chat.getBoundingClientRect().top - 8;
   it.el.classList.add("flash"); setTimeout(() => it.el.classList.remove("flash"), 900);
 }
+
+// ───────────── turn dots for a finger (pointer: coarse) ─────────────
+// At the right edge of the conversation (the left edge of the screen is the system's back gesture), 44 px wide, the dots as small as ever.
+// Press and slide: the dots spread, the label stands up and to the left of the finger, the conversation follows at once; lifting stays there,
+// lifting away from the strip goes back. A short tap opens the contents (turnList) instead and moves nothing.
+const coarse = matchMedia("(pointer: coarse)"), byFinger = (e) => coarse.matches && e.pointerType !== "mouse";
+const TAP_PX = 8, TAP_MS = 350, AWAY_PX = 60, SPREAD = 26, NEAR = 90;
+const navMarks = () => [...$("#events").querySelectorAll(":scope > .ev.user:not(.pending), :scope > .ev.report, :scope > .ev.note.compact")];
+/** Where the conversation stands: the first message in view and its distance from the top. */
+function placeNow() {
+  const c = $("#chat"), top = c.getBoundingClientRect().top, el = [...$("#events").querySelectorAll(":scope > .ev[data-id]")].find((x) => x.getBoundingClientRect().bottom > top + 1);
+  return { el, off: el ? el.getBoundingClientRect().top - top : 0, top: c.scrollTop, height: c.scrollHeight, on: follow.on };
+}
+function goBackTo(p) {
+  const c = $("#chat");
+  if (c.scrollHeight === p.height) c.scrollTop = p.top; else if (p.on) c.scrollTop = c.scrollHeight;      // it was at its end, and the end has moved
+  else if (p.el?.isConnected) c.scrollTop += p.el.getBoundingClientRect().top - c.getBoundingClientRect().top - p.off;
+  follow.on = p.on; follow.top = c.scrollTop;
+}
+/** After earlier messages were loaded, reports and pictures above still get their full height: for some seconds the place is kept, until a hand moves it. */
+let letPlaceGo = () => {};
+function holdPlace(el, off) {
+  letPlaceGo(); const c = $("#chat"), ends = ["touchstart", "wheel", "pointerdown"];
+  const ro = new ResizeObserver(() => {
+    if (!el.isConnected) return letPlaceGo();
+    if (following()) c.scrollTop = c.scrollHeight; else { const d = el.getBoundingClientRect().top - c.getBoundingClientRect().top - off; if (Math.abs(d) >= 1) { c.scrollTop += d; follow.top = c.scrollTop; } }
+  });
+  const timer = setTimeout(() => letPlaceGo(), 6000);
+  letPlaceGo = () => { ro.disconnect(); clearTimeout(timer); for (const k of ends) c.removeEventListener(k, letPlaceGo); letPlaceGo = () => {}; };
+  for (const k of ends) c.addEventListener(k, letPlaceGo, { passive: true }); ro.observe($("#events"));
+}
+/** Of these messages the one whose turn is in view: the last that starts at or above the top; at the end of the conversation the last of all. */
+function markHere(els) {
+  const c = $("#chat"), line = c.getBoundingClientRect().top + 24; if (c.scrollHeight - c.scrollTop - c.clientHeight < 8) return els.at(-1);
+  return els.findLast((el) => el.getBoundingClientRect().top <= line) || els[0];
+}
+function goToMark(el) {
+  if (!el.isConnected) el = el.dataset.id && $("#events").querySelector(`[data-id="${CSS.escape(el.dataset.id)}"]`); if (!el) return null;      // the conversation was loaded anew
+  letPlaceGo(); const c = $("#chat"); c.scrollTop += el.getBoundingClientRect().top - c.getBoundingClientRect().top - 8; return el;
+}
+const flashMark = (el) => { el?.classList.add("gone-to"); setTimeout(() => el?.classList.remove("gone-to"), 900); };
+/** Whose it is, when it was, its first words. */
+function markWords(el) {
+  const at = Number(el.dataset.at), d = new Date(at), hm = { hour: "2-digit", minute: "2-digit" }, report = el.classList.contains("report"), compact = el.classList.contains("compact");
+  const when = !at ? "" : d.toLocaleString(getLang() === "zh" ? "zh-CN" : "en-GB", d.toDateString() === new Date().toDateString() ? hm : { month: "short", day: "numeric", ...hm });
+  const res = report && el.querySelector(".rblock .rl.res"), from = !report ? el : res || el.querySelector(".rbody") || el.querySelector(".rstate");
+  let text = (from?.textContent || "").slice(0, 1200); if (res) text = text.slice(res.querySelector("b")?.textContent.length || 0);
+  return { who: compact ? t("compacted") : report ? el.querySelector(".rname")?.textContent || "" : t("you"), when, text: text.replace(/^⟲ /, "").replace(/\s+/g, " ").trim().replace(/^RESULT:\s*/, "").slice(0, 240) || "…" };
+}
+/** More turns: those that are loaded already get their dots, else earlier messages are loaded. What is being read stays where it is. */
+function moreTurns(place) {
+  if (navMarks().length > nav.max) { nav.max += NAV_STEP; navBuild(); } else if ($("#earlierBtn") && !$("#earlierBtn").disabled) { nav.max += NAV_STEP; loadEarlier(place); }
+}
+function navPlaceTouch(r) {
+  const n = nav.items.length, step = Math.max(2, Math.min(13, (Math.max(60, r.height - 100) - 12) / n)), h = Math.max(44, n * step + 12), y0 = r.top + (r.height - h) / 2;      // clear of "↓ latest" below
+  nav.el.classList.add("right"); nav.el.style.cssText = `top:${y0}px;height:${h}px;--r:${innerWidth - r.right}px`;
+  nav.rest = nav.items.map((_, i) => y0 + (h - n * step) / 2 + (i + 0.5) * step);
+  nav.rest.forEach((y, i) => { nav.el.children[i].style.cssText = `--y:${y - y0}px`; });
+}
+/** The finger is gone. `back`: it did not choose, so the conversation goes back to where it was. */
+function navEnd(back) {
+  const g = nav.g; if (!g) return; nav.g = null; clearTimeout(g.t1); clearTimeout(g.t2); follow.touch = false; nav.tip.hidden = true;
+  nav.el.classList.remove("down", "away"); nav.el.querySelectorAll("i.pick").forEach((d) => d.classList.remove("pick"));
+  if (back && g.slide) goBackTo(g.place); setTimeout(navBuild, 0);
+}
+function navTouch() {
+  const nearest = (ys, y) => ys.reduce((b, v, i) => (Math.abs(v - y) < Math.abs(ys[b] - y) ? i : b), 0);
+  function spread() {      // the dot under the finger stays there, the others make room as far as the conversation reaches
+    const g = nav.g; if (!g || g.pos) return; const r = $("#chat").getBoundingClientRect(), A = r.top + 20, B = r.bottom - 20, n = nav.rest.length, i0 = nearest(nav.rest, g.y), y = nav.rest[i0], step = n > 1 ? nav.rest[1] - nav.rest[0] : SPREAD;
+    const up = Math.max(step, Math.min(SPREAD, (y - A) / (i0 || 1))), down = Math.max(step, Math.min(SPREAD, (B - y) / (n - 1 - i0 || 1)));
+    g.pos = nav.rest.map((_, i) => y + (i - i0) * (i < i0 ? up : down)); g.top = Math.min(A, g.pos[0]) - 12;
+    nav.el.classList.add("down"); nav.el.style.top = `${g.top}px`; nav.el.style.height = `${Math.max(B, g.pos[n - 1]) + 12 - g.top}px`; show();
+  }
+  function show() {
+    const g = nav.g, i = nearest(g.pos, g.y), it = nav.items[i], k = 0.8; nav.el.classList.toggle("away", g.away);
+    [...nav.el.children].forEach((d, j) => {      // those near the finger are pushed apart and grow
+      const dy = g.pos[j] - g.y, u = Math.abs(dy) / NEAR, w = g.away ? 0 : Math.max(0, 1 - u), y = u < 1 && !g.away ? g.y + Math.sign(dy) * NEAR * (((k + 1) * u) / (k * u + 1)) : g.pos[j];
+      d.style.cssText = `--y:${y - g.top}px;--s:${1 + 1.6 * w * w};--x:${-16 * w * w}px`; d.classList.toggle("pick", j === i && !g.away);
+    });
+    const tip = nav.tip, who = document.createElement("b"), p = document.createElement("span"), m = it.el && markWords(it.el);
+    who.textContent = g.away ? t("Cancel") : m ? [m.who, m.when].filter(Boolean).join(" · ") : t("Earlier messages"); p.textContent = g.away ? t("Lift: back to where you were") : m ? m.text : t("Lift to load more");
+    tip.className = `touch${g.away ? " away" : ""}`; tip.replaceChildren(who, p); tip.hidden = false; tip.style.cssText = "";
+    const box = nav.el.getBoundingClientRect(), edge = Math.min(box.left - 4, g.x - 40), low = $("#chat").getBoundingClientRect(), left = Math.max(8, edge - tip.offsetWidth);
+    tip.style.left = `${left}px`; tip.style.top = `${Math.max(low.top + 4, g.y - tip.offsetHeight - 14)}px`; if (left + tip.offsetWidth > edge) tip.style.maxWidth = `${Math.max(120, edge - left)}px`;
+  }
+  function slide() {       // the conversation goes along
+    const g = nav.g, r = nav.el.getBoundingClientRect(), was = g.away; if (!g.slide) { g.slide = true; g.place = placeNow(); } if (!g.pos) spread();
+    g.away = g.x < r.left - AWAY_PX || g.x > r.right + AWAY_PX; show();
+    if (g.away) { if (!was) { goBackTo(g.place); g.at = null; } return; }
+    const el = nav.items[nearest(g.pos, g.y)].el; if (el && el !== g.at) { g.at = el; if (el.isConnected) goToMark(el); }
+  }
+  /** The strip is wider than its dots: a button or link under the added part is still that button's. */
+  function under(e) {
+    const r = nav.el.getBoundingClientRect(); if (e.clientX > r.right - 24) return null;
+    nav.el.style.pointerEvents = "none"; const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest("#chat :is(button, a[href], summary, img.pic)"); nav.el.style.pointerEvents = ""; return hit;
+  }
+  nav.el.addEventListener("touchstart", (e) => { if (coarse.matches && e.cancelable) e.preventDefault(); }, { passive: false });      // no click afterwards (it would hit the list that has just opened), no magnifier; the keyboard stays while sliding
+  nav.el.addEventListener("pointerdown", (e) => {
+    if (!byFinger(e)) return; e.preventDefault(); if (nav.g || !nav.rest?.length) return; letPlaceGo(); try { nav.el.setPointerCapture(e.pointerId); } catch {}
+    nav.g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, at0: e.timeStamp, away: false, t1: setTimeout(spread, 120), t2: setTimeout(slide, TAP_MS) }; follow.touch = true;      // new text does not pull the view away meanwhile
+  });
+  nav.el.addEventListener("pointermove", (e) => {
+    const g = nav.g; if (g?.id !== e.pointerId) return; g.x = e.clientX; g.y = e.clientY;
+    if (g.slide || Math.hypot(g.x - g.x0, g.y - g.y0) >= TAP_PX) slide();
+  });
+  nav.el.addEventListener("pointerup", (e) => {
+    const g = nav.g; if (g?.id !== e.pointerId) return; g.x = e.clientX; g.y = e.clientY;
+    if (!g.slide && e.timeStamp - g.at0 < TAP_MS && Math.hypot(g.x - g.x0, g.y - g.y0) < TAP_PX) { navEnd(); const b = under(e); if (b) b.click(); else turnList.open(); return; }
+    slide(); const it = nav.items[nearest(g.pos, g.y)], { away, place, at } = g; navEnd(); if (away) return;
+    if (it.kind === "more") moreTurns(placeNow()); else flashMark(at);
+  });
+  nav.el.addEventListener("pointercancel", (e) => { if (nav.g?.id === e.pointerId) navEnd(true); });      // the system took the finger: nothing was chosen
+  coarse.addEventListener("change", () => { navPlace(); navMark(); });
+  new ResizeObserver(() => { if (coarse.matches && !nav.g) navPlace(); }).observe($("#chat"));      // a question card or the keyboard makes the conversation lower: the strip stays inside it
+}
+
+// The contents: every message of the user and every report that is loaded, in a sheet from the bottom. Like the viewer it owns one history entry.
+const turnList = (() => {
+  const dlg = document.createElement("dialog"); dlg.id = "turnList"; dlg.tabIndex = -1; dlg.setAttribute("aria-labelledby", "tlName");
+  dlg.innerHTML = `<div id="tlHead"><i></i><b id="tlName"></b><button type="button" id="tlX">✕</button></div><div id="tlBody"></div>`; document.body.append(dlg);
+  const body = dlg.querySelector("#tlBody"); let up = false, rows = [], sig = "";
+  const { enter, leave } = ownEntry("turns", () => up, () => { if (!up) return; up = false; rows = []; body.replaceChildren(); dlg.style.transform = ""; if (dlg.open) dlg.close(); });
+  function draw(first) {
+    if (!up) return; const els = navMarks().filter((x) => !x.classList.contains("compact")), here = markHere(els), early = $("#earlierBtn"), words = els.map(markWords);
+    const now = JSON.stringify([words, els.map((x) => x.dataset.id), els.indexOf(here), !!early, !!early?.disabled, !!cur?.cut]); if (now === sig && !first) { rows = els; return; } sig = now;
+    const top = body.scrollTop, seen = first ? -1 : [...body.querySelectorAll(".tlRow")].findIndex((b) => b.offsetTop + b.offsetHeight > top), keep = rows[seen], off = keep ? body.querySelectorAll(".tlRow")[seen].offsetTop - top : 0;
+    rows = els; body.replaceChildren();
+    if (early) { const b = document.createElement("button"); b.type = "button"; b.id = "tlMore"; b.disabled = early.disabled; b.textContent = early.disabled ? t("loading…") : t("Earlier messages"); b.onclick = () => { nav.max += NAV_STEP; loadEarlier(placeNow()); draw(); }; body.append(b); }
+    else if (cur?.cut) { const p = document.createElement("div"); p.className = "empty"; p.textContent = t("(older messages omitted)"); body.append(p); }
+    els.forEach((el, i) => {
+      const b = document.createElement("button"), who = document.createElement("small"), p = document.createElement("span"); b.type = "button"; b.className = `tlRow${el.classList.contains("report") ? " report" : ""}`;
+      who.textContent = [words[i].who, words[i].when].filter(Boolean).join(" · "); p.textContent = words[i].text; b.append(who, p); if (el === here) { b.classList.add("on"); b.setAttribute("aria-current", "true"); }
+      b.onclick = () => { flashMark(goToMark(rows[i] || el)); leave(); }; body.append(b);
+    });
+    const all = body.querySelectorAll(".tlRow"), on = body.querySelector(".on"), again = keep ? els.findIndex((x) => x === keep || (x.dataset.id && x.dataset.id === keep.dataset.id)) : -1;
+    if (first && on) { body.scrollTop = on.offsetTop - (body.clientHeight - on.offsetHeight) / 2; } else if (again >= 0) body.scrollTop = all[again].offsetTop - off;
+  }
+  function open() {
+    if (up || !cur || document.querySelector("dialog[open]")) return; document.activeElement?.blur?.();      // the keyboard goes, and does not come back when the list closes
+    up = true; sig = ""; dlg.querySelector("#tlName").textContent = t("In this conversation"); const x = dlg.querySelector("#tlX"); x.ariaLabel = x.title = t("Close (Esc)"); enter(); openDlg(dlg); dlg.focus(); draw(true);
+  }
+  dlg.querySelector("#tlX").onclick = leave; dlg.addEventListener("click", (e) => { if (e.target === dlg) leave(); });      // the dialog itself is hit only outside its content
+  dlg.addEventListener("cancel", (e) => { e.preventDefault(); leave(); }); dlg.addEventListener("close", () => { if (up && !dlg.open) leave(); });
+  addEventListener("keydown", (e) => { if (up) e.stopImmediatePropagation(); }, true);      // no shortcut of the page below; Esc comes as `cancel`
+  // A swipe down: by its head, or anywhere while the list is at its top.
+  let y0 = null, x0 = 0, dy = 0;
+  dlg.addEventListener("touchstart", (e) => { const q = e.touches[0]; y0 = e.touches.length === 1 && (e.target.closest("#tlHead") || body.scrollTop <= 0) ? q.clientY : null; x0 = q.clientX; dy = 0; }, { passive: true });
+  dlg.addEventListener("touchmove", (e) => {
+    if (y0 === null) return; const q = e.touches[0], d = q.clientY - y0; if (!dy && (d < 0 || Math.abs(q.clientX - x0) > d)) { if (Math.abs(d) > 4) y0 = null; return; }
+    dy = Math.max(0, d); if (e.cancelable) e.preventDefault(); dlg.style.transform = `translateY(${dy}px)`;
+  }, { passive: false });
+  for (const k of ["touchend", "touchcancel"]) dlg.addEventListener(k, (e) => { if (y0 === null) return; y0 = null; if (dy > 70 && k === "touchend") leave(); else dlg.style.transform = ""; });
+  return { open, draw };
+})();
 navInit();
 
 function teardown() {
+  navEnd(); letPlaceGo();
   nav.max = NAV_STEP; nav.sig = ""; nav.items = []; if (nav.el) { nav.el.hidden = true; nav.tip.hidden = true; }
   peerClose(); if ($("#peer")) $("#peer").hidden = true;
   if (!cur) return;
