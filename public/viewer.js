@@ -30,28 +30,32 @@ export function withEnding(name, type) {
 /** How far a picture may be moved: never past its own edge. */
 export const within = (at, size, room) => { const far = Math.max(0, (size - room) / 2); return Math.max(-far, Math.min(far, at)); };
 
+/** One history entry for a layer over the page (`key` marks it), the address unchanged. Every way out is a step back in the history, so the entry
+ *  never stays behind: call leave(), never dialog.close(). `shown`: is the layer up; `hide`: take it away (it may be gone already). */
+export function ownEntry(key, shown, hide) {
+  let leaving = 0; const mine = () => !!history.state?.[key], gone = () => { clearTimeout(leaving); leaving = 0; hide(); };
+  // Forward into the entry, or Back onto it from a later one: there is nothing to show any more, the view under it is meant.
+  addEventListener("popstate", () => { if (!mine()) gone(); else if (!shown()) history.back(); });
+  if (mine()) history.back();      // loaded anew with the layer open
+  return {
+    enter: () => { if (!mine()) history.pushState({ [key]: true }, ""); },
+    leave: () => { if (!shown() || leaving) return; if (!mine()) return gone(); leaving = setTimeout(gone, 800); history.back(); },      // popstate takes it away; the timer is for a browser that says nothing
+  };
+}
+
 const TEXT_MAX = 1_000_000;      // characters of a text that are drawn
 export function makeViewer({ t, openDlg, unreachable = (x) => x.label }) {
   const $ = (s) => document.querySelector(s), dlg = $("#viewer"), stage = $("#vwStage"), body = $("#vwBody");
   const inside = staysInside({ ua: navigator.userAgent, touch: navigator.maxTouchPoints, standalone: matchMedia("(display-mode: standalone)").matches || navigator.standalone === true });
-  let v = null, leaving = 0;       // v: what is shown: { items, at, url (of the blob), stop, img }
+  let v = null;       // v: what is shown: { items, at, url (of the blob), stop, img }
   let s = 1, x = 0, y = 0;         // the picture's scale and place, from the middle of the stage
 
-  // ── in and out ── The viewer owns one history entry. Every way out is a step back in the history, so the entry never stays behind.
-  const mine = () => !!history.state?.viewer;
+  // ── in and out ── The viewer owns one history entry (ownEntry).
+  const { enter, leave } = ownEntry("viewer", () => !!v, () => { if (!v) return; drop(); v = null; if (dlg.open) dlg.close(); });
   function open(items, at = 0) {
     if (v || !items.length) return;
-    v = { items, at }; if (!mine()) history.pushState({ viewer: true }, "");
-    openDlg($("#viewer")); show();
+    v = { items, at }; enter(); openDlg($("#viewer")); show();
   }
-  function leave() {
-    if (!v || leaving) return; if (!mine()) return hide();
-    leaving = setTimeout(hide, 800); history.back();      // popstate closes it; the timer is for a browser that says nothing
-  }
-  function hide() { clearTimeout(leaving); leaving = 0; if (!v) return; drop(); v = null; if (dlg.open) dlg.close(); }
-  // Forward into the entry, or Back onto it from a later one: there is nothing to show any more, the view under it is meant.
-  addEventListener("popstate", () => { if (!mine()) hide(); else if (!v) history.back(); });
-  if (mine()) history.back();      // loaded anew with the viewer open
   dlg.addEventListener("cancel", (e) => { e.preventDefault(); leave(); });
   dlg.addEventListener("close", () => { if (v && !dlg.open) leave(); });      // a browser may close it without asking (a second Esc)
   $("#vwBack").onclick = $("#vwX").onclick = leave;

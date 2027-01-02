@@ -125,6 +125,8 @@ const zh = {
   "{d}, {a}–{b}: {n} tokens": "{d} {a}–{b} 点：{n} tokens", "tokens written per hour": "每小时输出的 tokens", "all machines": "所有机器", "without {m}": "不含 {m}", "tokens written": "tokens 输出",
   "about {n}× a usual day": "约为平常一天的 {n} 倍", "about a usual day": "和平常差不多", "a quiet day so far": "到现在比平常少", "high": "偏高", "very high": "很高", "signed out": "已退出登录", "snapshot is {h} hours old": "快照是 {h} 小时前的",
   "Top today": "今天最多", "Models": "模型", "{n} active sessions": "{n} 个活跃会话", "{n} messages from you": "你发了 {n} 条消息", "{n} turns": "{n} 个回合", "{n} input tokens": "读入 {n} tokens", "All statistics": "全部统计",
+  // the turn dots under a finger, and the contents behind them
+  "you": "你", "compacted": "已压缩", "Earlier messages": "更早的消息", "Lift to load more": "松手加载更多", "Lift: back to where you were": "松手：回到原来的位置", "In this conversation": "这个对话里",
   // the viewer: a picture or a file over the page
   "← Back": "← 返回", "Open in the browser": "在浏览器中打开", "Copy link": "复制链接", "Link copied": "链接已复制", "Could not copy": "复制失败", "Download": "下载", "Save or share…": "存储或分享…", "Close (Esc)": "关闭（Esc）",
   "Previous picture": "上一张", "Next picture": "下一张", "Picture": "图片", "Loading…": "加载中…", "no connection": "连接不上", "It could not be loaded: {why}": "加载失败：{why}", "This file is not there, or not there any more.": "没有这个文件，或者它已经不在了。",

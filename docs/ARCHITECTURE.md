@@ -401,7 +401,7 @@ and keep the DOM when nothing changed; do the same in new blocks.
 | Dialogs | `openDlg` | The only way a `<dialog>` is opened: it resets `returnValue`, or Esc would count as the OK of the last time (`test/dialogs.test.ts`) |
 | A file shown by a session | `makeShelf` in `shelf.js`, called by `addEvent` | The card; only in the main Chat view, not in the small conversations (`miniChat`) |
 | Viewer | `makeViewer` in `viewer.js`, `openLink` | Pictures and files of this server, in a layer over the page; see below |
-| Turn dots | `navInit`, `navBuild` | |
+| Turn dots | `navInit`, `navBuild`; for a finger `navTouch`, `turnList` | See below |
 | Terminal | `openTerm`, `connectPty`, `fitTerm`, `renderKeys` | xterm.js on `/ws/pty`; finger scrolling is sent as mouse wheel |
 | Split view | `setTab("split")`, `fitTerm` | While a question card shows, the terminal must not ask for fewer rows, or the card flickers |
 | Composer, files | `$("#composer").onsubmit`, `addPending`, `uploadAttachments` | |
@@ -442,10 +442,19 @@ no Enter while a question is on the screen: it looks before the text goes in and
 **The viewer** (`viewer.js`, `<dialog id="viewer">`). From a home-screen icon there is no address bar, so a page of its own has no way back: nothing of this server may be opened as one.
 
 - One click listener on the document takes every link for which `linkKind` says `file` (same origin, not the app itself, `/n/<id>/api/…` included), the report pictures (`data-pics`: all of that report) and `img.pic` (pictures in Markdown, marked by the DOMPurify hook; those of one message together). With ⌘, Ctrl or Shift the browser has the click. Other sites and views of the app are left alone.
-- It owns one history entry (`history.state.viewer`), with the address unchanged, so `go` does not run. Every way out is `history.back()`, and `popstate` closes; an entry met without a viewer (Forward, a reload) is left at once. Do not close the dialog directly: the entry would stay behind.
+- It owns one history entry (`ownEntry`, `history.state.viewer`), with the address unchanged, so `go` does not run. Every way out is `history.back()`, and `popstate` closes; an entry met without a viewer (Forward, a reload) is left at once. Do not close the dialog directly: the entry would stay behind.
 - Files are fetched and drawn from a blob: that gives type, size and the reason of a failure. HTML is never drawn. The app's own page as an answer means that there is no such file (`staticFile` falls back to it).
 - `staysInside` (iPhone and iPad from the icon): *Open in the browser* and a download would stay inside the app there, so there are *Copy link* and the share sheet.
 - Tests: `test/viewer.test.ts`, `pagecheck.py viewer`. Not covered: the system's back gesture, the share sheet, PDFs and the real safe areas of a device.
+
+**Turn dots** (`#turnNav`, `app.js`). Two strips in one element; which one it is, `(pointer: coarse)` says, and of the events on it `pointerType` (a trackpad on a tablet still points and clicks).
+
+- Mouse: at the left edge (right below 700 px), hover shows the label, a click jumps. Keep it as it is.
+- Finger (class `touch`): 44 px at the conversation's right edge, positions set by `navPlaceTouch`, again whenever `#chat` changes its size (a question card). `nav.g` is the gesture; while it exists `navBuild` does nothing and `follow.touch` keeps new text from pulling the view. Every end goes through `navEnd`; `navEnd(true)` goes back to `placeNow()` of the start. Under the added part of the strip a button or link of the conversation still gets its tap (`under`).
+- A tap opens the contents (`turnList`, `<dialog id="turnList">`): all loaded messages of the user and reports, more than there are dots. Opened with `openDlg`; its history entry is `ownEntry("turns", …)` in `viewer.js`, the same as the viewer's: leave it with `leave()`, never with `dialog.close()`.
+- `loadEarlier(place)` keeps what is being read where it is; `holdPlace` goes on with that for some seconds, because reports above get their full text later.
+- Layers: strip 15 and label 16, below the sheet of the list (25), toasts and the undo bar; question cards are beside the conversation, not under the strip; the viewer and the contents are modal dialogs above everything.
+- Test: `pagecheck.py dots`. Not covered: how it feels, the system's gestures at the edges, the keyboard going away.
 
 **Voice mode** (off by default, switched on under `⋯` of a session, in the header of a Codex or earlier conversation). `voice.js` has the rules, without DOM and speech; `app.js` brings events and the device's voice.
 
