@@ -5,7 +5,7 @@
 
 Every API call and live connection is answered from fixtures.py (see shots.py), so nothing real is read or touched; what
 the page sends is recorded and compared. Exit code 0 = everything passed. Without a part all of them run at once,
-about 40 seconds. QD_DEMO_PORT changes the first port.
+about 40 seconds. QD_DEMO_PORT changes the first port; QD_DEMO_NOW=2027-01-02T09:30 sets the clock (tried with look and dash).
 """
 import copy, datetime, json, os, subprocess, sys, time
 from urllib.parse import parse_qs, urlparse
@@ -413,6 +413,7 @@ def look(b):
         ctx, pg = S.page_for(b, w, h, 1, st, has_touch=touch); ctx.add_init_script(f"localStorage.setItem('home', '{home}')" + (f"; if (!localStorage.getItem('look')) localStorage.setItem('look', '{look_}')" if look_ else "")); pg.st, pg.errs = st, []; pg.on("pageerror", lambda e: pg.errs.append(str(e))); pg.goto(S.BASE + "/" + hash_); return pg
     PROJ = "#/proj/%2FUsers%2Falex%2Fcode%2Fsearch"
     views = lambda lk="classic": {"home": at(1440, 900, look_=lk), "phone": at(390, 844, look_=lk), "project": at(1440, 900, PROJ, lk), "conversation": at(1440, 900, "#/job/c0de0001", lk), "session": at(1440, 900, "#/job/a41c07e2", lk), "dialog": at(1440, 900, look_=lk), "list": at(1180, 820, look_=lk, home="new")}
+    empty = [f"{d:%a %H}" for d in (datetime.datetime(2027, 1, 4) + datetime.timedelta(hours=h) for h in range(168)) if not sum(v or 0 for v in F._hours(d)[-1])]; ok(f"the made-up today has something at every hour of the week {empty}", not empty)
     print("the classic look"); V = views(); pause(V["list"], 2500); V["dialog"].click("#newBtn"); pause(V["dialog"], 500)
     got = {v: pg.evaluate(LOOK_READ, [LOOK_KEYS[v].split(";"), LOOK_PROPS]) for v, pg in V.items()}
     if "--record" in sys.argv: LOOK_FILE.write_text(json.dumps(got, indent=1, ensure_ascii=False) + "\n"); print("recorded; not there:", [(v, k) for v in got for k, x in got[v].items() if x is None]); return list(V.values())
